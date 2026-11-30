@@ -2,6 +2,7 @@
   ATEC 운행일지 — 이 파일의 원본은 ACTs-ATECmobility/web/driving-v2.html 이다.
   여기서 직접 고치지 말고 그쪽을 고친 뒤 복사할 것. 두 곳이 갈라지면 찾기 어렵다.
   같이 올라가야 하는 것: cycle-rules.js · drv-cycles.js (기간 엔진·마감 기간 설정)
+                         base-merge.js (연말 기본지급액 계산 도우미)
                          money-rule.js · driving-app.js · drv-verify.js · drv-prints.js · drv-org.js · sheetpdf.js · xlsx.js · hipass.js
                          live.js (결재 바로 반영 · 새 판 알아채기)
                          comments.js (결재 의견 순수 계산)
@@ -12,7 +13,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="f71b9ba3a0">
+<meta charset="utf-8"><meta name="atec-ver" content="49a5da2414">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -1639,6 +1640,16 @@ select.abox{border:1px solid var(--ink-200);border-radius:var(--r-xs);padding:5p
 .awarn svg{margin-top:2px;flex:none}
 .anote{margin-top:14px;font-size:13px;color:var(--ink-700);line-height:1.7}
 .anote b{color:var(--ink-900);font-weight:500}
+/* 연말 기본지급액(2026-11-30) — 12월분 2차 상신 창 「1월 운행 없음(퇴사 등) — 기본지급액을 이 문서에서 받기」(의견 줄과 같은 꼴 · 칸 끝 = 의견 칸 끝).
+   고르면 테두리 색 · 안쪽 그림자만 바뀐다 — 크기 · 자리는 그대로(누르는 동안 0px). 이름 칸 글 · 네모는 칸 첫 줄 가운데(테두리 1 + 안 여백 10 + 줄 21 의 반) */
+.subself{display:flex;align-items:flex-start;gap:10px;min-height:44px;padding:10px 12px;border:1px solid var(--ink-200);border-radius:var(--r-xs);
+  background:var(--surface);cursor:pointer;font-size:14px;line-height:1.5;color:var(--ink-900);word-break:keep-all;overflow-wrap:anywhere}
+.subself:has(input:checked){border-color:var(--ink-900);box-shadow:inset 0 0 0 1px var(--ink-900)}
+.subself:has(input:focus-visible){outline:2px solid var(--red);outline-offset:2px}
+.subself input[type=checkbox]{flex:none;width:18px;height:18px;margin:1.5px 0 0;accent-color:var(--red);cursor:pointer}
+.subselfrow > .flab{padding-top:11px}
+/* 칸 → 아래 글 사이는 바로 아래 의견 줄과 같게 14px(의견 칸 textarea 는 글줄에 앉아 .fhint 7px 아래에 7px 이 더 붙는다) */
+.subselfrow .fhint{margin-top:14px}
 
 /* ── 입력 폼 (운행 고치기 · 추가) ────────────────────────────────── */
 .form{border-top:1px solid var(--ink-100);margin-top:4px}
@@ -3637,6 +3648,14 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
   /* R5-19 360 머리띠 — 「10월분」이면 칸 사이 6px 가 쌓여 로그아웃 단추가 오른쪽 여백 16px 중 6px 를 먹었다 → 사이 4px */
   header.top{gap:4px}
 }
+@media screen and (max-width:460px){
+  /* 「12월분 2차」 처럼 긴 기간 이름(.cyc.long — 추가 기간, 2026-11-30 연말 기본지급액 최종 검토 F6) — 폰(360 · 412 · 430)에서 머리줄이 넘쳐(367 · 437px)
+     로그아웃 단추가 밀리고 화면이 옆으로 밀렸다 → 기간 단추의 그림(달력 · ▾ — 꾸밈, 단추는 그대로 기간 고르기 창을 연다)을 접고 ·
+     안쪽 여백 6 · ◀▶ 32 → 28(누름 영역은 겉으로 40). 460 이하 = 종을 감추는 폭(머리줄이 좁아지는 곳)과 같다 */
+  .cyc.long .cycle > svg{display:none}
+  .cyc.long .cycle{padding:0 6px}
+  .cyc.long .cycnav{width:28px}
+}
 @media screen and (min-width:821px){
   /* R4-16 직원별 표 — 「내역」 단추가 없는 줄만 51px(다른 줄 60) → 단추 칸이 있는 표는 줄 높이 60 */
   table.rcard:has(td.rbtn .btn) tbody tr:not(.ogrp) > td{height:60px}
@@ -4095,29 +4114,30 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=f71b9ba3a0"></script>
-<script src="hipass.js?v=f71b9ba3a0"></script>
-<script src="xlsx.js?v=f71b9ba3a0"></script>
-<script src="money-rule.js?v=f71b9ba3a0"></script>
+<script src="cycle-rules.js?v=49a5da2414"></script>
+<script src="base-merge.js?v=49a5da2414"></script>
+<script src="hipass.js?v=49a5da2414"></script>
+<script src="xlsx.js?v=49a5da2414"></script>
+<script src="money-rule.js?v=49a5da2414"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=f71b9ba3a0"></script>
+<script src="toll-suggest.js?v=49a5da2414"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=f71b9ba3a0"></script>
-<script src="drv-verify.js?v=f71b9ba3a0"></script>
-<script src="drv-prints.js?v=f71b9ba3a0"></script>
-<script src="drv-org.js?v=f71b9ba3a0"></script>
-<script src="drv-expense.js?v=f71b9ba3a0"></script>
+<script src="sheetpdf.js?v=49a5da2414"></script>
+<script src="drv-verify.js?v=49a5da2414"></script>
+<script src="drv-prints.js?v=49a5da2414"></script>
+<script src="drv-org.js?v=49a5da2414"></script>
+<script src="drv-expense.js?v=49a5da2414"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=f71b9ba3a0"></script>
-<script src="card-erp.js?v=f71b9ba3a0"></script>
-<script src="card-sheet.js?v=f71b9ba3a0"></script>
-<script src="drv-card.js?v=f71b9ba3a0"></script>
+<script src="card-rules.js?v=49a5da2414"></script>
+<script src="card-erp.js?v=49a5da2414"></script>
+<script src="card-sheet.js?v=49a5da2414"></script>
+<script src="drv-card.js?v=49a5da2414"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=f71b9ba3a0"></script>
+<script src="drv-cycles.js?v=49a5da2414"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=f71b9ba3a0"></script>
+<script src="live.js?v=49a5da2414"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=f71b9ba3a0"></script>
-<script src="driving-app.js?v=f71b9ba3a0"></script>
+<script src="comments.js?v=49a5da2414"></script>
+<script src="driving-app.js?v=49a5da2414"></script>
 </body>
 </html>

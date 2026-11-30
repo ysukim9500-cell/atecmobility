@@ -518,6 +518,10 @@
   /** 상신 창 「의견」에 적던 글 — 기간(종류:기간)마다. 결재선을 고쳐 창을 다시 그려도 그대로, 상신되면 지운다(2026-10-21).
    *  SUB_NOTE_PREV[열쇠] = 이번 기간에 반려·회수된 건의 의견을 불러와 채웠다(안내 한 줄). */
   var SUB_NOTE = {}, SUB_NOTE_PREV = {};
+  /** 상신 창 「1월 운행 없음(퇴사 등) — 기본지급액을 이 문서에서 받기」를 골랐는가(2026-11-30 연말 기본지급액) — 의견과 같은 열쇠(사람|기간).
+   *  결재선을 고쳐 창을 다시 그려도 그대로, 상신되면 지운다. 칸은 합산 켠 해의 12월분 2차 운행일지 상신 창에만 있다(subSelfOk).
+   *  SUB_SELF_PREV[열쇠] = 다시 상신이라 앞 문서(반려·회수·정정 열린 건)의 「받기」로 미리 켜 두었다(안내 한 줄 — 최종 검토 F3). */
+  var SUB_SELF = {}, SUB_SELF_PREV = {};
   /** 결재 확인 창에서 결재 문서·검증 결과를 열면 같은 패널을 덮어쓴다 — 돌아올 곳을 적어 둔다. */
   var APPR_BACK = null;
 
@@ -662,6 +666,8 @@
     var last = RANGE ? RANGE.to : CYC;
     $('cycNext').disabled = cmpCycle(last, cur) >= 0;
     $('cycleBox').classList.toggle('multi', !!RANGE);
+    // 「12월분 2차」 처럼 긴 기간 이름(추가 기간) — 좁은 폰에서 머리줄이 넘치지 않게 기간 단추를 줄인다(CSS .cyc.long, 2026-11-30 최종 검토 F6)
+    $('cycleBox').classList.toggle('long', !RANGE && !!(CYC && CYC.x));
     // 마감 뒤 며칠(GRACE_DAYS) 동안의 방금 끝난 기간은 「지난 기간」(노랑)이 아니라 「마감 중」(2026-10-20)
     var gr = inGrace(CYC);
     $('cycleBox').classList.toggle('past', !RANGE && cmpCycle(CYC, cur) < 0 && !gr);
@@ -1896,7 +1902,8 @@
     var a = myAppr(), st = a ? a.status : '';
     var sent = st === 'submitted' || st === 'approved';
     // 「이번 기간 내역 없음」 효력(2026-11-02 SPEC §4) — 지금 할 단계(now)를 두지 않는다: 메뉴 단계 깜빡임·「지금 할 일」이 멈춘다
-    var none = LOADED && !isMulti() && noneEffective('driving', mine, CYCKEY(), my.length, st);
+    //   1월분에 넘긴 km 가 남았으면 자료가 있어 효력 없음(carryN — 최종 검토 F2, noneOnD 와 같은 셈)
+    var none = LOADED && !isMulti() && noneEffective('driving', mine, CYCKEY(), my.length + carryN(mine, CYCKEY()), st);
     var steps = [
       { v: 'trips', t: '운행 기록', n: fixBad,
         sub: !my.length ? '운행 없음' : fixBad ? '고칠 것 ' + n0(fixBad) + '건'
@@ -4463,6 +4470,9 @@
   function lockHtml(t) {
     return /<\/?b>/.test(t) ? t : esc(t).replace('먼저 회수해야 해요', '<b>먼저 회수해야 해요</b>');
   }
+  /** 상신 창에 「1월 운행 없음 — 이 문서에서 받기」를 둘까 — 운행일지 상신(SUB_KIND '')이고 보는 기간이 합산 켠 해의 12월분 2차일 때만
+   *  (liveRoleOf 'dec' — 앞 판 cycle-rules.js 면 합산을 모르니 두지 않는다). 연말 기본지급액 2026-11-30. */
+  function subSelfOk() { return !SUB_KIND && liveRoleOf(CR, CYC) === 'dec'; }
   function renderSubmit() {
     // 창을 다시 그리면 돌고 있던 '검증 뒤 상신'은 무효다 — 화면의 버튼은 다시 「상신」으로 돌아가 있다.
     SUBMIT.token = null; SUBMIT.send = null;
@@ -4562,6 +4572,23 @@
       var nb = KD ? KD.mine(CYCKEY()) : myAppr();
       var nprev = nb && (nb.status === 'rejected' || nb.status === 'withdrawn') && nb.snapshot && typeof nb.snapshot.note === 'string' ? nb.snapshot.note : '';
       SUB_NOTE[nk] = nprev; SUB_NOTE_PREV[nk] = !!nprev;
+    }
+    // 연말 기본지급액 1월분 합산(2026-11-30) — 합산 켠 해의 12월분 2차 운행일지 상신 창에만: 「1월 운행 없음 — 이 문서에서 받기」(기본 꺼짐).
+    //   고르면 보내는 값에 base_self: true — 서버가 2차 요약·고정본의 표시에 굳히고(approval-act/base-merge.ts) 문서는 그 차 km 의 기본지급액으로 그린다.
+    //   고르지 않으면 2차는 0원 「1월분에 합산」. 다른 기간 · 다른 문서 · 합산 꺼진 해에는 칸 자체가 없다(창 모양 그대로).
+    //   누르는 동안 아무것도 움직이지 않는다 — 다시 그리지 않고(change 에서 SUB_SELF 만) 고른 모양은 테두리 색 · 안쪽 그림자뿐(.subself).
+    if (subSelfOk()) {
+      // 다시 상신이면(이번 창에서 아직 안 건드림) 앞 문서대로 미리 채운다 — 의견과 같은 nb(이번 기간에 반려·회수·정정 열린 내 건)의 표시 self(최종 검토 F3:
+      //   퇴사자가 다시 상신하며 놓치면 2차가 0원으로 굳는다). 채웠으면 아래 한 줄 앞에 안내(의견 안내와 같은 꼴 — 그린 뒤에는 바뀌지 않아 누르는 동안 0px)
+      if (SUB_SELF[nk] === undefined) {
+        var sb0 = myAppr(), sm0 = sb0 && (sb0.status === 'rejected' || sb0.status === 'withdrawn') && sb0.snapshot && typeof sb0.snapshot === 'object' ? sb0.snapshot.base_merge : null;
+        SUB_SELF[nk] = !!(sm0 && typeof sm0 === 'object' && sm0.role === 'dec' && sm0.self === true);
+        SUB_SELF_PREV[nk] = SUB_SELF[nk];
+      }
+      h += '<div class="frow subselfrow" style="border:0;padding-bottom:0"><span class="flab">기본지급액</span><div class="fbody">' +
+        '<label class="subself"><input type="checkbox" id="subSelf" aria-describedby="subSelfHint"' + (SUB_SELF[nk] === true ? ' checked' : '') + '>' +
+        '<span>1월 운행 없음(퇴사 등) — 기본지급액을 이 문서에서 받기</span></label>' +
+        '<div class="fhint" id="subSelfHint">' + (SUB_SELF_PREV[nk] ? '지난번 상신 때 고른 대로 채웠어요. ' : '') + '고르지 않으면 1월분에서 한 번에 받아요</div></div></div>';
     }
     h += '<div class="frow" style="border:0;padding-bottom:0"><label class="flab" for="subNote">의견</label><div class="fbody">' +
       // 개인경비 예시는 인원 수를 말하지 않는다(2026-11-02 docs/meal-note/SPEC.md — 13,000원 넘는 식비는 줄마다 비고에 함께한 분 이름)
@@ -7005,7 +7032,8 @@
     var empty = !sentNow && cur === 0 && !S.trips.length && !S.ev.length;
     // 「이번 기간 내역 없음」(2026-11-02 SPEC §4) — 자료 = 이 기간 내 운행(지운 것 빼고, 서버 remindCounts 와 같다). 단추는 empty(영수증·저장된 단계까지 보는
     //   더 좁은 조건)로 정하지 않는다 — 운행 0건인데 단추가 없는 때가 생겨 포털·서버와 어긋난다(11/2 설계 확인 로봇)
-    var NM = noneUi('driving', CYCKEY(), S.trips.length, st), nbtn = '';
+    //   1월분에 12월분 2차에서 넘긴 km 가 남았으면 그것도 자료(carryN — 최종 검토 F2: 단추가 없고 서버도 HAS_DATA)
+    var NM = noneUi('driving', CYCKEY(), S.trips.length + carryN(myName(), CYCKEY()), st), nbtn = '';
     var step = closeStep(S, closed), when = dueText(cycleRange(CYC), Date.now());
     var title = cmpCycle(CYC, currentCycle()) === 0 ? '월 마감' : cycleName(CYC) + ' 마감';
     // 제목 줄 — 오른쪽에 지금 단계 단추 하나(빨간 단추는 화면에 하나, 폰에서는 아래 「다음 할 일」이 대신한다).
@@ -7572,10 +7600,11 @@
   function noneEffective(kind, u, cyc, n, status) {
     return noneMarked(kind, u, cyc) && status !== 'submitted' && status !== 'approved' && n === 0;
   }
-  /** 운행일지 — 내 그 기간 효력. 받아 둔 운행이 그 기간 것일 때(지금 보는 한 기간)만 안다 — 아니면 false. */
+  /** 운행일지 — 내 그 기간 효력. 받아 둔 운행이 그 기간 것일 때(지금 보는 한 기간)만 안다 — 아니면 false.
+   *  1월분에 12월분 2차에서 넘긴 km 가 남았으면(carryN — 최종 검토 F2) 운행이 0건이어도 자료 1건으로 센다(서버 none_set · 알림과 같은 셈). */
   function noneOnD(key) {
     if (!LOADED || !ME || isMulti() || key !== CYCKEY()) return false;
-    var me = myName(), n = 0;
+    var me = myName(), n = carryN(me, key);
     ALL_TRIPS.forEach(function (t) { if (t.username === me) n++; });
     return noneEffective('driving', me, key, n, (myAppr(key) || {}).status || '');
   }
@@ -10649,6 +10678,8 @@ window.EduGuard = {
     var h = '';
     var pick = evidBySheet(mine, plates, r);
     plates.forEach(function (p, i) { h += printSheet(mine, u, p, byPlate[p], r, a, pick[i]); });
+    // 연말 기본지급액(2026-11-30) — 결재 문서(pdfDocFor)와 같게 넘긴 km 표시의 차 중 시트가 없는 차도 한 장씩
+    carryPlates(docBm(mine), plates).forEach(function (p) { h += printSheet(mine, u, p, [], r, a, {}); });
     h += printEvidencePages(mine, u, r);
     return h;
   }
@@ -10768,11 +10799,14 @@ window.EduGuard = {
           (v.date ? '<span>' + esc(v.date) + '</span>' : '') + '</td>';
       }).join('') + '</tr></tbody></table></div>';
 
+    // 연말 기본지급액 1월분 합산(2026-11-30) — 결재 문서(sheetpdf.js)와 같은 bp: 기본지급액 칸 · 요약 줄 아래 글. 없으면 예전 그대로.
+    var bp = bpFor(mine, plate, rows);
     h += '<table class="psum"><tbody><tr>' +
       '<th>총 운행거리(Km)</th><td class="n">' + n0(sumKm) + '</td>' +
-      '<th>기본지급액(원)</th><td class="n">' + n0(basePay(sumKm)) + '</td>' +
+      '<th>기본지급액(원)</th><td class="n">' + n0(bp ? bp.amount : basePay(sumKm)) + '</td>' +
       '<th>■ 유류 기준단가</th><td class="n">' + esc(fuelLabel()) + '</td>' +
-      '</tr></tbody></table>';
+      '</tr></tbody></table>' +
+      (bp && bp.note ? '<p class="psub" style="margin:-1.6mm 0 3mm;text-align:left;font-size:7.5pt;color:#4d4d4d">' + esc(bp.note) + '</p>' : '');
 
     h += '<table class="plog"><thead><tr>' +
       ['운행일자', '출발지역', '도착지역', '방문처', '업무<br>구분', '입력<br>구분',
@@ -10855,6 +10889,148 @@ window.EduGuard = {
   var FROZEN_ON = false;
   function legacyDoc(a) { return FROZEN_ON && !!a && (Number((a.snapshot || {}).version) || 1) < 3; }
 
+  /* ══ 연말 기본지급액 1월분 합산(2026-11-30, 설계 docs/superpowers/specs/2026-11-30-yearend-basepay-merge-design.md) ══
+     관리자가 그 해(12월이 든 해 Y) 「기본지급액 1월분에 합산」을 켜면(cycle_rules 맨 위 base_merge — CR.baseMerge(Y)) 서버가 상신 때
+     12월분 2차(Y-12b) · 1월분((Y+1)-01) 결재 건의 고정본에 표시를 굳힌다(data.base_merge — supabase/functions/approval-act/base-merge.ts):
+       2차 { y, role:'dec', self }(self = 상신 창 「1월 운행 없음 — 이 문서에서 받기」) ·
+       1월분 { y, role:'jan', from, lo, hi, km: { 차 번호: 넘긴 km }, paid: { 차 번호: 2차에서 받은 금액 } }.
+     문서(PDF · 엑셀)는 시트(차 1대)마다 bp { kind, amount, note, carryKm?, paid? } 를 붙여 그린다(sheetpdf.js 기본지급액 칸 · 요약 줄 아래 글 / xlsx.js G9 · 10행).
+     bp 가 없으면 예전 그대로(바이트까지) — 결재 끝난 예전 문서 · 합산 꺼진 해 · 다른 기간은 숫자 하나 안 바뀐다.
+       고정본: 표시대로만(표시 없는 고정본 = 예전 그대로).
+       상신 전: 합산 켠 해의 2차면 0 「1월분에 합산」(「이 문서에서 받기」는 상신 창에서 고른다), 1월분이면 그 차 km 의 계단 + 「상신하면 … 다시 계산해요」.
+         다만 그 사람 2차가 합산 표시로 결재 완료(받기 아님)됐으면 그 2차 고정본으로 넘긴 km 를 세어 두고(loadLiveCarry → LIVE_BM, 조정자 결정 2026-11-30)
+         결재 문서와 같게 그린다 — 넘긴 km 를 더한 기본지급액 · 2차에만 운행한 차의 시트. 1월 운행이 하나도 없어도 미리 보기 · 상신이 된다
+         (넘긴 km 가 든 시트가 문서 내용 — pdfDocFor any). 서버가 상신 때 다시 센다(정본) — 여기서는 미리 보기를 맞출 뿐이다.
+     순수 함수(bpOf · carryPlates · liveRoleOf · carryDec · carryMarkOf · carryOpen)는 web/test/basemerge-docs.test.js 가 원문을 꺼내 돌린다 — 밖의 것에 기대지 않는다. */
+  var FROZEN_BM = null;                  // withFrozen 동안 고정본의 합산 표시(data.base_merge) — 없으면 null
+  var LIVE_BM = {}, LIVE_BM_ASK = {};    // 상신 전 1월분 — 열쇠(사람|1월분|2차 결재 건 번호|상신 시각) → 넘긴 km 표시(jan 꼴) · 받는 중인 약속
+  /** 시트 한 장의 bp — 없으면 undefined(= 예전 그대로). 순수 함수.
+   *  BM = BaseMerge · mark = 고정본 표시 또는 상신 전 넘긴 km 표시(LIVE_BM) · frozen = 고정본 문서인가 · live = 상신 전 보는 기간의 몫('dec' · 'jan' · '') ·
+   *  plate = 시트 차 번호(빈 글자 포함 글자 그대로) · km1 = 그 시트 줄로 센 km(BM.sheetKm). self 는 정확히 true 일 때만 「이 문서에서 받기」.
+   *  kind(최종 검토 F9) = 'dec' 2차 합산(0원) · 'dec-self' 2차에서 받기 · 'jan' 넘긴 km 든 1월분 · 'jan-live' 상신 전 1월분(넘긴 km 모름) —
+   *  엑셀(xlsx.js)이 G9 를 값 0 으로 고정하는 것은 'dec' 뿐이다(0원인 받기 · 상신 전 1월분은 수식 그대로). PDF 는 amount · note 만 본다. */
+  function bpOf(BM, mark, frozen, live, plate, km1) {
+    if (mark && typeof mark === 'object') {
+      if (mark.role === 'dec') return mark.self === true ? { kind: 'dec-self', amount: BM.basePay(km1), note: BM.DEC_SELF_NOTE } : { kind: 'dec', amount: 0, note: BM.DEC_NOTE };
+      if (mark.role !== 'jan') return undefined;
+      var own = Object.prototype.hasOwnProperty, km = mark.km && typeof mark.km === 'object' ? mark.km : {};
+      if (!own.call(km, plate)) return undefined;                // 표시에 없는 차(1월에만 운행) — 예전 그대로
+      var carry = Number(km[plate]) || 0;
+      var paid = mark.paid && typeof mark.paid === 'object' && own.call(mark.paid, plate) ? Number(mark.paid[plate]) || 0 : 0;
+      return { kind: 'jan', amount: BM.janAmount(km1, carry, paid), note: BM.janNote(carry, mark.lo, mark.hi, km1, paid), carryKm: carry, paid: paid };
+    }
+    if (frozen) return undefined;                                  // 표시 없는 고정본 — 예전 그대로
+    if (live === 'dec') return { kind: 'dec', amount: 0, note: BM.DEC_NOTE };
+    if (live === 'jan') return { kind: 'jan-live', amount: BM.basePay(km1), note: BM.JAN_LIVE_NOTE };
+    return undefined;
+  }
+  /** 넘긴 km 표시(jan)의 차 중 이 문서에 시트가 없는 차(have 에 없는 차 — 2차에만 운행한 차), 차 번호 오름차순. 차 번호는 글자로 견준다. 순수 함수. */
+  function carryPlates(mark, have) {
+    if (!mark || typeof mark !== 'object' || mark.role !== 'jan' || !mark.km || typeof mark.km !== 'object') return [];
+    var hv = (have || []).map(function (p) { return p == null ? '' : String(p); });
+    return Object.keys(mark.km).filter(function (p) { return hv.indexOf(p) < 0; }).sort();
+  }
+  /** 상신 전 보는 기간 c 의 몫 — 합산 켠 해(cr.baseMerge)의 2차 'dec' · 1월분 'jan' · 그 밖 ''. cr = CycleRules. 순수 함수.
+   *  앞 판 cycle-rules.js(배포 직후 캐시 — baseMerge 없음)면 합산을 모르니 예전 그대로. */
+  function liveRoleOf(cr, c) {
+    if (!c || !cr || typeof cr.baseMerge !== 'function') return '';
+    if (c.m === 12 && c.x === 'b') return cr.baseMerge(c.y) ? 'dec' : '';
+    if (c.m === 1 && !c.x) return cr.baseMerge(c.y - 1) ? 'jan' : '';
+    return '';
+  }
+  /** 상신 전 1월분에 넘긴 km 를 셀 2차 결재 건인가 — 결재 완료 · 합산 표시(dec) · 「이 문서에서 받기」 아님(받기 고른 분은 2차에서 이미 받았다). 순수 함수. */
+  function carryDec(a) {
+    var m = a && a.snapshot && typeof a.snapshot === 'object' ? a.snapshot.base_merge : null;
+    return !!a && a.status === 'approved' && !!m && typeof m === 'object' && !Array.isArray(m) && m.role === 'dec' && m.self !== true;
+  }
+  /** 1월분(key)에 12월분 2차에서 넘긴 km 가 남았나(최종 검토 F2) — 그 해 운행일지 2차 기간이 규칙에 있고 · 그 사람 2차 결재 건 a 가 carryDec(결재 완료 ·
+   *  합산 표시 · 받기 아님)이고 · 그 2차에 일반업무 운행이 있음(요약 biz_trips > 0). 합산 스위치는 보지 않는다(표시가 곧 합산으로 낸 2차).
+   *  서버 approval-act/base-merge.ts carryPending · carryOpenOf 와 같은 기준 — 참이면 1월분을 상신해야 그 기본지급액이 나가므로
+   *  「내역 없음」 단추·판정이 1월 운행 0건이어도 자료 있음으로 센다(서버는 표시하기를 HAS_DATA 로 막고 마감 알림은 보낸다). cr = CycleRules. 순수 함수. */
+  function carryOpen(cr, key, a) {
+    var c = cr && typeof cr.parse === 'function' ? cr.parse(String(key == null ? '' : key)) : null;
+    if (!c || c.m !== 1 || c.x) return false;
+    if (!cr.byKey('driving', cr.key({ y: c.y - 1, m: 12, x: 'b' }))) return false;
+    if (!carryDec(a)) return false;
+    var n = Number(a.snapshot.biz_trips);
+    return isFinite(n) && n > 0;
+  }
+  /** 「내역 없음」 자료 셈에 더할 넘긴 km — 그 사람(u)의 1월분(key)이면 결재 건(APPR)에서 그 사람 2차를 찾아 carryOpen(1 · 아니면 0). */
+  function carryN(u, key) {
+    var c = CR.parse(String(key == null ? '' : key));
+    if (!c || c.m !== 1 || c.x) return 0;
+    return carryOpen(CR, key, apprOf(u, CR.key({ y: c.y - 1, m: 12, x: 'b' }))) ? 1 : 0;
+  }
+  /** 2차 결재 완료 고정본(data — trips · range)으로 넘긴 km 표시(jan 꼴) — 서버가 1월분 상신 때 굳히는 것(approval-act/base-merge.ts janGate)과 같은 셈:
+   *  km = BM.carryKm(trips)(차마다 일반업무 · 안 지운 운행) · paid {} · lo/hi = 고정본 범위(ms — KST 첫날 · 끝날), 없거나 틀리면 지금 규칙의 2차 기간.
+   *  넘길 운행이 없으면 서버는 표시를 굳히지 않는다 — 여기서는 넘긴 차가 없는 표시(그리는 것은 같다: 시트마다 bp 없음 · 넘긴 차 시트 없음).
+   *  운행 목록이 없거나 기간을 모르면 null. cr = CycleRules. 순수 함수. */
+  function carryMarkOf(BM, cr, Y, data) {
+    if (!data || typeof data !== 'object' || !Array.isArray(data.trips)) return null;
+    var from = cr.key({ y: Y, m: 12, x: 'b' }), r = data.range, lo = '', hi = '';
+    if (r && typeof r === 'object' && typeof r.lo === 'number' && typeof r.hi === 'number' && isFinite(r.lo) && isFinite(r.hi) && r.hi > r.lo) {
+      lo = cr.kstYmd(r.lo); hi = cr.kstYmd(r.hi - 1);
+    }
+    if (!lo || !hi) {
+      var P = cr.byKey('driving', from);
+      if (!P) return null;
+      lo = P.lo; hi = P.hi;
+    }
+    var km = BM.carryKm(data.trips);
+    return { y: Y, role: 'jan', from: from, lo: lo, hi: hi, km: km, paid: BM.paidOf(km, false) };
+  }
+  /** 그 사람(mine)의 상신 전 1월분 문서가 넘긴 km 를 셀 2차 결재 건 — { key, a, Y }. 보는 기간이 합산 켠 해의 1월분이 아니거나
+   *  그 사람 2차가 합산 표시로 결재 완료(받기 아님)가 아니면 null. 결재 건(APPR — 본인 · 관리자는 모두)에서 찾는다. */
+  function liveCarryKey(mine) {
+    if (!window.BaseMerge || liveRoleOf(CR, CYC) !== 'jan') return null;
+    var Y = CYC.y - 1, a = apprOf(mine, CR.key({ y: Y, m: 12, x: 'b' }));
+    return carryDec(a) ? { key: [mine, cycKey(CYC), a.id, a.submitted_at || ''].join('|'), a: a, Y: Y } : null;
+  }
+  /**
+   * 상신 전 1월분 문서를 만들기 전에 부른다(PDF 미리보기 drv-verify pdfLive · 엑셀 downloadXlsx · 고정본 없는 옛 건 엑셀) — 넘긴 km 표시를 세어 LIVE_BM 에 둔다.
+   * 늘 이루어지는 약속을 돌려준다(못 받아도 — 그때는 표시 없이 「상신하면 … 다시 계산해요」 글). 그 밖의 기간 · 이미 센 것은 아무것도 받지 않는다.
+   * 2차 고정본은 그 결재 건(번호 · 상신 시각)이 같으면 바뀌지 않아 그 열쇠로 한 번만 받는다. 못 받은 것은 남기지 않는다(다음에 다시 받는다).
+   */
+  function loadLiveCarry(mine) {
+    try {
+      var k = liveCarryKey(mine || myName());
+      if (!k || Object.prototype.hasOwnProperty.call(LIVE_BM, k.key)) return Promise.resolve();
+      if (LIVE_BM_ASK[k.key]) return LIVE_BM_ASK[k.key];
+      var p = apiRetry('/rest/v1/driving_frozen?approval_id=eq.' + encodeURIComponent(k.a.id) + '&select=data&limit=1')
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (rows) {
+          var m = carryMarkOf(window.BaseMerge, CR, k.Y, rows && rows[0] && rows[0].data);
+          if (m) LIVE_BM[k.key] = m;                               // 못 세면(고정본 없음 · 기간 모름) 넣지 않는다 — 예전 글로
+        })
+        .catch(function () { /* 못 받음 — 표시 없이(예전 글) · 화면에 오류를 내지 않는다 */ })
+        .then(function () { delete LIVE_BM_ASK[k.key]; });
+      LIVE_BM_ASK[k.key] = p;
+      return p;
+    } catch (e) { return Promise.resolve(); }
+  }
+  /** 상신 전 1월분 문서를 만들려는데 넘긴 km 를 못 셌을 때 알림(최종 검토 F10) — 「담을 운행이나 영수증이 없어요」가 아니라 다시 해 보게. */
+  var CARRY_RETRY = '12월분 2차 자료를 불러오지 못했어요. 잠시 후 다시 해 주세요.';
+  /** 넘긴 km 가 있어야 하는 사람인데(그 사람 2차가 합산 표시로 결재 완료 · 받기 아님 · 2차 업무 운행 있음 — liveCarryKey · carryOpen)
+   *  2차 고정본을 아직 못 받아 와 LIVE_BM 에 넘긴 km 표시가 없는가(loadLiveCarry 가 못 받음 · 셀 수 없음). 참이면 CARRY_RETRY 를 띄운다. */
+  function carryMiss(mine) {
+    var k = liveCarryKey(mine || myName());
+    return !!k && carryOpen(CR, cycKey(CYC), k.a) && !Object.prototype.hasOwnProperty.call(LIVE_BM, k.key);
+  }
+  /** 지금 만드는 문서의 합산 표시 — 고정본이면 굳힌 표시, 상신 전 1월분이면 세어 둔 넘긴 km 표시(LIVE_BM). 없으면 null. */
+  function docBm(mine) {
+    if (FROZEN_ON) return FROZEN_BM;
+    var k = liveCarryKey(mine);
+    return k && Object.prototype.hasOwnProperty.call(LIVE_BM, k.key) ? LIVE_BM[k.key] : null;
+  }
+  /** 시트 한 장(mine 의 차 plate · 그 시트 운행 rows)의 bp — sheetDataFor · 옛 printSheet 가 쓴다. 합산과 상관없는 문서면 undefined(= 예전 그대로). */
+  function bpFor(mine, plate, rows) {
+    var BM = window.BaseMerge;
+    if (!BM) return undefined;                                     // base-merge.js 를 못 실었으면(앞 판 페이지 캐시) 예전 그대로
+    var live = FROZEN_ON ? '' : liveRoleOf(CR, CYC), mark = docBm(mine);
+    if (!mark && !live) return undefined;
+    return bpOf(BM, mark, FROZEN_ON, live, plate, BM.sheetKm(rows, plate));
+  }
+
   /** 차량 한 대치 엑셀 한 장을 만든다. 앱 exportRange 와 같은 순서·같은 규칙(주차비·통행료는 규칙 v3 — sheetMoney). */
   function sheetDataFor(mine, u, plate, list, r, pick, legacy) {
     // 앱 188행: 같은 날이면 계기판 순, 그 다음 시각 순.
@@ -10906,7 +11082,7 @@ window.EduGuard = {
       });
     if (parts.length < 2) parts = [];
 
-    return {
+    var sheet = {
       dept: [u.company_name, u.dept].filter(Boolean).join(' ').trim(),
       name: u.name || mine,
       plateNo: plate,
@@ -10916,6 +11092,10 @@ window.EduGuard = {
       quarterLabel: fuelLabel(),
       rows: out, orphans: orphans, parts: parts
     };
+    // 연말 기본지급액 1월분 합산(2026-11-30 — 위 bpFor) — 합산과 상관없는 문서는 칸 자체가 없다(예전 그대로)
+    var bp = bpFor(mine, plate, rows);
+    if (bp) sheet.bp = bp;
+    return sheet;
   }
 
   /** 엑셀 파일을 만들어 내려받는다. 차량이 여러 대면 대수만큼 파일이 나온다(앱과 같다). */
@@ -10928,17 +11108,24 @@ window.EduGuard = {
     }
     if (!window.Xlsx) { toast('엑셀 모듈을 불러오지 못했어요. 새로고침해 주세요.', true); return; }
 
-    // ★ 파일은 xlsxFiles() 하나로만 만든다. 예전에는 여기에 같은 일을 하는 코드가 따로 있어,
-    //   '번호판이 장과 안 맞는 영수증' 수정이 결재 문서 엑셀에만 들어가고 이 버튼에는 빠졌다(2026-10-02 재검증).
-    var files = xlsxFiles(mine);
-    if (!files.length) { toast('고른 목적에 해당하는 운행·영수증이 없어요.', true); return; }
-    files.forEach(function (f, i) {
-      // 여러 장이면 브라우저가 한꺼번에 받는 것을 막을 수 있어 조금씩 띄운다.
-      setTimeout(function () { saveBlob(f.bytes, f.name); }, i * 400);
+    // 연말 기본지급액(2026-11-30) — 합산 켠 해의 상신 전 1월분이면 2차에서 넘긴 km 를 먼저 센다(loadLiveCarry — 그 밖의 기간은 받을 것 없음).
+    //   그 사이 다른 기간으로 옮겼으면 만들지 않는다(그 기간 자료로 이 기간 이름의 파일이 나가지 않게).
+    var cyc = CYCKEY();
+    loadLiveCarry(mine).then(function () {
+      if (CYCKEY() !== cyc) return;
+      // ★ 파일은 xlsxFiles() 하나로만 만든다. 예전에는 여기에 같은 일을 하는 코드가 따로 있어,
+      //   '번호판이 장과 안 맞는 영수증' 수정이 결재 문서 엑셀에만 들어가고 이 버튼에는 빠졌다(2026-10-02 재검증).
+      var files = xlsxFiles(mine);
+      // 넘긴 km 가 있어야 하는 1월분인데 2차 고정본을 못 받아 왔으면 다시 시도 안내(최종 검토 F10 — PDF 미리보기와 같다)
+      if (!files.length) { toast(carryMiss(mine) ? CARRY_RETRY : '고른 목적에 해당하는 운행·영수증이 없어요.', true); return; }
+      files.forEach(function (f, i) {
+        // 여러 장이면 브라우저가 한꺼번에 받는 것을 막을 수 있어 조금씩 띄운다.
+        setTimeout(function () { saveBlob(f.bytes, f.name); }, i * 400);
+      });
+      var warn = sheetSumWarn(files, expectCost(mine));
+      if (warn) toast(warn, true);
+      else toast(files.length > 1 ? '엑셀 ' + files.length + '개를 차량별로 다운로드해요.' : '엑셀을 다운로드해요.');
     });
-    var warn = sheetSumWarn(files, expectCost(mine));
-    if (warn) toast(warn, true);
-    else toast(files.length > 1 ? '엑셀 ' + files.length + '개를 차량별로 다운로드해요.' : '엑셀을 다운로드해요.');
   }
   /** 화면 합계(= 서버 집계 규칙)로 본 그 사람의 이번 주기 금액. 일반업무만 담을 때만 견줄 수 있다 — 아니면 null. */
   function expectCost(mine) {
@@ -11100,6 +11287,10 @@ window.EduGuard = {
     if (!picked.length) { toast('담을 운행을 한 가지 이상 고르세요.', true); return; }
     PRINT_PURPOSES = picked;
     closePanel();
+    // 연말 기본지급액(2026-11-30) — 결재 문서(PDF 미리보기 · 엑셀)와 같게, 합산 켠 해의 상신 전 1월분이면 2차에서 넘긴 km 를 먼저 센다
+    loadLiveCarry(who || myName()).then(function () { printNow(who); });
+  }
+  function printNow(who) {
     var host = $('printArea');
     host.innerHTML = buildPrint(who);
     // 빈 자리 표시 행은 &nbsp; 로 채워져 있어 :not(:empty) 로는 안 걸린다. 실제 글자로 본다.
@@ -13863,10 +14054,14 @@ window.EduGuard = {
         var nkey = myName() + '|' + dk0;
         var noteEl = $('subNote'), noteTxt = String(noteEl ? noteEl.value : (SUB_NOTE[nkey] || '')).trim();
         if (noteTxt) payload.note = noteTxt;
+        // 연말 기본지급액(2026-11-30) — 「1월 운행 없음 — 이 문서에서 받기」를 골랐으면 base_self: true(결재선 · 의견처럼 보내는 순간의 칸에서 읽는다).
+        //   칸이 없는 상신(다른 기간 · 다른 문서 · 합산 꺼진 해)은 보내지 않는다 — 서버는 그런 상신의 base_self 를 BAD_INPUT 으로 거절한다.
+        var selfEl = subKD ? null : $('subSelf');
+        if (selfEl && selfEl.checked) payload.base_self = true;
         var b = $('btnSubmitAnyway') || sb;
         if (document.contains(b)) { b.disabled = true; b.textContent = '상신하는 중…'; }
         callAppr(payload, '상신했어요.').then(function (ok) {
-          if (ok) { delete SUB_NOTE[nkey]; delete SUB_NOTE_PREV[nkey]; }     // 올라간 의견은 결재 건에 있다 — 적던 글은 지운다
+          if (ok) { delete SUB_NOTE[nkey]; delete SUB_NOTE_PREV[nkey]; delete SUB_SELF[nkey]; delete SUB_SELF_PREV[nkey]; }     // 올라간 의견 · 고른 것은 결재 건에 있다 — 적던 것은 지운다
           // 상신되면 그 주기는 잠긴다 — 통행료 채우기에 쳐 둔 값은 더 저장할 수 없다.
           if (ok && subKD) delete DRAFT_KEEP[dk0];
           else if (ok) { FILLS = {}; delete DRAFT_KEEP[dk0]; }
@@ -14096,6 +14291,8 @@ window.EduGuard = {
   // 결재함 그 밖의 건 — 상신일 칸은 고르면 바로 다시 그린다(2026-10-14)
   document.addEventListener('change', function (e) {
     if (e.target.id === 'eduAdmMonth') { EDU_ADM.month = e.target.value || ''; render(); return; }
+    // 상신 창 「1월 운행 없음 — 이 문서에서 받기」(2026-11-30) — 고른 것만 맡아 둔다. 다시 그리지 않는다(누르는 동안 아무것도 움직이지 않게)
+    if (e.target.id === 'subSelf') { SUB_SELF[myName() + '|' + draftKey()] = !!e.target.checked; return; }
     if (e.target.id === 'ibD1' || e.target.id === 'ibD2') {
       if (e.target.id === 'ibD1') INBOX_D1 = e.target.value || ''; else INBOX_D2 = e.target.value || '';
       // 날짜로 찾으면 다른 달 것도 보여야 한다 — 기간 고정을 푼다
@@ -15041,13 +15238,23 @@ window.EduGuard = {
     var all = TRIPS.filter(function (t) {
       return t.username === mine && PRINT_PURPOSES.indexOf(t.purpose || '') >= 0;
     });
-    var g = platesOf(all, u.plate_no || '');
+    // 운행이 없을 때의 본인 차 시트 — 예전 그대로 늘 한 장(빈 시트). 다만 넘긴 km 시트가 있는 1월분이면(연말 기본지급액, 최종 검토 F5)
+    //   정산 영수증(주차·통행료)이 없을 때 그 빈 시트(0km · 0원)를 두지 않는다 — 엑셀(xlsxFiles)과 같은 규칙으로 장 수 · 차례를 맞춘다. 영수증이 있으면 둔다.
+    var bm = docBm(mine);
+    var g = platesOf(all, carryPlates(bm, []).length && !hasSettleEvid(mine, r) ? null : (u.plate_no || ''));
     var boxes = boxesOf(a, u, mine), labels = boxLabels(a);
     var pick = evidBySheet(mine, g.plates, r), legacy = legacyDoc(a);
     var sheets = g.plates.map(function (p, i) {
       var d = sheetDataFor(mine, u, p, g.by[p], r, pick[i], legacy);
       d.boxes = boxes; d.boxLabels = labels;
       return d;
+    });
+    // 연말 기본지급액(2026-11-30) — 넘긴 km 표시(1월분)의 차 중 이 문서에 시트가 없는 차(2차에만 운행한 차)는 빈 줄 목록으로 시트를 더한다
+    //   (차 번호 차례 · 기존 시트 뒤 — 그 차의 기본지급액이 빠지지 않게). 엑셀(xlsxFiles)도 같은 차례.
+    carryPlates(bm, g.plates).forEach(function (p) {
+      var d = sheetDataFor(mine, u, p, [], r, {}, legacy);
+      d.boxes = boxes; d.boxLabels = labels;
+      sheets.push(d);
     });
     var evid = EVID.filter(function (e) {
       var d = Number(e.date_millis);
@@ -15064,8 +15271,10 @@ window.EduGuard = {
       } else { row.path = e.photo_path; photos.push(row); }
     });
     var hasRow = sheets.some(function (s) { return s.rows.length || s.orphans.length; });
+    // 넘긴 km 가 든 시트도 문서 내용이다 — 1월 운행이 없는 분도 1월분을 미리 보고 상신할 수 있게(그 km 가 어느 문서에서도 안 나가는 일이 없게)
+    var carried = sheets.some(function (s) { return !!s.bp && s.bp.carryKm != null; });
     return { sheets: sheets, scans: scans, photos: photos, ev: evMaterial(mine, r, sheets, legacy),
-      any: hasRow || scans.length > 0 || photos.length > 0 };
+      any: hasRow || carried || scans.length > 0 || photos.length > 0 };
   }
   /**
    * 결재 문서의 근거 재료(2026-10-23 관리자 신고 — 하이패스 근거 누락 · 원본 장 줄이 「통행료」 쪽에 없음 · 순서 · 표 금액과 맞춰 볼 줄 없음).
@@ -15261,9 +15470,9 @@ window.EduGuard = {
     // 결재란 칸 값(2026-10-14 — 법인카드·개인경비 엑셀과 같게): 결재 건이 있으면 PDF 와 같은 boxesOf(docBoxes)로
     //   승인한 칸 이름·날짜, 결재선에 없는 칸 빗금. 결재 건이 없는 상신 전 엑셀은 앱 엑셀 그대로 빈칸.
     var boxes = ap ? boxesOf(ap, u, mine) : null;
-    return g.plates.map(function (plate, i) {
+    var file = function (plate, list, pk) {
       var safe = String(plate).replace(/[^0-9A-Za-z가-힣]/g, '') || '차량';
-      var data = sheetDataFor(mine, u, plate, g.by[plate], r, pick[i], legacy);
+      var data = sheetDataFor(mine, u, plate, list, r, pk, legacy);
       data.boxLabels = labels;
       if (boxes) data.boxes = boxes;
       return {
@@ -15272,7 +15481,10 @@ window.EduGuard = {
         // 이 장의 총계(엑셀 수식과 같은 식) — 받는 쪽이 장별 합을 집계 금액과 견준다.
         sum: window.SheetPdf ? window.SheetPdf.sheetTotals(data).t.all : null
       };
-    });
+    };
+    // 연말 기본지급액(2026-11-30) — 넘긴 km 표시(1월분)의 차 중 시트가 없는 차는 빈 줄 목록으로 한 장씩 더한다(PDF pdfDocFor 와 같은 차례)
+    return g.plates.map(function (plate, i) { return file(plate, g.by[plate], pick[i]); })
+      .concat(carryPlates(docBm(mine), g.plates).map(function (plate) { return file(plate, [], {}); }));
   }
   /**
    * 고정본(상신 시점에 서버가 굳힌 자료)으로 전역을 잠깐 바꿔 놓고 fn 을 돌린다.
@@ -15297,9 +15509,11 @@ window.EduGuard = {
       if (fz.user) USERS[u] = fz.user;
       PRINT_PURPOSES = [BUSINESS];
       FROZEN_ON = true;                  // 예전 규칙(v1·v2) 결재 건이면 그때 규칙으로 다시 만든다(legacyDoc)
+      // 연말 기본지급액 합산 표시(서버가 상신 때 굳힌 data.base_merge — 2차 dec · 1월분 jan). 없으면(예전 문서 · 합산 꺼진 해 · 다른 기간) 예전 그대로(bpFor)
+      FROZEN_BM = fz.base_merge && typeof fz.base_merge === 'object' ? fz.base_merge : null;
       return fn();
     } finally {
-      FROZEN_ON = false;
+      FROZEN_ON = false; FROZEN_BM = null;
       TRIPS = keep.T; EVID = keep.E; VEHICLES = keep.V; RATES = keep.R; RATE_MISS = keep.M;
       CYC = keep.C; QBOUNDS = keep.Q; PRINT_PURPOSES = keep.P; FROZEN_RANGE = keep.F;
       if (keep.hadU) USERS[u] = keep.U; else delete USERS[u];
@@ -15469,6 +15683,10 @@ window.EduGuard = {
       holdReload: function (fn) { if (typeof fn === 'function') EXT.hold.push(fn); },
       // pdfPrep — 인쇄 준비(하이패스 이용내역 줄 · 사진 판독 시각, 2026-10-23). PDF 를 만드는 세 길이 모두 pdfDocFor 다음에 부른다.
       pdfDocFor: pdfDocFor, pdfPrep: pdfPrep, fillSigns: fillSigns, openEdit: openEdit, photoUrl: photoUrl, evLocked: evLocked, xlsxFiles: xlsxFiles, withFrozen: withFrozen, saveBlob: saveBlob,
+      // 연말 기본지급액(2026-11-30) — 상신 전 문서(pdfDocFor · xlsxFiles 를 지금 자료로)를 만들기 전에 기다린다: 합산 켠 해의 1월분이면 2차에서 넘긴 km 를 센다(늘 이루어지는 약속)
+      loadLiveCarry: loadLiveCarry,
+      // 기다린 뒤에도 넘긴 km 를 못 셌으면(2차 고정본을 못 받음) 다시 시도 안내 글, 아니면 ''(최종 검토 F10 — drv-verify pdfLiveNow 가 「담을 것이 없다」 대신 띄운다)
+      carryMissText: function (u) { return carryMiss(u) ? CARRY_RETRY : ''; },
       // pdf.js 불러오기 — 결재 문서 PDF 가 하이패스 영수증 원본(「영수증 출력」 화면을 인쇄한 PDF)의 영수증을 읽을 때(drv-verify parseHipass, 2026-10-23)
       loadPdfJs: loadPdfJs,
       isAll: isAll, isMulti: isMulti, singleOnly: singleOnly, BOXES: BOXES,

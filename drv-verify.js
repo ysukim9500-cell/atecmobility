@@ -1121,12 +1121,24 @@
 
   function safeName(s) { return String(s || '').replace(/[\\/:*?"<>|\s]+/g, '_'); }
 
-  /** 지금 자료로 만든다. 상신 전이면 미리보기, 고정본이 없는 옛 결재 건이면 그 사정을 문서에 적는다. */
+  /** 지금 자료로 만든다. 상신 전이면 미리보기, 고정본이 없는 옛 결재 건이면 그 사정을 문서에 적는다.
+   *  연말 기본지급액(2026-11-30) — 합산 켠 해의 상신 전 1월분이면 2차에서 넘긴 km 를 먼저 센다(C.loadLiveCarry — 그 밖의 기간은 받을 것 없음).
+   *  그러면 1월 운행이 없는 분도 넘긴 km 시트로 미리 보고 상신할 수 있다. 세는 사이 다른 기간으로 옮겼으면 만들지 않는다. */
   function pdfLive(who) {
-    var S = C.state(), u = who || C.myName(), cyc = S.CYCKEY;
+    var u = who || C.myName(), cyc0 = C.state().CYCKEY;
+    var wait = C.loadLiveCarry ? C.loadLiveCarry(u) : null;      // 앞 판 driving-app.js(캐시)면 기다릴 것 없이 예전 그대로
+    if (!wait || typeof wait.then !== 'function') { pdfLiveNow(u); return; }
+    wait.then(function () { if (C.state().CYCKEY === cyc0) pdfLiveNow(u); });
+  }
+  function pdfLiveNow(u) {
+    var S = C.state(), cyc = S.CYCKEY;
     var ap = C.apprOf(u, cyc);
     var doc = C.pdfDocFor(u, ap);
-    if (!doc.any) { C.toast('이번 기간에 담을 운행이나 영수증이 없어요.', true); return; }
+    if (!doc.any) {
+      // 넘긴 km 가 있어야 하는 1월분인데 2차 고정본을 못 받아 왔으면 「담을 것이 없다」가 아니라 다시 시도 안내(최종 검토 F10 — C.carryMissText)
+      var miss = C.carryMissText ? C.carryMissText(u) : '';
+      C.toast(miss || '이번 기간에 담을 운행이나 영수증이 없어요.', true); return;
+    }
     var k = keyOf(u, cyc);
     // 결재 중·완료인데 지금 자료로 만드는 것은 '상신 때 저장한 자료가 없는 옛 건'뿐이다.
     var old = ap && (ap.status === 'submitted' || ap.status === 'approved');
@@ -1233,7 +1245,15 @@
       else C.toast(files.length > 1 ? '차량별 엑셀 ' + files.length + '개를 다운로드해요.' : '엑셀을 다운로드해요.');
     };
     fetchFrozen(a).then(function (fz) {
-      if (!fz) { if (liveOk(a)) { C.bizOnly(); save(C.xlsxFiles(a.username, a)); } else C.toast(NO_FZ, true); return; }
+      if (!fz) {
+        if (!liveOk(a)) { C.toast(NO_FZ, true); return; }
+        // 지금 자료로 — 연말 기본지급액(2026-11-30) 1월분이면 2차에서 넘긴 km 를 먼저 센다(PDF pdfLive 와 같게)
+        var live = function () { C.bizOnly(); save(C.xlsxFiles(a.username, a)); };
+        var wait = C.loadLiveCarry ? C.loadLiveCarry(a.username) : null;
+        if (wait && typeof wait.then === 'function') return wait.then(live);    // 만들다 난 오류는 예전처럼 아래 frozenFail 로
+        live();
+        return;
+      }
       save(C.withFrozen(fz.data, function () { return C.xlsxFiles(a.username, a); }));
     }).catch(frozenFail);
   }

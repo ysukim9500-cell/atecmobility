@@ -165,11 +165,18 @@
     if (typeof v === 'string' && /^[+-]?[0-9]+$/.test(v)) return parseInt(v, 10);
     return null;
   }
-  function mkRules(grace, ovs) {
+  /** bm = 기본지급액 합산을 켠 해(12월이 든 해, 'YYYY' 글자, 오름차순). 없으면 []. */
+  function mkRules(grace, ovs, bm) {
     var by = { driving: [], expense: [], card: [] };
     ovs.forEach(function (o) { by[o.kind].push(o); });
-    return { grace: grace, ovs: ovs, by: by,
-      sig: JSON.stringify([grace, ovs.map(function (o) { return [o.kind, o.key, o.lo, o.hi, o.label]; })]) };
+    bm = bm || [];
+    return { grace: grace, ovs: ovs, by: by, bm: bm,
+      sig: JSON.stringify([grace, ovs.map(function (o) { return [o.kind, o.key, o.lo, o.hi, o.label]; }), bm]) };
+  }
+  /** 서버 값의 base_merge 객체 → 켠 해 목록. 키가 4자리 해이고 값이 정확히 true 인 것만(나머지는 무시). */
+  function bmOf(x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return [];
+    return Object.keys(x).filter(function (k) { return /^\d{4}$/.test(k) && x[k] === true; }).sort();
   }
   /** 서버 값(객체 또는 JSON 글자) → 규칙. 객체가 아니면 null(= 못 받음). */
   function parseRules(raw) {
@@ -180,14 +187,17 @@
     if (g == null || g < 0 || g > GRACE_MAX) g = GRACE_DEFAULT;
     var ovs = [];
     (Array.isArray(o.overrides) ? o.overrides : []).forEach(function (x) { var v = ovOf(x); if (v) ovs.push(v); });
-    return mkRules(g, ovs);
+    return mkRules(g, ovs, bmOf(o.base_merge));
   }
-  var DEFAULT_RULES = mkRules(GRACE_DEFAULT, []);
+  var DEFAULT_RULES = mkRules(GRACE_DEFAULT, [], []);
   var CUR = DEFAULT_RULES;
 
   function rawOf(R) {
-    return { v: 1, grace_days: R.grace, driving: { start_day: 21 }, expense: { start_day: 20 }, card: { start_day: 1 },
+    var out = { v: 1, grace_days: R.grace, driving: { start_day: 21 }, expense: { start_day: 20 }, card: { start_day: 1 },
       overrides: R.ovs.map(function (o) { return { kind: o.kind, key: o.key, lo: o.lo, hi: o.hi, label: o.label }; }) };
+    // 합산을 켠 해가 하나라도 있을 때만 맨 위 칸을 둔다(없으면 예전 값과 바이트 같다)
+    if (R.bm && R.bm.length) { out.base_merge = {}; R.bm.forEach(function (y) { out.base_merge[y] = true; }); }
+    return out;
   }
   function store(get, val) {
     try {
@@ -214,6 +224,8 @@
   /** 지금 규칙(서버 꼴 — {v, grace_days, driving, expense, card, overrides}). 새 객체. */
   function raw() { return rawOf(CUR); }
   function graceDays() { return CUR.grace; }
+  /** 지금 규칙에서 Y 해(12월이 든 해 — 2026 = 2026-12b · 2027-01) 기본지급액 합산이 켜졌는가. */
+  function baseMerge(Y) { return CUR.bm.indexOf(String(Y)) >= 0; }
   /** 규칙 raw 로 잠깐 바꿔 fn 을 돌린다(저장하지 않는다 — 가짜 서버의 미리보기·시험용). */
   function under(rawRules, fn) {
     var keep = CUR;
@@ -324,8 +336,11 @@
       var p = plan[kind];
       if (p == null) return;
       if (typeof p !== 'object' || Array.isArray(p)) fail('BAD_PLAN', KIND_NAME[kind] + ' 계획이 객체가 아니에요');
-      Object.keys(p).forEach(function (f) { if (['dec_hi', 'jan_hi', 'extra'].indexOf(f) < 0) fail('BAD_PLAN', KIND_NAME[kind] + ' 모르는 칸 ' + f); });
+      Object.keys(p).forEach(function (f) { if (['dec_hi', 'jan_hi', 'extra'].concat(kind === 'driving' ? ['base_merge'] : []).indexOf(f) < 0) fail('BAD_PLAN', KIND_NAME[kind] + ' 모르는 칸 ' + f); });
       if (p.extra != null && typeof p.extra !== 'boolean') fail('BAD_PLAN', KIND_NAME[kind] + ' extra는 참·거짓이어야 해요');
+      // 기본지급액 합산(운행일지만) — 줄을 만들지 않는다. 켜려면 12월 추가 기간(2차)이 있어야 한다.
+      if (p.base_merge != null && typeof p.base_merge !== 'boolean') fail('BAD_PLAN', KIND_NAME[kind] + ' base_merge는 참·거짓이어야 해요');
+      if (p.base_merge === true && p.extra !== true) fail('BAD_PLAN', '운행일지 기본지급액 합산은 12월 추가 기간(2차)이 있을 때만 켤 수 있어요');
       var dn = function (f) {
         if (p[f] == null) return null;
         var n = dnYmd(p[f]);
@@ -354,6 +369,11 @@
     var base = rawRules && typeof rawRules === 'object' && !Array.isArray(rawRules) ? rawRules : DEFAULT_RAW;
     var out = JSON.parse(JSON.stringify(base));
     out.overrides = (Array.isArray(out.overrides) ? out.overrides : []).filter(function (o) { return !(o && mine.indexOf(o.key) >= 0); }).concat(add);
+    // 기본지급액 합산 — 이 해 키만 계획대로 넣거나 빼고, 다른 해 키는 그대로. 비면 칸을 지운다.
+    var want = !!(plan.driving && plan.driving.base_merge === true), ys = String(Y);
+    var bm = out.base_merge && typeof out.base_merge === 'object' && !Array.isArray(out.base_merge) ? out.base_merge : {};
+    if (want) bm[ys] = true; else delete bm[ys];
+    if (Object.keys(bm).length) out.base_merge = bm; else delete out.base_merge;
     return out;
   }
 
@@ -423,7 +443,7 @@
 
   return {
     DEFAULT_RAW: DEFAULT_RAW, KINDS: KINDS.slice(), STORE_KEY: STORE,
-    boot: boot, set: set, raw: raw, graceDays: graceDays, under: under,
+    boot: boot, set: set, raw: raw, graceDays: graceDays, baseMerge: baseMerge, under: under,
     isKey: isKey, parse: parse, key: key, name: name, short: short, ord: ord, prevMonthKey: prevMonthKey,
     periodOfDay: periodOfDay, periodOfMs: periodOfMs, byKey: byKey,
     next: next, prev: prev, step: step, current: current, defaultPeriod: defaultPeriod,

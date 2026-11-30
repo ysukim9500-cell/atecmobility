@@ -21,7 +21,8 @@
   var S_TITLE = 1, S_SUB = 2, S_LABEL = 3, S_VALUE = 4, S_HEAD = 5,
       S_DATA = 6, S_NUM = 7, S_TLABEL = 8, S_TNUM = 9,
       S_FUELV = 11, S_FUELL = 10, S_FUELN = 12,
-      S_SLASH = 13;                    // 결재란 — 결재선에 없는 칸 빗금 「/」(웹 결재 문서만, 2026-10-14)
+      S_SLASH = 13,                    // 결재란 — 결재선에 없는 칸 빗금 「/」(웹 결재 문서만, 2026-10-14)
+      S_PLAIN = 0;                     // 꾸밈 없는 기본 꼴(테두리 없음 · 왼쪽 맞춤 · 줄 안 바꿈) — 10행 기본지급액 글(웹 결재 문서만, 2026-11-30)
 
   /* ── 고정 부품 (ExcelExporter.kt 447~462행과 글자 그대로 같다) ───────────── */
   var CONTENT_TYPES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
@@ -85,6 +86,7 @@
    * @param o.boxes       결재란 칸 값 { 칸 이름: { name, date } } (driving-app.js docBoxes — 법인카드·개인경비 엑셀과 같은 재료).
    *                      없으면(결재 건이 없는 상신 전 엑셀) 앱 엑셀처럼 빈칸. 있으면 칸마다 이름·날짜(MM.DD),
    *                      칸이 없으면 빗금, 이름이 비면(아직 결재 전·반려한 칸) 빈칸 — card-sheet.js 와 같은 규칙(2026-10-14).
+   * @param o.bp          연말 기본지급액 표시 { amount, note, carryKm?, paid? }(driving-app.js bpOf, 2026-11-30) — 없으면 예전 그대로(G9 · 10행 아래 설명).
    */
   function buildSheetXml(o) {
     var merges = [], rows = '';
@@ -146,16 +148,43 @@
 
     // Row 9: 총 운행거리 / 기본지급액 / 유류 기준단가
     var baseIf = 'IF(C9<=499,0,IF(C9<=999,70000,IF(C9<=1499,90000,IF(C9<=1999,110000,IF(C9<=2499,130000,150000)))))';
+    // 연말 기본지급액 1월분 합산(2026-11-30 — 웹 결재 문서만, 앱 ExcelExporter.kt 에는 없다): o.bp(driving-app.js sheetDataFor)가 있으면 G9 · 10행만 바꾼다.
+    //   넘긴 km(bp.carryKm — 1월분): 10행 「12월분 2차 km」 C10 · 「2차에서 받은 금액」 G10 · 글 I10:M10, G9 = MAX(0, 계단(C9 + C10) − G10)
+    //     — C9(총 운행거리)는 그대로 합계 줄이라 사람이 1월 계기판을 고쳐도 수식이 따라간다.
+    //   2차(1월분에 합산 — bp.kind 'dec'): G9 = 값 0(수식 아님), 10행 글 A10:M10 · 그 밖(2차에서 받기 'dec-self' · 상신 전 1월분 'jan-live'):
+    //   G9 예전 수식, 10행 글 A10:M10 — 499km 이하라 0원이어도 수식(사람이 계기판을 고치면 따라가게 — 최종 검토 F9).
+    //   bp 가 없으면 9 · 10행은 예전 그대로(바이트까지).
+    var bp = o.bp && typeof o.bp === 'object' ? o.bp : null, carry = !!bp && bp.carryKm != null;
+    var g9 = carry ? cell(6, 9, S_NUM, 'MAX(0,IF(C9+C10<=499,0,IF(C9+C10<=999,70000,IF(C9+C10<=1499,90000,IF(C9+C10<=1999,110000,IF(C9+C10<=2499,130000,150000)))))-G10)', { f: 1 })
+      : bp && bp.kind === 'dec' ? cell(6, 9, S_NUM, '0', { n: 1 })
+      : cell(6, 9, S_NUM, baseIf, { f: 1 });
     rows += '<row r="9" ht="20" customHeight="1">' +
       cell(0, 9, S_LABEL, '총 운행거리(Km)') + cell(1, 9, S_LABEL) +
       cell(2, 9, S_NUM, 'I' + totalRow, { f: 1 }) + cell(3, 9, S_NUM) +
       cell(4, 9, S_LABEL, '기본지급액(원)') + cell(5, 9, S_LABEL) +
-      cell(6, 9, S_NUM, baseIf, { f: 1 }) + cell(7, 9, S_NUM) +
+      g9 + cell(7, 9, S_NUM) +
       cell(8, 9, S_LABEL, '■ 유류 기준단가') + cell(9, 9, S_LABEL) +
       cell(10, 9, S_FUELV, o.quarterLabel) + cell(11, 9, S_FUELV) + cell(12, 9, S_FUELV) + '</row>';
     merges.push('A9:B9', 'C9:D9', 'E9:F9', 'G9:H9', 'I9:J9', 'K9:M9');
 
-    rows += '<row r="10" ht="6" customHeight="1"></row>';
+    // Row 10: 비운 줄(높이 6) — bp 가 있으면 높이 16 의 기본지급액 줄. 글 칸은 꾸밈 없는 기본 꼴(S_PLAIN — 줄을 안 바꿔 높이 16 에 한 줄):
+    //   글이 칸보다 길면 합친 칸 안에서 잘린다 — 1월분이면 잘리는 끝(받은 금액)은 G10 칸에 같은 값이 있다.
+    var note = bp && bp.note != null ? String(bp.note) : '';
+    if (carry) {
+      rows += '<row r="10" ht="16" customHeight="1">' +
+        cell(0, 10, S_LABEL, '12월분 2차 km') + cell(1, 10, S_LABEL) +
+        cell(2, 10, S_NUM, String(Number(bp.carryKm) || 0), { n: 1 }) + cell(3, 10, S_NUM) +
+        cell(4, 10, S_LABEL, '2차에서 받은 금액') + cell(5, 10, S_LABEL) +
+        cell(6, 10, S_NUM, String(Number(bp.paid) || 0), { n: 1 }) + cell(7, 10, S_NUM);
+      for (c = 8; c < NCOL; c++) rows += cell(c, 10, S_PLAIN, c === 8 ? note : null);
+      rows += '</row>'; merges.push('A10:B10', 'C10:D10', 'E10:F10', 'G10:H10', 'I10:M10');
+    } else if (note) {
+      rows += '<row r="10" ht="16" customHeight="1">';
+      for (c = 0; c < NCOL; c++) rows += cell(c, 10, S_PLAIN, c === 0 ? note : null);
+      rows += '</row>'; merges.push('A10:M10');
+    } else {
+      rows += '<row r="10" ht="6" customHeight="1"></row>';
+    }
 
     // Row 11: 표 헤더
     var headers = ['운행일자', '출발지역', '도착지역', '방문처', '업무\n구분', '입력\n구분',

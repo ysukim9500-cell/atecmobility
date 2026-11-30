@@ -18,6 +18,12 @@
      직원 화면·포털 마감 일정이 바로 새 기간이다.
    · 바꾼 기록 = cycle_rules_log 최근 20줄(언제 · 누가 · 바뀐 기간 전후 · 사유).
    · 고칠 수 있는 해 = 올해(한국시간) 앞뒤 1년(서버와 같다). 처음 고르는 해 = 1·2월이면 지난해(그 연말이 아직 진행 중), 아니면 올해.
+   · 기본지급액 1월분 합산(2026-11-30 — 운행일지만): 「12월 추가 기간」 칸 2차 스위치 아래 스위치 하나 더(#cysM-driving).
+     저장 = 규칙 맨 위 base_merge {"<해>": true}(기간이 아니다 — 계획 driving.base_merge). 2차가 있어야 켤 수 있다 — 2차를 켜면 같이 켜지고
+     끄면 같이 꺼진다(꺼진 동안 스위치는 자리 그대로 고를 수만 없다). 12월분 2차·1월분 운행일지가 결재 중·완료면 바꿀 수 없다(서버 잠금 —
+     미리 보기 blocked 끝 줄 key 'base_merge', 저장 CYCLE_LOCKED). 합산만 바꾸면 서버 답 changed 는 비어도 nothing 이 false 다 —
+     「바꿀 것 없음」은 changed 수만이 아니라 nothing · 바뀌는 기간 · 합산 바뀜으로 본다(noneOf — 서버 nothing 은 다른 해 설정과의
+     저장 차례만 달라도 false 라, 기간도 합산도 그대로면 저장할 것이 없다).
    ═══════════════════════════════════════════════════════════════════════════ */
 (window.DrvExtQ = window.DrvExtQ || []).push(function (C) {
   'use strict';
@@ -29,6 +35,10 @@
     expense: { name: '개인경비', base: '20일 ~ 19일', start: 20 },
     card: { name: '법인카드', base: '1일 ~ 말일', start: 1 }
   };
+  // 기본지급액 1월분 합산(운행일지만 — 2026-11-30). 서버 미리 보기 blocked 의 key 'base_merge' 줄은 기간이 아니다 —
+  //   기간 이름(keyShort)에 넘기지 않고 「기본지급액 합산」이라 부른다. 스위치 아래 글 셋은 계획 글 그대로.
+  var MERGE_KEY = 'base_merge', MERGE_NAME = '기본지급액 합산';
+  var MERGE_SUB = { on: '12월분 2차 km를 1월분 기본지급액에 더해요', off: '기간마다 따로 계산해요', no: '12월 추가 기간이 있을 때만 켤 수 있어요' };
 
   /* ══════════════════ 날짜(한국시간 달력 날짜 'YYYY-MM-DD') ══════════════════ */
   var DAY = 864e5;
@@ -78,12 +88,15 @@
   /* ══════════════════ 저장된 규칙 ↔ 화면 칸 ══════════════════ */
   function ovs(r) { return r && Array.isArray(r.overrides) ? r.overrides : []; }
   function findOv(r, k, key) { return ovs(r).filter(function (o) { return o && o.kind === k && o.key === key; })[0] || null; }
-  /** 저장된 규칙에서 그해 칸 값 — 12월분 끝 · 추가 기간 · 1월분 끝(override 가 없으면 기본). */
+  /** 규칙에서 그해(Y) 기본지급액 합산이 켜졌는가 — 맨 위 base_merge 의 Y 키가 정확히 true 일 때만(서버·웹 기간 엔진 읽기와 같은 뜻). */
+  function bmOn(r, Y) { var b = r && r.base_merge; return !!(b && typeof b === 'object' && !Array.isArray(b) && b[String(Y)] === true); }
+  /** 저장된 규칙에서 그해 칸 값 — 12월분 끝 · 추가 기간 · 1월분 끝(override 가 없으면 기본) · 운행일지 합산(2차가 없으면 꺼짐 — 그때는 켤 수 없다). */
   function formOf(r, Y) {
     var f = {};
     KINDS.forEach(function (k) {
       var o12 = findOv(r, k, Y + '-12'), ob = findOv(r, k, Y + '-12b'), o1 = findOv(r, k, (Y + 1) + '-01');
       f[k] = { dec: o12 && isYmd(o12.hi) ? o12.hi : stdDec(k, Y), extra: !!ob, jan: o1 && isYmd(o1.hi) ? o1.hi : stdJan(k, Y) };
+      if (k === 'driving') f[k].merge = !!ob && bmOn(r, Y);
     });
     return f;
   }
@@ -92,11 +105,18 @@
     var keys = [Y + '-12', Y + '-12b', (Y + 1) + '-01', (Y + 1) + '-02'];
     return ovs(r).some(function (o) { return o && keys.indexOf(o.key) >= 0; });
   }
-  function isStd(k, Y, v) { return v.dec === stdDec(k, Y) && v.jan === stdJan(k, Y) && !v.extra; }
-  /** 서버에 보낼 계획 — 기본과 같은 시스템은 null(그해 설정을 지운다). 화면은 늘 세 시스템을 다 보낸다. */
+  function isStd(k, Y, v) { return v.dec === stdDec(k, Y) && v.jan === stdJan(k, Y) && !v.extra && !v.merge; }
+  /** 서버에 보낼 계획 — 기본과 같은 시스템은 null(그해 설정을 지운다). 화면은 늘 세 시스템을 다 보낸다.
+   *  운행일지 base_merge 는 합산이 켜졌을 때만(true) 싣는다 — 꺼짐은 칸을 빼고 보낸다(서버는 빠짐 = 꺼짐이라 그해 키를 뺀다 ·
+   *  합산을 모르는 옛 DB·되돌린 DB 도 「모르는 칸」으로 막지 않아 연말 설정 저장이 깨지지 않는다 — 최종 검토 F7). 합산이 켜져 있으면 기본 날짜라도 null 이 아니다. */
   function planOf(f, Y) {
     var p = {};
-    KINDS.forEach(function (k) { var v = f[k]; p[k] = isStd(k, Y, v) ? null : { dec_hi: v.dec, extra: !!v.extra, jan_hi: v.jan }; });
+    KINDS.forEach(function (k) {
+      var v = f[k];
+      if (isStd(k, Y, v)) { p[k] = null; return; }
+      p[k] = { dec_hi: v.dec, extra: !!v.extra, jan_hi: v.jan };
+      if (k === 'driving' && v.merge && v.extra) p[k].base_merge = true;
+    });
     return p;
   }
   function sig(f, Y) { return Y + '|' + JSON.stringify(planOf(f, Y)); }
@@ -152,6 +172,8 @@
     var c = String((e && e.code) || ''), d = noDot(e && e.details), st = e && e.status;
     if (st === 401) return '로그인이 만료됐어요. 다시 로그인해 주세요.';
     if (c === 'NOT_ALLOWED' || st === 403) return '마감 기간 설정은 권한 관리를 맡은 관리자만 바꿀 수 있어요.';
+    // 기본지급액 합산 잠금(2026-11-30)은 기간 이야기가 아니다 — 서버 글(고정 문구)을 그대로
+    if (c === 'CYCLE_LOCKED' && /^기본지급액 합산/.test(d)) return d + '. 그 건을 회수하거나 반려한 뒤 다시 해 주세요.';
     if (c === 'CYCLE_LOCKED') return '결재 중이거나 결재가 끝난 기간은 바꿀 수 없어요.' + (d ? ' ' + d + '.' : '') + ' 그 건을 회수하거나 반려한 뒤 다시 해 주세요.';
     if (c === 'PAST_PERIOD') return pastText(e.details, e.hint);
     if (c === 'CARD_LOCKED') return '결재 중이거나 결재가 끝난 법인카드 줄이 다른 기간으로 옮겨 가야 해서 저장하지 못했어요. 그 건을 회수하거나 반려한 뒤 다시 해 주세요.';
@@ -199,7 +221,8 @@
     }).catch(function () { ST.rules = null; ST.rulesErr = '마감 기간 설정을 불러오지 못했어요.'; });
   }
   function loadLog() {
-    return C.apiRetry('/rest/v1/cycle_rules_log?select=id,at,actor,via,year,note,changed,restamped&order=at.desc&limit=20').then(function (r) {
+    // before·after = 기본지급액 합산을 바꾼 줄을 보이려고(합산은 기간이 아니라 changed 에 없다 — 2026-11-30)
+    return C.apiRetry('/rest/v1/cycle_rules_log?select=id,at,actor,via,year,note,changed,restamped,before,after&order=at.desc&limit=20').then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (rows) { ST.log = Array.isArray(rows) ? rows : []; ST.logErr = ''; })
@@ -285,12 +308,36 @@
     if (+b.approved) p.push('결재 완료 ' + n0(b.approved) + '건');
     return p.join(' · ') || '결재 중';
   }
-  /** CYCLE_LOCKED 와 같은 말 — 서버가 미리 보기 blocked 로 알려 준 기간들. */
+  /** CYCLE_LOCKED 와 같은 말 — 서버가 미리 보기 blocked 로 알려 준 기간들(+ 기본지급액 합산 줄은 따로 한 문장). */
   function lockedText(bl) {
-    return '결재 중이거나 결재가 끝난 기간은 바꿀 수 없어요. ' + bl.map(function (b) {
+    var per = bl.filter(function (b) { return b && b.key !== MERGE_KEY; }), mb = mergeBlk({ blocked: bl });
+    return (per.length ? '결재 중이거나 결재가 끝난 기간은 바꿀 수 없어요. ' + per.map(function (b) {
       return (SYS[b.kind] ? SYS[b.kind].name + ' ' : '') + keyShort(b.key) + ': ' + blParts(b);
-    }).join(', ') + '. 그 건을 회수하거나 반려한 뒤 다시 해 주세요.';
+    }).join(', ') + '. ' : '') + (mb ? mergeBlText(mb) + '. ' : '') + '그 건을 회수하거나 반려한 뒤 다시 해 주세요.';
   }
+  /* ── 기본지급액 합산(운행일지 — 2026-11-30) ── */
+  /** 미리 보기 답의 합산 막힘 줄({kind:'driving', key:'base_merge', submitted, approved}) — 없으면 null. */
+  function mergeBlk(d) { return d && Array.isArray(d.blocked) ? d.blocked.filter(function (b) { return b && b.key === MERGE_KEY; })[0] || null : null; }
+  function mergeBlText(b) { return MERGE_NAME + ' — ' + blParts(b) + '이 있어 바꿀 수 없어요'; }
+  function onOff(x) { return x ? '켜짐' : '꺼짐'; }
+  function mergeChgText(a, b) { return MERGE_NAME + ' ' + onOff(a) + ' → ' + onOff(b); }
+  /** 미리 보기 답(d)에서 그해 합산이 바뀌는가 — 지금 규칙 ↔ 서버가 만든 새 규칙(d.cycle_rules). 안 바뀌면 null. */
+  function mergeChg(d) {
+    if (!d || !d.cycle_rules || typeof d.cycle_rules !== 'object') return null;
+    var a = bmOn(ST.rules, ST.year), b = bmOn(d.cycle_rules, ST.year);
+    return a === b ? null : { from: a, to: b };
+  }
+  /** 스위치 상태 — on 켜짐 · dis 고를 수 없음(2차가 없을 때 · 저장 중) · s 아래 글(on·off·no) · bl 막힘 글(지금 칸 값의 미리 보기 답일 때만).
+   *  막힘 글은 넓으면 상태 칸(statHtml — 줄 높이 안에 들어간다), 좁으면(카드 — 상태가 맨 위라 늘면 스위치가 밀린다) 스위치 아래에 보인다(CSS). */
+  function mergeSt(k) {
+    var v = ST.form[k], ex = !!v.extra, b = mergeBlk(curDry());
+    return { on: ex && !!v.merge, dis: !ex || ST.saving, s: !ex ? 'no' : v.merge ? 'on' : 'off', bl: b ? mergeBlText(b) : '' };
+  }
+  /** 저장할 것이 없는가 — 서버 nothing 이 참이면 없음. 거짓이어도(또는 nothing 이 없는 옛 가짜 서버 답) 바뀌는 기간이 없고 합산도 그대로면 없음:
+   *  진짜 서버 nothing 은 다른 해 설정과의 저장 차례만 달라도 거짓이다(그해를 먼저 저장해 다른 해 줄이 뒤에 있으면 다시 열기만 해도) —
+   *  그것만으로는 저장할 까닭이 없다(「조금 달라요」 경고 · 빈 확인 창 · 거짓 토스트 · 「바뀐 기간 없음」 기록이 생기지 않게).
+   *  합산만 바뀌면 changed 가 비어도 저장할 것이 있다(mergeChg). */
+  function noneOf(d) { return d.nothing === true || (!(Array.isArray(d.changed) && d.changed.length) && !mergeChg(d)); }
   /** 옮겨 가는 날의 이미 올린 기록 — [이름, 수, 단위]. 서버 칸 이름이 조금 달라도 읽는다(운행일지 trips·evidences, 개인경비·법인카드 items). */
   function recParts(k, m) {
     var p = [], num = function (v) { return +v || 0; };
@@ -335,7 +382,10 @@
     var P = probs(ST.form, ST.year);
     if (P[k].dec || P[k].jan) return chip('warn', '날짜 확인');
     var d = curDry(), bl = d && Array.isArray(d.blocked) ? d.blocked.filter(function (b) { return b && b.kind === k; }) : [];
-    if (bl.length) return chip('bad', '바꿀 수 없음') + '<span class="cys-sub">' + esc(bl.map(function (b) { return keyShort(b.key) + ' ' + blParts(b); }).join(' · ')) + '</span>';
+    // 기본지급액 합산 막힘 글(cys-mbs)은 넓을 때만 여기 — 좁으면(카드 맨 위라 글이 늘면 아래 스위치가 밀린다) 스위치 아래(cysMs)에 보인다
+    var per = bl.filter(function (b) { return b.key !== MERGE_KEY; }), mb = mergeBlk({ blocked: bl });
+    if (bl.length) return chip('bad', '바꿀 수 없음') + (per.length ? '<span class="cys-sub">' + esc(per.map(function (b) { return keyShort(b.key) + ' ' + blParts(b); }).join(' · ')) + '</span>' : '') +
+      (mb ? '<span class="cys-sub cys-mbs">' + esc(mergeBlText(mb)) + '</span>' : '');
     if (dirtyK(k)) return chip('warn', '저장 전');
     if (!isStd(k, ST.year, ST.saved[k])) return chip('ok', '정해 둠');
     return chip('', '늘 하던 대로');
@@ -363,11 +413,26 @@
       '<td data-l="12월 추가 기간"><div class="cys-v"><label class="cys-tg"><input type="checkbox" role="switch" id="cysX-' + k + '" data-cysf="X" data-k="' + k + '"' +
         (v.extra ? ' checked' : '') + (v.dec === L.d1 || ST.saving ? ' disabled' : '') + ' aria-label="' + esc(s.name + ' 12월 추가 기간(12월분 2차) 두기') + '" aria-describedby="cysXs-' + k + '">' +
         '<span class="cys-sw" aria-hidden="true"></span><span class="cys-tgt" id="cysXt-' + k + '" aria-hidden="true">' + p.Xt + '</span></label>' +
-        '<span class="cys-sub" id="cysXs-' + k + '">' + p.Xs + '</span></div></td>' +
+        '<span class="cys-sub' + (k === 'driving' ? ' cys-xs2' : '') + '" id="cysXs-' + k + '">' + p.Xs + '</span>' + (k === 'driving' ? mergeHtml(k) : '') + '</div></td>' +
       '<td data-l="1월분 끝"><div class="cys-v">' + dIn('J', minOf(L.j0), L.j1, '1월분 끝', P.jan) +
         '<span class="cys-sub" id="cysJs-' + k + '">' + p.Js + '</span><span class="cys-err" id="cysJe-' + k + '">' + p.Je + '</span></div></td>' +
       '<td data-l="2월분 시작"><div class="cys-v" id="cysF-' + k + '">' + p.F + '</div></td>' +
       '<td data-l="상태" class="cys-stc"><div class="cys-v" id="cysS-' + k + '">' + p.S + '</div></td></tr>';
+  }
+  /** 기본지급액 합산 스위치(운행일지 줄 — 「12월 추가 기간」 칸, 2차 스위치 아래 · 같은 꼴). 아래 글 셋(켜짐 · 꺼짐 · 2차 없음)은
+   *  한 자리에 겹쳐 두고 하나만 보인다 — 스위치를 바꿔 글 줄 수가 달라져도 칸 높이가 그대로라 줄·표가 움직이지 않는다
+   *  (2026-11-25 「적는 동안 화면이 움직이면 안 된다」). 좁을 때만 막힘 글(data-bl)이 그 자리에 대신 보인다 —
+   *  서버 답이 와서야 생기는 글이라, 좁을 때는 가장 긴 막힘 글(결재 중·완료 세 자리 — 잠금은 모든 사람의 2차·1월분을 센다)을
+   *  늘 숨겨 겹쳐 두어(cys-msz) 그 자리를 미리 잡는다. 2차가 없으면 꺼짐 + 고를 수 없음 — 사라지지 않는다. */
+  function mergeHtml(k) {
+    var st = mergeSt(k);
+    return '<label class="cys-tg"><input type="checkbox" role="switch" id="cysM-' + k + '" data-cysf="M" data-k="' + k + '"' + (st.on ? ' checked' : '') + (st.dis ? ' disabled' : '') +
+      // 화면 읽기 이름 = 시스템 이름 + 보이는 글(MERGE_NAME) 한 덩이 — 음성으로 보이는 글을 불러도 잡히게(최종 검토 F11). 뜻은 아래 글(aria-describedby)이 읽힌다
+      ' aria-label="' + esc(SYS[k].name + ' ' + MERGE_NAME) + '" aria-describedby="cysMs-' + k + '">' +
+      '<span class="cys-sw" aria-hidden="true"></span><span class="cys-tgt" aria-hidden="true">' + esc(MERGE_NAME) + '</span></label>' +
+      '<span class="cys-sub cys-ms" id="cysMs-' + k + '" data-s="' + st.s + '"' + (st.bl ? ' data-bl=""' : '') + '><span data-s="on">' + esc(MERGE_SUB.on) + '</span><span data-s="off">' +
+      esc(MERGE_SUB.off) + '</span><span data-s="no">' + esc(MERGE_SUB.no) + '</span><span data-s="bl" id="cysMb-' + k + '">' + esc(st.bl) + '</span>' +
+      '<span class="cys-msz" aria-hidden="true">' + esc(mergeBlText({ submitted: 999, approved: 999 })) + '</span></span>';
   }
   /** 표 한 줄의 바뀌는 조각만 다시 쓴다(입력 칸은 그대로 — 치던 자리를 잃지 않게). */
   function paintRow(k) {
@@ -381,6 +446,14 @@
     if (di.value !== v.dec && document.activeElement !== di) di.value = v.dec;
     if (ji && ji.value !== v.jan && document.activeElement !== ji) ji.value = v.jan;
     if (xi) { xi.checked = !!v.extra; xi.disabled = v.dec === L.d1 || ST.saving; }
+    var mi = $('cysM-' + k), ms = $('cysMs-' + k), mb = $('cysMb-' + k);
+    if (mi) {
+      var m = mergeSt(k);
+      mi.checked = m.on; mi.disabled = m.dis;
+      if (ms && ms.getAttribute('data-s') !== m.s) ms.setAttribute('data-s', m.s);
+      if (ms && ms.hasAttribute('data-bl') !== !!m.bl) { if (m.bl) ms.setAttribute('data-bl', ''); else ms.removeAttribute('data-bl'); }
+      if (mb && mb.textContent !== m.bl) mb.textContent = m.bl;
+    }
     Object.keys(p).forEach(function (id) { var e = $('cys' + id + '-' + k); if (e && e.innerHTML !== p[id]) e.innerHTML = p[id]; });
     di.setAttribute('aria-invalid', P.dec ? 'true' : 'false');
     if (ji) ji.setAttribute('aria-invalid', P.jan ? 'true' : 'false');
@@ -395,7 +468,9 @@
     var chk = {}, blk = {};
     ch.forEach(function (c) { chk[c.key] = c; });
     bl.forEach(function (b) { blk[b.key] = b; });
-    var head = bl.length ? chip('bad', '바꿀 수 없음') : ch.length ? chip('warn', '바뀜 ' + n0(ch.length) + '곳') : chip('', '그대로');
+    // 운행일지 기본지급액 합산 — 기간이 아니라 기간 목록(pills)에는 없다. 바뀌거나 막히면 한 줄(2026-11-30)
+    var mb = k === 'driving' ? mergeBlk(d) : null, mc = k === 'driving' ? mergeChg(d) : null, nCh = ch.length + (mc ? 1 : 0);
+    var head = bl.length ? chip('bad', '바꿀 수 없음') : nCh ? chip('warn', '바뀜 ' + n0(nCh) + '곳') : chip('', '그대로');
     var pills = per.map(function (p) {
       var c = chk[p.key], b = blk[p.key], isNew = c && !isYmd(c.old_lo);
       var nm = String(p.label || '').replace(/^\d{4}년\s*/, '') || keyShort(p.key);
@@ -405,7 +480,8 @@
     var gone = ch.filter(function (c) { return !isYmd(c.lo); });
     var h = '<div class="cys-pk" data-k="' + k + '"><div class="cys-pkh"><b>' + esc(SYS[k].name) + '</b>' + head + '</div><div class="cys-pkb">' +
       (pills ? '<ol class="cys-pl" aria-label="' + esc(SYS[k].name) + ' 기간">' + pills + '</ol>' : '') +
-      (gone.length ? '<p class="cys-gone">' + esc(gone.map(chgText).join(' · ')) + '</p>' : '');
+      (gone.length ? '<p class="cys-gone">' + esc(gone.map(chgText).join(' · ')) + '</p>' : '') +
+      (mb ? '<p class="cys-mg bad">' + esc(mergeBlText(mb)) + '</p>' : mc ? '<p class="cys-mg">' + esc(mergeChgText(mc.from, mc.to)) + '</p>' : '');
     if (mv.length) {
       h += '<table class="cys-mv"><caption class="sr">' + esc(SYS[k].name) + '에서 다른 기간으로 옮겨 가는 날</caption><thead><tr>' +
         '<th scope="col">옮겨 가는 날</th><th scope="col">지금</th><th scope="col">바꾼 뒤</th><th scope="col" class="n">이미 올린 기록(건)</th></tr></thead><tbody>' +
@@ -432,6 +508,9 @@
   function barState() {
     var Y = ST.year, P = probs(ST.form, Y), d = curDry(), dirty = isDirty();
     var bl = d && Array.isArray(d.blocked) ? d.blocked : [], chN = d && Array.isArray(d.changed) ? d.changed.length : 0;
+    // 「바꿀 것 없음」은 서버 nothing + 바뀌는 기간·합산으로(noneOf — 합산만 바뀌면 changed 가 비어도 저장할 것이 있고,
+    //   저장 차례만 다른 nothing false 는 저장할 것이 없다 — 2026-11-30)
+    var none = d ? noneOf(d) : false;
     var t = '', cls = '';
     if (ST.saving) t = '저장하는 중…';
     else if (ST.saveErr) { t = ST.saveErr; cls = 'bad'; }
@@ -439,12 +518,12 @@
     else if (ST.dryErr && !ST.dryBusy) { t = ST.dryErr; cls = 'bad'; }
     else if (bl.length) { t = lockedText(bl); cls = 'bad'; }
     else if (!d) t = dirty ? '미리 보기를 불러오는 중…' : '';
-    else if (!chN) t = '바꾼 것이 없어요. 날짜를 고르면 미리 보기가 바로 바뀌어요.';   // 이 글은 미리 보기 아래에 있다(2026-10-20 V3 다듬기 — 「아래」라 했다)
+    else if (none) t = '바꾼 것이 없어요. 날짜를 고르면 미리 보기가 바로 바뀌어요.';   // 이 글은 미리 보기 아래에 있다(2026-10-20 V3 다듬기 — 「아래」라 했다)
     else if (!dirty) { t = '저장된 설정이 이 화면과 조금 달라요. 저장하면 미리 보기처럼 맞춰져요.'; cls = 'warn'; }
-    else t = '저장하면 직원 화면·포털 마감 일정이 바로 바뀌어요.';
+    else t = chN ? '저장하면 직원 화면·포털 마감 일정이 바로 바뀌어요.' : '저장하면 기본지급액 합산 설정이 바로 바뀌어요.';
     return {
       t: t, cls: cls,
-      save: !(ST.saving || P.any || (ST.dryErr && !ST.dryBusy) || bl.length > 0 || (d ? !chN : !dirty)),
+      save: !(ST.saving || P.any || (ST.dryErr && !ST.dryBusy) || bl.length > 0 || (d ? none : !dirty)),
       def: !(ST.saving || KINDS.every(function (k) { return isStd(k, Y, ST.form[k]); })),
       at: d && ST.dryAt ? when(new Date(ST.dryAt).toISOString()).replace(/^.* /, '') + ' 서버 계산' : '서버 계산'
     };
@@ -478,6 +557,9 @@
         ch = Array.isArray(ch) ? ch : [];
         var by = {};
         ch.forEach(function (c) { if (c && SYS[c.kind]) (by[c.kind] = by[c.kind] || []).push(chgText(c)); });
+        // 기본지급액 합산을 바꾼 줄(2026-11-30) — 그해(r.year) 키 앞뒤(before·after)를 견준다. SQL 로 고친 줄(해 없음)은 보지 않는다
+        var m0 = r.year ? bmOn(jsonOf(r.before), r.year) : false, m1 = r.year ? bmOn(jsonOf(r.after), r.year) : false;
+        if (m0 !== m1) (by.driving = by.driving || []).push(mergeChgText(m0, m1));
         var lines = KINDS.filter(function (k) { return by[k]; }).map(function (k) {
           return '<li><b>' + esc(SYS[k].name) + '</b> ' + esc(by[k].join(' · ')) + '</li>';
         });
@@ -491,6 +573,7 @@
       }).join('') + '</tbody></table>';
   }
   function paintLog() { var e = $('cysLog'); if (e) e.innerHTML = logHtml(); }
+  function jsonOf(x) { if (typeof x === 'string') { try { return JSON.parse(x); } catch (e) { return null; } } return x; }
 
   /* ══════════════════ 화면 ══════════════════ */
   function headHtml(withYear) {
@@ -570,7 +653,7 @@
       paintBar();
       if (!d) { C.toast(ST.dryErr || '미리 보기를 불러오지 못했어요. 잠시 후 다시 해 주세요.', true); return; }
       if (Array.isArray(d.blocked) && d.blocked.length) { C.toast(lockedText(d.blocked), true); return; }
-      if (!(Array.isArray(d.changed) && d.changed.length)) { C.toast('바뀐 것이 없어요.'); return; }
+      if (noneOf(d)) { C.toast('바뀐 것이 없어요.'); return; }
       openConfirm(d);
     });
   }
@@ -588,16 +671,19 @@
     return '이미 올린 ' + what + '이 ' + (dest.length === 1 ? dest[0] + ro(dest[0]) : '다른 기간(' + dest.join(', ') + ')으로') + ' 옮겨 가요.';
   }
   function openConfirm(d) {
-    var Y = ST.year, ch = d.changed || [], mv = d.moved || [];
-    var body = '<div class="cys-cf"><p class="cys-cfl">' + Y + '년 연말 마감 기간을 이렇게 바꿔요. <b>저장하면 직원 화면과 포털 마감 일정에 바로 반영돼요.</b></p>';
+    var Y = ST.year, ch = d.changed || [], mv = d.moved || [], mc = mergeChg(d);
+    // 기간이 그대로고 합산만 바뀌면(2026-11-30) 마감 일정 이야기는 빼고 「설정」으로
+    var body = '<div class="cys-cf"><p class="cys-cfl">' + Y + '년 연말 ' +
+      (ch.length ? '마감 기간을 이렇게 바꿔요. <b>저장하면 직원 화면과 포털 마감 일정에 바로 반영돼요.</b>' : '설정을 이렇게 바꿔요.') + '</p>';
     KINDS.forEach(function (k) {
-      var c = ch.filter(function (x) { return x && x.kind === k; });
-      if (!c.length) return;
-      body += '<div class="cys-cfk" data-k="' + k + '"><h3>' + esc(SYS[k].name) + '</h3><table class="cys-cft"><thead><tr><th scope="col">기간</th><th scope="col">지금</th><th scope="col">바꾼 뒤</th></tr></thead><tbody>' +
+      var c = ch.filter(function (x) { return x && x.kind === k; }), m = k === 'driving' ? mc : null;
+      if (!c.length && !m) return;
+      body += '<div class="cys-cfk" data-k="' + k + '"><h3>' + esc(SYS[k].name) + '</h3>' + (c.length ? '<table class="cys-cft"><thead><tr><th scope="col">기간</th><th scope="col">지금</th><th scope="col">바꾼 뒤</th></tr></thead><tbody>' +
         c.map(function (x) {
           return '<tr><th scope="row">' + esc(keyShort(x.key)) + '</th><td>' + esc(isYmd(x.old_lo) ? span(x.old_lo, x.old_hi) : '없음') + '</td><td>' +
             esc(isYmd(x.lo) ? span(x.lo, x.hi) : '없앰') + '</td></tr>';
-        }).join('') + '</tbody></table><p class="cys-cfm">' + esc(movedSentence(k, mv)) + '</p></div>';
+        }).join('') + '</tbody></table><p class="cys-cfm">' + esc(movedSentence(k, mv)) + '</p>' : '') +
+        (m ? '<p class="cys-cfm">' + esc(m.to ? MERGE_NAME + '을 켜요. ' + MERGE_SUB.on + '.' : MERGE_NAME + '을 꺼요. ' + MERGE_SUB.off + '.') + '</p>' : '') + '</div>';
     });
     var note = String((($('cysNote') || {}).value) || ST.note || '').trim();
     if (note) body += '<p class="cys-cfn">사유: ' + esc(note) + '</p>';
@@ -613,6 +699,7 @@
     var Y = ST.year;
     if (ST.cfKey !== sig(ST.form, Y)) { C.closePanel(); C.toast('그사이 값이 바뀌었어요. 미리 보기를 다시 확인하고 저장해 주세요.', true); return; }
     var note = String((($('cysNote') || {}).value) || ST.note || '').trim().slice(0, 200);
+    var mOld = bmOn(ST.rules, Y);
     ST.saving = true; ST.saveErr = '';
     var g = $('cysGo'); if (g) { g.disabled = true; g.textContent = '저장하는 중…'; }
     paint();
@@ -629,8 +716,12 @@
       };
       if (j && j.nothing) { done('바뀐 것이 없어요.'); return; }
       var raw = j && j.cycle_rules && typeof j.cycle_rules === 'object' ? j.cycle_rules : null;
+      var chN = j && Array.isArray(j.changed) ? j.changed.length : 0;
       var after = function () {
-        done('저장했어요. 직원 화면·포털 마감 일정이 바로 바뀌어요.' + (+(j && j.restamped) ? ' 법인카드 ' + n0(j.restamped) + '줄을 새 기간으로 옮겼어요.' : ''));
+        // 기간은 그대로고 기본지급액 합산만 바뀌었으면 마감 일정 대신 합산 한 줄(2026-11-30)
+        var mNew = bmOn(ST.rules, Y);
+        done('저장했어요. ' + (!chN && mOld !== mNew ? MERGE_NAME + '을 ' + (mNew ? '켰어요.' : '껐어요.') : '직원 화면·포털 마감 일정이 바로 바뀌어요.') +
+          (+(j && j.restamped) ? ' 법인카드 ' + n0(j.restamped) + '줄을 새 기간으로 옮겼어요.' : ''));
         apply(ST.rules);
         C.loadAll();
       };
@@ -653,7 +744,8 @@
   function toDefault() {
     if (!ST.form || ST.saving) return;
     var Y = ST.year;
-    KINDS.forEach(function (k) { ST.form[k] = { dec: stdDec(k, Y), extra: false, jan: stdJan(k, Y) }; });
+    // 칸 모양(키 차례 · 운행일지 merge)은 그대로 두고 값만 — 저장 전 비교(dirtyK)가 JSON 글자로 견준다
+    KINDS.forEach(function (k) { var v = ST.form[k]; v.dec = stdDec(k, Y); v.extra = false; v.jan = stdJan(k, Y); if ('merge' in v) v.merge = false; });
     ST.hint = {};
     C.toast('세 시스템 모두 기본으로 바꿨어요. 미리 보기를 확인하고 ‘저장’을 눌러야 적용돼요.');
     later();
@@ -676,12 +768,18 @@
     if (f === 'X') {
       if (!!v.extra === !!t.checked) return;
       v.extra = !!t.checked; ST.hint[k] = '';
+      // 운행일지 기본지급액 합산: 2차를 켜면 합산도 켜고(기본), 끄면 합산도 끈다 — 2차 없이는 켤 수 없다(2026-11-30)
+      if ('merge' in v) v.merge = v.extra;
+    } else if (f === 'M') {
+      if (!v.extra) { t.checked = false; return; }     // 2차가 없으면 고를 수 없다(스위치가 막혀 있다 — 만일을 위해)
+      if (!!v.merge === !!t.checked) return;
+      v.merge = !!t.checked;
     } else {
       var fld = f === 'D' ? 'dec' : 'jan';
       if (v[fld] === t.value) return;
       v[fld] = t.value; ST.hint[k] = '';
-      // 12월분 끝을 12.31 로 하면 추가 기간이 남을 날이 없다 — 끄고 까닭을 적는다
-      if (fld === 'dec' && v.extra && v.dec === lim(Y).d1) { v.extra = false; ST.hint[k] = '12월분이 12.31까지라 추가 기간을 껐어요.'; }
+      // 12월분 끝을 12.31 로 하면 추가 기간이 남을 날이 없다 — 끄고 까닭을 적는다(합산도 같이 꺼진다)
+      if (fld === 'dec' && v.extra && v.dec === lim(Y).d1) { v.extra = false; if ('merge' in v) v.merge = false; ST.hint[k] = '12월분이 12.31까지라 추가 기간을 껐어요.'; }
     }
     later();
   }
@@ -747,6 +845,18 @@
       '.cys-in{width:152px;max-width:100%;height:40px;padding:0 10px;font-size:14px;font-variant-numeric:tabular-nums;color:var(--ink-900)}',
       '.cys-in[aria-invalid=true]{border-color:var(--red)}',
       '.cys-sub{display:block;font-size:13px;color:var(--ink-600);font-variant-numeric:tabular-nums;line-height:1.5}',
+      /* 기본지급액 합산 스위치 아래 글 — 셋을 한 칸에 겹쳐 두고 하나만 보인다(높이 = 가장 긴 글 · 스위치를 바꿔도 칸이 안 움직인다).
+         막힘 글: 넓으면 상태 칸(.cys-mbs — 운행일지 줄 높이 안) · 좁으면 이 자리에 대신(카드 맨 위 상태 칸이 늘면 스위치가 밀린다).
+         넓을 때 막힘 글 자리는 display:none — 겹친 칸 높이에 끼지 않게 */
+      '.cys-ms{display:grid}.cys-ms>span{grid-area:1/1;visibility:hidden}',
+      '.cys-ms[data-s=on]>[data-s=on],.cys-ms[data-s=off]>[data-s=off],.cys-ms[data-s=no]>[data-s=no]{visibility:visible}',
+      '.cys-ms>[data-s=bl],.cys-mbs{color:var(--red-700)}',
+      /* 좁을 때 막힘 글 자리 — 가장 긴 막힘 글(cys-msz, 늘 숨김)을 겹쳐 두어 서버 답이 와도 칸이 안 는다. 넓을 때는 막힘 글이 상태 칸이라 필요 없다 */
+      '.cys:not(.narrow) .cys-ms>[data-s=bl],.cys:not(.narrow) .cys-msz,.cys.narrow .cys-mbs{display:none}',
+      '.cys.narrow .cys-ms[data-bl]>span{visibility:hidden}.cys.narrow .cys-ms[data-bl]>[data-s=bl]{visibility:visible}',
+      /* 넓을 때 운행일지 2차 아래 글은 늘 두 줄 자리(3em = 13px×1.5×2) — 12월분 끝을 12.31 로 골라 까닭 글이 두 줄이 돼도 아래 합산 스위치·
+         줄 높이·다음 줄이 안 움직인다(표가 되는 폭에서 그 글은 늘 두 줄 안). 한 줄일 때 남는 줄은 두 스위치 묶음 사이를 갈라 준다 */
+      '.cys:not(.narrow) .cys-xs2{min-height:3em}',
       '.cys-err{display:block;font-size:13px;color:var(--red-700);line-height:1.5}.cys-err:empty,.cys-std:empty{display:none}',
       '.cys-feb{display:block;font-size:15px;font-weight:700;color:var(--ink-900);font-variant-numeric:tabular-nums;line-height:40px}',
       '.cys-chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:13px;font-weight:700;white-space:nowrap;background:var(--ink-100);color:var(--ink-700)}',
@@ -775,6 +885,7 @@
       '.cys-p em{font-style:normal;font-size:13px;font-weight:700;color:var(--warn)}.cys-p em.bad{color:var(--red-700)}',
       '.cys-p.chg{border-color:var(--ink-800)}.cys-p.blk{border-color:var(--red)}',
       '.cys-gone{margin:0;font-size:13px;color:var(--ink-700)}',
+      '.cys-mg{margin:0;font-size:13px;color:var(--ink-700)}.cys-mg.bad{color:var(--red-700)}',
       '.cys-prev.stale .cys-pk{opacity:.55}',
       '.cys-mv{max-width:640px}',
       '.cys-mv thead th{height:36px}',
@@ -805,7 +916,7 @@
       '.cys-cft thead th{position:static;height:34px;padding:0 10px;background:var(--ink-50);border-bottom:1px solid var(--ink-200);font-size:13px;font-weight:700;color:var(--ink-600);text-align:left;white-space:nowrap}',
       '.cys-cft tbody th,.cys-cft tbody td{padding:8px 10px;border-bottom:1px solid var(--ink-100);text-align:left;font-weight:400;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink-800)}',
       '.cys-cft tbody th{font-weight:700;color:var(--ink-900)}',
-      '.cys-cfm{margin:8px 0 0;color:var(--ink-700)}',
+      '.cys-cfm{margin:8px 0 0;color:var(--ink-700)}.cys-cfk h3+.cys-cfm{margin-top:0}',
       '.cys-cfn{margin:12px 0 0;color:var(--ink-700)}',
       '.cys-cfq{margin:12px 0 0;font-weight:700;color:var(--ink-900)}',
       /* 좁을 때(본문 칸 900 미만 — 폰·태블릿·작은 노트북): 시스템마다 카드, 이름표 왼쪽 · 값 오른쪽 */

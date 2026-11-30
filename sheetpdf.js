@@ -388,15 +388,25 @@
     c.y = Math.max(iy, boxBottom) + 4 * MM;
 
     // ── 요약 한 줄 ──
+    // 연말 기본지급액 1월분 합산(2026-11-30) — 시트 자료의 bp(driving-app.js sheetDataFor · bpOf)가 있으면 기본지급액 칸은 bp.amount,
+    //   요약 줄 바로 아래 한 줄 bp.note(「기본지급액은 1월분에 합산해요」 · 「12월분 2차(…) …km 포함 · 기준 …km」 …). 없으면 예전 그대로(줄 km 의 계단).
+    //   총 운행거리는 늘 그 시트 줄의 합이다(합계 = 줄의 합이 깨지지 않게 — 넘긴 km 는 글과 기본지급액에만 든다).
+    var bp = sh.bp && typeof sh.bp === 'object' ? sh.bp : null;
     var sw = [30, 28, 30, 28, 34, 40].map(function (m) { return m * MM; });
     c.row([
       { w: sw[0], t: '총 운행거리(Km)', size: 8.5, align: 'center', fill: 0.95 },
       { w: sw[1], t: n0(t.km), size: 8.5, align: 'right', padX: 2.4 * MM },
       { w: sw[2], t: '기본지급액(원)', size: 8.5, align: 'center', fill: 0.95 },
-      { w: sw[3], t: n0(basePay(t.km)), size: 8.5, align: 'right', padX: 2.4 * MM },
+      { w: sw[3], t: n0(bp ? bp.amount : basePay(t.km)), size: 8.5, align: 'right', padX: 2.4 * MM },
       { w: sw[4], t: '■ 유류 기준단가', size: 8.5, align: 'center', fill: 0.95 },
       { w: sw[5], t: sh.quarterLabel || '', size: 8.5, align: 'right', padX: 2.4 * MM }
     ], { minH: 7 * MM });
+    if (bp && bp.note) {
+      // 표 아래 범례와 같은 꼴(칸 없이 한 줄 · 회색 · 왼쪽 MX) — 본문 폭보다 길면 맞을 때까지 줄인다(칸 글자와 같은 0.2pt 씩 · 4.5pt 까지)
+      c.y += 1.4 * MM;
+      c.text(bp.note, MX, c.y, { size: 7.5, color: 0.3, maxW: CW });
+      c.y += 7.5 * LH;
+    }
     c.y += 3 * MM;
     return drawSheetBody(c, sh, calc, t);
   }
