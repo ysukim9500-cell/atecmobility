@@ -757,7 +757,11 @@
     //   첫 줄이 카드 묶음 머리 줄(colspan 10)이어도 폭이 col 로 정해진다. 칸 수·차례는 그대로(폰·태블릿 카드는 nth-child 로 칸을 놓는다)
     var cols = '<colgroup><col class="k-no"><col class="k-dt"><col class="k-tm"><col class="k-mer"><col class="k-biz"><col class="k-amt">' +
       '<col class="k-cat"><col class="k-pur"><col class="k-note"><col class="k-act"></colgroup>';
-    return (sel ? C.mselAllLine('c', 'ctab') : '') + '<div class="panel"><div class="scroll tall cscroll" data-rows><table class="ctab">' + cols + '<thead><tr><th class="n' + (sel ? ' mselth">' + C.mselAll('c') : '">') + '순번</th><th>승인일</th><th>시간</th><th>가맹점</th><th>업종</th>' +
+    // 지울 줄이 없으면(줄이 모두 잠김 — 상신한 문서에 듦) 표에 nodel — PC 표가 끝 칸(「삭제」)·고르기 네모를 거두고 그 폭을 가맹점·사용목적·비고에 준다
+    //   (2026-11-30 사용자 「비고란쪽이나 이런곳이 너무 작아」). 칸 수는 그대로 · 폭은 CSS(.ctab.nodel) · 그 자리에서 잠기고 풀리면 paintNodel.
+    //   저장 못 한 칸(FAILED)이 남았으면 거두지 않는다(검토 6 — paintNodel 과 같은 규칙)
+    var nodel = rows.length > 0 && !Object.keys(FAILED).length && rows.every(lineLocked);
+    return (sel ? C.mselAllLine('c', 'ctab') : '') + '<div class="panel"><div class="scroll tall cscroll" data-rows><table class="ctab' + (nodel ? ' nodel' : '') + '">' + cols + '<thead><tr><th class="n' + (sel ? ' mselth">' + C.mselAll('c') : '">') + '순번</th><th>승인일</th><th>시간</th><th>가맹점</th><th>업종</th>' +
       '<th class="n">승인금액</th><th>구분</th><th>사용목적</th><th>비고</th><th></th></tr></thead><tbody>' + body +
       '</tbody><tfoot><tr><td colspan="5">합계 ' + n0(rows.length) + '건</td><td class="n total">' + n0(R.totals(rows).cost) + '</td><td colspan="4"></td></tr></tfoot></table></div></div>' + (sel ? C.mselBar('c') : '');
   }
@@ -825,6 +829,13 @@
         // 사용목적 칸 최소 폭(2026-10-15 220 → 180 줄 style)은 뺐다(2026-11-25) — PC 표는 칸 폭이 고정(col)이라 최소 폭이 표를 상자 밖으로 밀었다. 폭은 CSS
         '>';
     };
+    // 잠긴 칸 글 상자(.cro, 2026-11-30 사용자 「비고란쪽이나 이런곳이 너무 작아」) — PC 표는 잠긴 줄(tr.clock)의 사용목적·비고를 한 줄 입력칸 대신 이 상자에 두 줄까지
+    //   보인다(넘치면 「…」 + 전체 글 title). 모든 줄에 그려 둔다 — 그 자리에서 잠기면 paintLocks 가 그때 입력칸 값을 넣는다. 폰·태블릿 카드는 늘 숨김(잠긴 입력칸 그대로).
+    //   빈칸뿐인 글은 비워 둔다 — 빈 글 상자는 CSS 가 보이지 않는 글 한 줄을 넣어 칸 기준선을 지킨다(빈칸만 있으면 줄이 없어 상자가 위로 떴다)
+    var ro = function (f) {
+      var v = String(it[f] == null ? '' : it[f]);
+      return '<div class="cro" data-cro="' + f + '"' + (locked && v.trim() ? ' title="' + esc(v) + '"' : '') + '><span class="c2l">' + (v.trim() ? esc(v) : '') + '</span></div>';
+    };
     var cls = (MISSING[it.id] ? ' cmiss' : '') + (locked ? ' clock' : '');
     return '<tr data-crow="' + it.id + '"' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' +
       '<td class="n" data-l="순번">' + (C.mselBox ? C.mselBox('c', { id: String(it.id), amt: it.amount,
@@ -833,7 +844,8 @@
       '<td data-l="승인일">' + esc(String(it.appr_date || '').slice(5).replace('-', '.')) + '</td>' +
       '<td class="dim" data-l="시간">' + esc(String(it.appr_time || '').slice(0, 5)) + '</td>' +
       // 「파일에 없는 줄」 표시는 가맹점 아래 줄에 — 가맹점 옆에 붙이면 칸이 넓어져 맨 끝 「지우기」가 표 밖으로 밀렸다(2026-10-15)
-      '<td class="el" data-l="가맹점" title="' + esc(it.merchant || '') + '">' + esc(it.merchant || '—') +
+      //   가맹점 글(.c2l)은 PC 표에서 두 줄까지(넘치면 두 줄 끝 「…」 · 전체 글은 칸 title, 2026-11-30) — 폰·태블릿 카드는 예전처럼 한 줄
+      '<td class="el" data-l="가맹점" title="' + esc(it.merchant || '') + '"><span class="c2l">' + esc(it.merchant || '—') + '</span>' +
         (cancelOf(it) ? '<div style="margin-top:3px;line-height:1"><span class="st bad" data-ccancel title="' + esc((it.src.cancel.file || 'ERP 파일') + '에서 전액 취소로 확인됐어요. 청구하지 않으려면 이 줄을 지워 주세요.') + '">전액 취소된 승인</span></div>'
           : MISSING[it.id] ? '<div style="margin-top:3px;line-height:1"><span class="st warn">파일에 없는 줄</span></div>' : '') + '</td>' +
       // 업종도 칸 폭이 고정이라 길면 「…」 — 전체 글은 title(가맹점과 같게, 2026-11-25)
@@ -843,8 +855,8 @@
       //   통행료·하이패스 줄은 예시도 「예: 통행료」(「후불하이패스3건」 줄에 「예: 중식대」가 보였다 — 2026-11-03 교육 자료 로봇)
       '<td data-l="구분">' + inp('category', tollLine(it) ? '예: 통행료' : '예: 중식대') +
         (sg ? '<button type="button" class="csug" data-csug="' + it.id + '" data-cat="' + esc(sg.cat) + '" title="' + esc(sg.why) + ' — 누르면 확정">' + esc(sg.cat) + ' ✓</button>' : '') + '</td>' +
-      '<td data-l="사용목적">' + inp('purpose', '무엇에 썼는지') + '</td>' +
-      '<td data-l="비고">' + inp('note', !locked && mealWants(it) ? MEAL_PH : '') +
+      '<td data-l="사용목적">' + inp('purpose', '무엇에 썼는지') + ro('purpose') + '</td>' +
+      '<td data-l="비고">' + inp('note', !locked && mealWants(it) ? MEAL_PH : '') + ro('note') +
         '<div class="cmeal" id="cmh' + it.id + '"' + (mh ? '>' + hintHtml(mh) : ' hidden>') + '</div></td>' +
       // 줄 저장 표시(.csave)는 칸 폭을 바꾸지 않는 고정 자리(2026-11-25 — 글이 「저장 중…」·「저장됨」으로 바뀔 때마다 끝 칸 폭이 바뀌어 표 전체가 옆으로 움직였다).
       //   알림(aria-live)은 표 위 저장 줄 하나만 — 저장 한 번을 두 번 읽지 않게
@@ -946,28 +958,54 @@
     [].forEach.call(document.querySelectorAll('.ctab tr[data-crow]'), function (tr) {
       var id = tr.getAttribute('data-crow'), it = findMine(id);
       if (!it) return;
+      // 쓰는 중이라 한 줄로 남겨 둔 잠긴 줄(c1l, 아래)은 쓰는 중이 아닐 때 다시 칠하면 글 상자로(2026-11-30 검토 2)
+      if (!typing()) tr.classList.remove('c1l');
       var L = lineLocked(it);
       if (tr.classList.contains('clock') === L) return;
       out.any = true;
       if (!L && !tr.querySelector('[data-cdel]')) { out.need = true; return; }
       tr.classList.toggle('clock', L);
+      // 쓰는 중에 그 자리에서 잠기면 한 줄 입력칸 그대로(c1l) — 글 상자(두 줄)로 바꾸면 그 줄이 32 → 52px 로 높아져 아래 줄과 적던 칸이 움직였다
+      //   (2026-11-30 검토 2). 다음에 다시 그릴 때(C.render) · 쓰는 중이 아닐 때 다시 칠하면 글 상자로
+      tr.classList.toggle('c1l', L && typing());
       // 잠긴 칸은 전체 글을 title 로(글이 길면 「…」로 끝난다 — 그린 때의 inp 와 같게) · 풀리면 뗀다(비고 칸 식대 안내 title 은 아래 paintMeal 이 다시 단다)
       [].forEach.call(tr.querySelectorAll('.cin'), function (i) { i.disabled = L; if (L && i.value.trim()) i.title = i.value; else i.removeAttribute('title'); });
+      // 잠긴 칸 글 상자(.cro — PC 표가 입력칸 대신 보인다)에 지금 입력칸 값을 — 그린 뒤 적은 값 · 저장이 막혀 되돌린 값이 그대로 보이게(그린 때 옛 글 아님, 2026-11-30).
+      //   풀릴 때는 손대지 않는다(CSS 가 숨기고 입력칸이 다시 보인다)
+      if (L) [].forEach.call(tr.querySelectorAll('.cro'), function (b) {
+        var i = tr.querySelector('.cin[data-f="' + b.getAttribute('data-cro') + '"]'), v = i ? i.value : '', s = b.querySelector('.c2l') || b;
+        s.textContent = v.trim() ? v : '';        // 빈칸뿐이면 비운다(그린 때 ro 와 같게)
+        if (v.trim()) b.title = v; else b.removeAttribute('title');
+      });
       [].forEach.call(tr.querySelectorAll('[data-cdel]'), function (b) { b.hidden = L; });
       var cat = tr.querySelector('.cin[data-f="category"]');
       // 추천 칩 — 잠기면 자리째 뺀다(예전 그대로: 다른 탭·기기의 상신으로 줄 모양이 통째로 바뀌는 때) · 풀리면 구분 칸 값대로 보이기·자리만(chipOff)
       [].forEach.call(tr.querySelectorAll('[data-csug]'), function (b) { b.hidden = L; chipOff(b, !!(cat && cat.value.trim())); });
-      var box = tr.querySelector('input[data-msel]'); if (box) box.disabled = L;
+      var box = tr.querySelector('input[data-msel]');
+      // 잠기면 고른 것도 푼다 — mselSync 는 막힌 칸을 건너뛰어 체크·줄 색(msel-on)이 그대로 남았다(2026-11-30 검토 3)
+      if (box) { box.disabled = L; if (L) { box.checked = false; tr.classList.remove('msel-on'); } }
       var mh = $('cmh' + id);
       if (L) { if (mh) mh.hidden = true; } else paintMeal(id);
     });
     return out;
   }
+  /** 표의 nodel(지울 줄이 없음 — 그린 때 tableHtml 과 같은 규칙: 줄이 있고 모두 잠김 · 저장 못 한 칸 없음)을 그 자리에서 다시(2026-11-30).
+   *  다는 것은 쓰는 중이 아닐 때만(칸 폭이 바뀐다 — 적는 동안 화면이 움직이면 안 된다) · 지울 줄이 생기면 곧바로 뗀다(「삭제」·고르기 네모가 숨은 채 남지 않게).
+   *  저장 못 한 칸(FAILED)이 남았으면 거두지 않는다 — 끝 칸의 빨간 !(저장 못 함)가 숨는데 저장 줄은 「저장 못 함 1곳」이라 했다(검토 6) */
+  function paintNodel() {
+    var t = document.querySelector('table.ctab'); if (!t) return;
+    var trs = t.querySelectorAll('tr[data-crow]');
+    var all = trs.length > 0 && !Object.keys(FAILED).length && [].every.call(trs, function (tr) { return tr.classList.contains('clock'); });
+    if (!all) t.classList.remove('nodel'); else if (!typing()) t.classList.add('nodel');
+  }
   /** 잠금이 바뀐 줄을 그 자리에서 바꾸고 숫자 칸·저장 줄을 다시 쓴다. 그 자리에서 못 바꾸면(위 need) 쓰는 중이 아닐 때 다시 그린다. */
   function lockPaint() {
     var r = paintLocks();
     if (r.need && !typing()) { C.render(); return; }
+    paintNodel();          // 잠금이 바뀌었거나 저장 못 한 칸이 풀렸으면(「다시 저장」이 잠긴 줄 값을 버림) nodel 을 다시(검토 6)
     if (r.any) paintBlank();
+    // 잠긴 줄은 고른 것에서 뺀다(2026-11-30) — 고른 채 그 자리에서 잠기면 「선택 1건」 띠가 남아 지울 수 없는 줄을 「선택 삭제」로 보였다(nodel 이면 고르기 네모도 숨는다)
+    if (r.any && C.mselSync) C.mselSync();
     paintSave();
   }
   /** 칸 저장이 잠김으로 막힌 뒤 — 결재 목록과 그 기간 줄을 다시 받아(받는 동안 지금 줄 그대로) 잠긴 줄을 잠긴 모양으로. 여러 칸이 한꺼번에 막혀도 한 번만. */

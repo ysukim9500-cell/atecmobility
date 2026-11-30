@@ -12,7 +12,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="239c5c0c34">
+<meta charset="utf-8"><meta name="atec-ver" content="f71b9ba3a0">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -164,7 +164,7 @@ body.nodrv #nav > a:not([data-v="inbox"]):not(.xnav):not(.cnav),body.nodrv #nav 
 /* 결재 중이라 잠긴 입력칸 — 흰 바탕이면 고칠 수 있는 칸으로 보였다(2026-10-19 웹 사용성 1차). 회색 바탕·흐린 글자·자물쇠 */
 .inp:disabled,.inp[readonly]{background-color:var(--sunken);color:var(--ink-500);-webkit-text-fill-color:var(--ink-500);
   border-color:var(--ink-100);cursor:not-allowed;opacity:1}
-.ctab .cin:disabled{padding-right:26px;background-repeat:no-repeat;background-position:right 8px center;background-size:12px 12px;
+.ctab .cin:disabled,.ctab .cro{padding-right:26px;background-repeat:no-repeat;background-position:right 8px center;background-size:12px 12px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A0A6B0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='11' width='16' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E")}
 .ctab .cin.need:disabled{border-color:var(--ink-100);box-shadow:none}
 /* 잠긴 칸 글이 칸보다 길면 자물쇠 앞에서 글자 중간이 잘렸다(1280 비고 「김시험, 이가상」 → 「김시험, 이」+반쪽 글자, 2026-11-03 교육 자료 로봇) —
@@ -175,6 +175,9 @@ body.nodrv #nav > a:not([data-v="inbox"]):not(.xnav):not(.cnav),body.nodrv #nav 
    자리 글은 짧은 「이름·사유」(2026-11-02 고침 1차) — PC 표의 좁은 비고 칸(92~120px)에도 끝까지 들어간다(칸 폭은 그대로) */
 .ctab .cin.want{border-color:var(--warn);border-style:dashed}
 .ctab .cmeal{display:none}
+/* 잠긴 칸 글 상자(.cro, 2026-11-30 — drv-card.js rowHtml) — PC 표의 잠긴 줄에서만 보인다(아래 「D — 읽기 전용 글 두 줄」). 폰·태블릿 카드는 잠긴 입력칸 그대로.
+   자물쇠·오른쪽 여백은 위 잠긴 입력칸 규칙을 함께 쓴다 */
+.ctab .cro{display:none}
 .csug{display:flex;width:max-content;align-items:center;margin-top:4px;height:24px;padding:0 9px;border-radius:999px;border:1px dashed var(--ink-300);
   background:transparent;color:var(--ink-500);font:inherit;font-size:12px;cursor:pointer}
 .csug:hover,.csug:focus-visible{border-color:var(--red);color:var(--red)}
@@ -3716,7 +3719,7 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
    칸 폭은 그대로. 글 자리 53px(80px 칸) — 네 글자 다 보이고 다섯 글자(56.2)는 예전 92px 칸과 같은 3px. 한 표 안 자물쇠 크기가 같게 잠긴 칸 모두.
    2026-11-25: 1439 까지 — 아래 C 에서 1439 이하 구분 입력칸은 84px(글 자리 57 — 다섯 글자까지 다), 1440 이상은 96px 칸 + 예전 자물쇠(글 자리 57) */
 @media screen and (min-width:821px) and (max-width:1439px){
-  .ctab tr.clock .cin:disabled{padding-right:14px;background-position:right 3px center;background-size:9px 9px}
+  .ctab tr.clock .cin:disabled,.ctab tr.clock .cro{padding-right:14px;background-position:right 3px center;background-size:9px 9px}
 }
 /* C — 상자 안에 맞춤(2026-11-25 사용자 「옆으로 밀어야 해서 불편해요. 사이즈 맞춰 주세요」 — 상자 1126px 에 표 1185px · 1280 은 상자 966 에 1091, 실측).
    PC 표(821 이상)는 table-layout:fixed + col 폭(drv-card.js tableHtml 의 colgroup). 짧은 칸(순번·승인일·시간·업종·승인금액·구분·끝 칸)은 고정 폭,
@@ -3727,11 +3730,22 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
    추천 칩 「지급수수료 ✓」 82 도 들어감. 한 칸 덜 주면 잠긴 줄만 있는 1920 표에서 「도서구…」로 줄었다 — 실측) · 끝 칸 = 저장 표시 16 + 6 + 「삭제」 46.2.
    비율 칸의 가장 좁은 폭(표 최소 폭일 때) = 가맹점 「전액 취소된 승인」 딱지 93.7 · 비고 자리 글 「이름·사유」 48.2 가 다 보이는 폭.
    1439 이하는 칸 안쪽 여백 12(다른 표는 1280 이하만) — 1281~1439 에 16 이면 칸 열 개에 80px 이 늘어 1281~1359 에서 다시 넘쳤다(계산). 1440 이상은 예전 여백 16 · 큰 자물쇠.
-   표 최소 폭 949 = 1280 상자 966 에서 세로 스크롤 막대(17px)를 빼도 들어가는 폭. 그보다 좁은 상자(1024 등)는 예전처럼 옆으로 밀고 「삭제」 칸이 붙는다(B) */
+   표 최소 폭 949 = 1280 상자 966 에서 세로 스크롤 막대(17px)를 빼도 들어가는 폭. 그보다 좁은 상자(1024 등)는 예전처럼 옆으로 밀고 「삭제」 칸이 붙는다(B)
+   ★ 2026-11-30 사용자 「비고란쪽이나 이런곳이 너무 작아」 — 남는 폭을 사용목적 40 · 비고 34 비율로(예전 42 · 26). 가맹점은 늘 읽기 전용 글이라 남는 폭 비율 대신
+     「전액 취소된 승인」 딱지(93.7 — 실측, Pretendard)가 들어가는 고정 폭 126(1440 이상 — 안쪽 여백 32) · 118(1439 이하 — 24). 계획의 26% 는 1280 에서 103px · 1440 에서 124px 라
+     딱지가 14.4 · 1.6px 넘쳤다(1024 표 최소 폭에서는 18.9 — 실측). 1440 비고 124 → 161.
+     1439 이하 열린 줄이 있는 표는 사용목적 44 · 비고 30(검토 고침 1 — 40 · 34 면 1280 사용목적이 167 → 151 로 줄어 적는 칸 글이 글자 가운데서 잘렸다):
+     1280 사용목적 167 → 166 · 비고 103 → 113 · 1366 비고 126 → 148.
+     줄이 모두 잠긴 표(.ctab.nodel — drv-card.js tableHtml·paintNodel, 지울 줄이 없다)는 끝 칸(「삭제」)·고르기 네모를 거두고(칸 수는 그대로 — 폰 nth-child) 순번 칸을 「순번」 글
+     (22.5 — 실측)·세 자리 번호(23.1)가 들어가는 56(1440 이상)·52(1439 이하)로 줄여, 남는 폭을 가맹점 26 · 사용목적 40 · 비고 34 로 나눈다(1440 비고 206 · 1280 175) */
 @media screen and (min-width:821px){
   .scroll table.ctab{table-layout:fixed;min-width:1060px}
-  .ctab col.k-no{width:85px} .ctab col.k-dt,.ctab col.k-tm{width:70px} .ctab col.k-mer{width:32%} .ctab col.k-biz{width:92px} .ctab col.k-amt{width:103px}
-  .ctab col.k-cat{width:128px} .ctab col.k-pur{width:42%} .ctab col.k-note{width:26%} .ctab col.k-act{width:101px}
+  .ctab col.k-no{width:85px} .ctab col.k-dt,.ctab col.k-tm{width:70px} .ctab col.k-mer{width:126px} .ctab col.k-biz{width:92px} .ctab col.k-amt{width:103px}
+  .ctab col.k-cat{width:128px} .ctab col.k-pur{width:40%} .ctab col.k-note{width:34%} .ctab col.k-act{width:101px}
+  .ctab.nodel col.k-no{width:56px} .ctab.nodel col.k-mer{width:26%} .ctab.nodel col.k-act{width:0}
+  .ctab.nodel thead th:last-child,.ctab.nodel tbody tr:not(.cgrp) > td:last-child{padding:0;overflow:hidden}   /* 폭 0 칸 — 저장 표시(.csave)도 숨는다 */
+  .ctab.nodel .mselhit{display:none}   /* 줄·머리 고르기 네모(고를 줄이 없다). 폰·태블릿 카드(820 이하)는 그대로 */
+  .ctab .cin:not(:focus){text-overflow:ellipsis}   /* 칸보다 긴 글은 초점이 없을 때 끝을 「…」로 — 반쪽 글자 대신(2026-11-30 검토 고침 1). 적는 동안(초점)은 예전처럼 */
   .ctab .cin,.ctab .cin.wide{min-width:0}
   .ctab td.el{max-width:none}
   /* 추천 칩이 칸보다 길면(여섯 글자 넘는 구분) 칸 안에서 「…」 — 칩이 옆 칸을 덮지 않게(모양·높이는 그대로) */
@@ -3741,7 +3755,27 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
   .ctab thead th,.ctab tbody td,.ctab tfoot td{padding-left:12px;padding-right:12px}
   .scroll table.ctab{min-width:949px}
   .ctab col.k-no{width:77px} .ctab col.k-dt,.ctab col.k-tm{width:62px} .ctab col.k-biz{width:72px} .ctab col.k-amt{width:95px} .ctab col.k-cat{width:108px} .ctab col.k-act{width:93px}
+  .ctab col.k-mer{width:118px} .ctab.nodel col.k-no{width:52px}   /* 2026-11-30 위 ★ — 딱지 93.7 + 안쪽 여백 24 · 「순번」 22.5 + 24 */
+  .ctab:not(.nodel) col.k-pur{width:44%} .ctab:not(.nodel) col.k-note{width:30%}   /* 위 ★ 검토 고침 1 — 열린 줄이 있는 표만(모두 잠긴 표는 26 · 40 · 34 그대로) */
 }
+/* D — 읽기 전용 글 두 줄(2026-11-30 사용자 「비고란쪽이나 이런곳이 너무 작아」) — PC 표에서 가맹점(늘 읽기 전용)과 잠긴 줄(tr.clock)의 사용목적·비고는 두 줄까지 보이고
+   넘치면 두 줄 끝 「…」(전체 글은 칸·상자 title). 잠긴 칸은 한 줄 입력칸 대신 글 상자(.cro — drv-card.js rowHtml·paintLocks)를 잠긴 입력칸과 같은 바탕·테두리·자물쇠로 —
+   한 줄 = 입력칸 높이 32(글 줄 20 + 위 5.5 · 아래 4.5 + 테두리 1) · 두 줄 52. 두 줄 자르기(.c2l)는 안쪽 여백 없는 안 글에 둔다(여백 있는 상자에 두면 셋째 줄 윗부분이 아래 여백에 비친다).
+   적는 줄(안 잠긴 줄)의 입력칸은 한 줄 그대로 — 적는 동안 칸·줄 높이가 바뀌지 않는다. 쓰는 중에 그 자리에서 잠긴 줄(tr.c1l — drv-card.js paintLocks)은 다음에 다시 그릴 때까지
+   한 줄 입력칸 그대로(검토 고침 2 — 글 상자로 바꾸면 줄이 높아져 적던 칸이 움직였다). 폰·태블릿 카드(820 이하)는 예전 그대로(.cro 숨김 · 가맹점 한 줄 「…」) */
+@media screen and (min-width:821px){
+  .ctab .c2l{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+  .ctab tr.clock:not(.c1l) .cin[data-f="purpose"],.ctab tr.clock:not(.c1l) .cin[data-f="note"]{display:none}
+  /* 위 5.5 · 아래 4.5(검토 고침 4) — 5 · 5 면 글 윗선은 같고 상자 테두리만 같은 줄 구분 입력칸보다 0.5px 아래(화면에서는 줄에 따라 1px), 6 · 4 면 0.5px 위였다(1440·1280 실측).
+     글 자리는 기준선 맞춤이라 그대로 · 상자 높이 32 그대로 */
+  .ctab tr.clock:not(.c1l) .cro{display:block;box-sizing:border-box;width:100%;min-height:32px;padding-top:5.5px;padding-bottom:4.5px;padding-left:11px;font-size:13px;line-height:20px;
+    border:1px solid var(--ink-100);border-radius:var(--r-xs);background-color:var(--sunken);color:var(--ink-500);cursor:not-allowed}
+  /* 빈 글 상자도 글 한 줄(보이지 않는 폭 0 글자) — 줄이 없으면 칸 기준선이 상자 아래 끝이 되어 빈 상자만 12px 위로 떴다(card-fit D 기준선, 실측) */
+  .ctab tr.clock:not(.c1l) .cro .c2l:empty::before{content:"\200b"}
+  /* 자물쇠는 첫 글 줄에(검토 고침 5) — 가운데면 두 줄 상자에서 옆 한 줄 입력칸 자물쇠보다 10px 아래였다. 위 9 = 입력칸 안쪽 높이 30 − 그림 12 의 반 */
+  .ctab tr.clock .cro{background-position:right 8px top 9px}
+}
+@media screen and (min-width:821px) and (max-width:1439px){ .ctab tr.clock .cro{background-position:right 3px top 10.5px} }   /* 작은 자물쇠 9px — (30 − 9) ÷ 2 */
 @media (max-width:820px){ .ctab colgroup{display:none} }   /* 폰·태블릿 카드(표가 block)에는 칸 폭이 없다 */
 @media screen and (min-width:821px){
   .ctab thead th:last-child,.ctab tbody tr:not(.cgrp) > td:last-child{position:sticky;right:0;z-index:2;background:var(--surface)}
@@ -4061,29 +4095,29 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=239c5c0c34"></script>
-<script src="hipass.js?v=239c5c0c34"></script>
-<script src="xlsx.js?v=239c5c0c34"></script>
-<script src="money-rule.js?v=239c5c0c34"></script>
+<script src="cycle-rules.js?v=f71b9ba3a0"></script>
+<script src="hipass.js?v=f71b9ba3a0"></script>
+<script src="xlsx.js?v=f71b9ba3a0"></script>
+<script src="money-rule.js?v=f71b9ba3a0"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=239c5c0c34"></script>
+<script src="toll-suggest.js?v=f71b9ba3a0"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=239c5c0c34"></script>
-<script src="drv-verify.js?v=239c5c0c34"></script>
-<script src="drv-prints.js?v=239c5c0c34"></script>
-<script src="drv-org.js?v=239c5c0c34"></script>
-<script src="drv-expense.js?v=239c5c0c34"></script>
+<script src="sheetpdf.js?v=f71b9ba3a0"></script>
+<script src="drv-verify.js?v=f71b9ba3a0"></script>
+<script src="drv-prints.js?v=f71b9ba3a0"></script>
+<script src="drv-org.js?v=f71b9ba3a0"></script>
+<script src="drv-expense.js?v=f71b9ba3a0"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=239c5c0c34"></script>
-<script src="card-erp.js?v=239c5c0c34"></script>
-<script src="card-sheet.js?v=239c5c0c34"></script>
-<script src="drv-card.js?v=239c5c0c34"></script>
+<script src="card-rules.js?v=f71b9ba3a0"></script>
+<script src="card-erp.js?v=f71b9ba3a0"></script>
+<script src="card-sheet.js?v=f71b9ba3a0"></script>
+<script src="drv-card.js?v=f71b9ba3a0"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=239c5c0c34"></script>
+<script src="drv-cycles.js?v=f71b9ba3a0"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=239c5c0c34"></script>
+<script src="live.js?v=f71b9ba3a0"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=239c5c0c34"></script>
-<script src="driving-app.js?v=239c5c0c34"></script>
+<script src="comments.js?v=f71b9ba3a0"></script>
+<script src="driving-app.js?v=f71b9ba3a0"></script>
 </body>
 </html>

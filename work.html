@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="239c5c0c34">
+<meta charset="utf-8"><meta name="atec-ver" content="f71b9ba3a0">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,9 +23,9 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=239c5c0c34"></script>
+<script src="cycle-rules.js?v=f71b9ba3a0"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=239c5c0c34"></script>
+<script src="live.js?v=f71b9ba3a0"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -705,7 +705,12 @@ footer .wrap{font-size:13px}
       gs.forEach(function (g) {
         var og = document.createElement('optgroup'); og.label = g.division;
         if (g.direct || !g.teams.length) opt(og, g.division, g.teams.length ? g.division + ' (직속)' : g.division);
-        g.teams.forEach(function (t) { opt(og, t, t); });
+        // 팀 아래 센터·파트도 고를 수 있게 — 팀 밑에 들여 쓴다. 값은 「팀 · 센터」(관리자가 승인할 때 자리를 바로 알게, 2026-11-30 사용자 「센터/파트까지는 다 넣어줘야하는거 아닌가?」).
+        //   서버가 units 를 안 주면(예전 서버) 팀까지만 — 예전과 같다
+        g.teams.forEach(function (t) {
+          opt(og, t, t);
+          ((g.units && g.units[t]) || []).forEach(function (u) { opt(og, t + ' · ' + u, '　· ' + u); });
+        });
         sel.appendChild(og);
       });
       opt(sel, '', '목록에 없음(관리자가 정해요)');
