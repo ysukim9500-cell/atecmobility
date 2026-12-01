@@ -5282,21 +5282,77 @@
     paintPills(); paintCycle();
     navRepaint();
   }
-  /** 다시 그린 뒤 위치를 맞출 줄 — 화면 위쪽(머리띠 아래)에 처음 보이는 「열쇠가 있는 줄」(운행·영수증·경비·카드·사람·차량·결재 완료 줄, N9). */
+  /** 다시 그린 뒤 위치를 맞출 줄 — 화면 위쪽(머리띠 아래)에 처음 보이는 「열쇠가 있는 줄」(운행·영수증·경비·카드·사람·차량·결재 완료 줄, N9).
+   *  창 기준점(win)은 예전처럼 그 줄 하나 — 자기 스크롤 상자(navBox) 안 줄이면 창은 그 상자가 페이지에서 움직인 만큼만 맞춘다.
+   *  상자는 따로(boxes) — 머리띠 위로 다 지나가지 않은 자기 스크롤 상자마다(화면 아래로 벗어난 상자도) 그 안에서 보던 줄을 붙잡아, 그 줄이 상자 안에서
+   *  움직인 만큼(위 줄들이 커지거나 줄이 끼어듦) 상자 스크롤을 더한다. 창 기준점이 상자 위 페이지 줄이어도(지난 기간 띠의 [data-cyc] 단추 등) · 창이 맨 위여도
+   *  상자 안 보던 줄은 그대로(2026-12-01 리뷰). 예전엔 상자 안에서 줄이 움직인 만큼 창 전체를 굴렸다(2026-12-01 법인카드 결재 완료 표 — 첫 출력 딱지로
+   *  상태 칸이 넓어져 줄마다 3px 커지자 창이 71px 튐). 창 맨 위(8px 안)면 창 기준점은 잡지 않는다(예전 그대로) · 상자 맨 위(8px 안)면 그 상자 안은 맞추지 않는다(위에 끼어든 줄이 보이게). */
   var NAV_ANCHOR = ['data-trip', 'data-evrow', 'data-xrow', 'data-crow', 'data-person', 'data-xperson', 'data-cperson', 'data-car', 'data-cyc', 'data-frow', 'data-eduvrow', 'data-fol'];
-  function navAnchor(inner) {
-    if (window.scrollY < 8) return null;
-    var hd = document.querySelector('header.top'), top = hd ? Math.max(0, hd.getBoundingClientRect().bottom) : 0;
-    var els = inner.querySelectorAll(NAV_ANCHOR.map(function (n) { return '[' + n + ']'; }).join(','));
+  var NAV_SEL = NAV_ANCHOR.map(function (n) { return '[' + n + ']'; }).join(',');
+  /** 자기 스크롤 상자인가 — 22줄 넘는 표의 .tall(높이를 묶어 안에서 굴리게 만든 상자 — afterPaint) 이면서 실제로 세로로 넘칠 때만.
+   *  넘치는 길이만 보면 안 된다: PC(821~)의 결재 완료 표는 margin:-12px 0 이라 짧은 목록 상자도 12px 굴러가서, 그것을 자기 스크롤 상자로 보고
+   *  상자 틀만 따라가 보던 줄이 밀렸다(2026-12-01 재검토). 폰에서 다 펼친 .tall · 가로로만 넘치는 표 상자도 아니다(페이지 줄 — 예전 그대로). */
+  function navScrolls(b) { return b.classList.contains('tall') && b.scrollHeight > b.clientHeight + 2; }
+  /** el 을 담은 자기 스크롤 상자(navScrolls) 또는 null. */
+  function navBox(el, inner) {
+    var b = el.closest('.scroll');
+    return b && inner.contains(b) && navScrolls(b) ? b : null;
+  }
+  /** 줄의 열쇠 — { n: 속성 이름, v: 값, tag } 또는 null. */
+  function navKey(el) {
+    for (var j = 0; j < NAV_ANCHOR.length; j++) { var v = el.getAttribute(NAV_ANCHOR[j]); if (v) return { n: NAV_ANCHOR[j], v: v, tag: el.tagName }; }
+    return null;
+  }
+  /** 다시 그린 화면에서 그 열쇠의 (보이는) 줄. */
+  function navFind(inner, k) {
+    return Array.prototype.filter.call(inner.querySelectorAll('[' + k.n + ']'), function (e) { return e.getAttribute(k.n) === k.v && e.tagName === k.tag && e.getClientRects().length; })[0];
+  }
+  /** 자기 스크롤 상자 bx 안에서 보던 줄 — 보이는 윗선(머리띠 · 상자 윗변 · 상자 위에 붙어 있는 표 머리(thead th, sticky) 아래 중 가장 아래)부터
+   *  윗변이 보이는 첫 열쇠 줄(그런 줄이 없으면 윗부분이 가려진 채 보이는 첫 줄). 붙은 머리 밑에 가려진 줄이나 1~2px 만 보이는 줄을 붙잡으면
+   *  그 줄의 키가 바뀐 만큼 실제로 보이는 줄들이 밀린다(2026-12-01 리뷰). { k, ry: 줄 − 상자 윗변, y: 상자 윗변 } 또는 null. */
+  function navBoxRow(bx, top) {
+    var br = bx.getBoundingClientRect(), vt = Math.max(top, br.top), part = null;
+    if (br.bottom <= vt) return null;                                                      // 상자가 머리띠 위로 다 지나갔다
+    Array.prototype.forEach.call(bx.querySelectorAll('thead th'), function (h) {
+      var hr = h.getBoundingClientRect(); if (hr.height && hr.top < br.bottom && hr.bottom > vt) vt = hr.bottom;
+    });
+    var els = bx.querySelectorAll(NAV_SEL);
     for (var i = 0; i < els.length; i++) {
-      var r0 = els[i].getBoundingClientRect();
-      if (!r0.height || r0.bottom <= top) continue;
-      for (var j = 0; j < NAV_ANCHOR.length; j++) {
-        var v = els[i].getAttribute(NAV_ANCHOR[j]);
-        if (v) return { n: NAV_ANCHOR[j], v: v, tag: els[i].tagName, y: r0.top };
+      var r = els[i].getBoundingClientRect();
+      if (!r.height || r.bottom <= vt) continue;
+      if (r.top >= br.bottom) break;
+      var k = navKey(els[i]); if (!k) continue;
+      var hit = { k: k, ry: r.top - br.top, y: br.top };
+      if (r.top >= vt - 1) return hit;
+      if (!part) part = hit;
+    }
+    return part;
+  }
+  function navAnchor(inner) {
+    var hd = document.querySelector('header.top'), top = hd ? Math.max(0, hd.getBoundingClientRect().bottom) : 0, win = null, done = [];
+    // ① 창 기준점 — 머리띠 아래 처음 보이는 열쇠 줄(예전 그대로 · 창 맨 위면 없음). 자기 스크롤 상자 안 줄이면 그 상자에서 보이는 첫 줄과 상자 자리
+    if (window.scrollY >= 8) {
+      var els = inner.querySelectorAll(NAV_SEL);
+      for (var i = 0; i < els.length && !win; i++) {
+        if (done.some(function (b) { return b.contains(els[i]); })) continue;
+        var r0 = els[i].getBoundingClientRect();
+        if (!r0.height || r0.bottom <= top) continue;
+        var bx = navBox(els[i], inner);
+        if (!bx) { var k = navKey(els[i]); if (k) win = { n: k.n, v: k.v, tag: k.tag, y: r0.top }; continue; }
+        done.push(bx);
+        var hit = navBoxRow(bx, top);                                                      // 그 상자에 보이는 줄이 없으면 상자 다음 줄로
+        if (hit) win = { n: hit.k.n, v: hit.k.v, tag: hit.k.tag, y: hit.y, box: true, ry: hit.ry, inbox: bx.scrollTop >= 8 };
       }
     }
-    return null;
+    // ② 상자마다 — 머리띠 위로 다 지나가지 않은 자기 스크롤 상자 모두(화면 아래로 벗어난 상자도 · 창 기준점과 따로). 상자 맨 위(8px 안)면 그 상자 안은 맞추지 않는다
+    var boxes = [];
+    Array.prototype.forEach.call(inner.querySelectorAll('.scroll'), function (bx) {
+      if (!navScrolls(bx) || bx.scrollTop < 8) return;
+      var hit = navBoxRow(bx, top);
+      if (hit) boxes.push({ n: hit.k.n, v: hit.k.v, tag: hit.k.tag, ry: hit.ry });
+    });
+    return win || boxes.length ? { win: win, boxes: boxes } : null;
   }
   /** 펼친 접기(details)를 짝짓는 열쇠 — id · data- 표시 · 아니면 접기 제목 글과 같은 제목 사이의 차례(N9). */
   function navDetKeys(inner) {
@@ -5329,9 +5385,21 @@
       navDetKeys(inner).forEach(function (o) { if (o.k in dt && o.d.open !== dt[o.k]) o.d.open = dt[o.k]; });
       if (Math.abs(window.scrollY - y) > 1 || Math.abs(window.scrollX - x) > 1) window.scrollTo(x, y);
       // 위쪽에 보이던 줄이 그대로 있으면 그 줄이 같은 높이에 오게(남의 줄이 위에 끼어들어도 보던 줄이 밀리지 않게)
+      //   ① 창 — 페이지 줄이면 그 줄, 상자 안 줄이면 그 상자가 페이지에서 움직인 만큼만
+      //   ② 상자마다 — 위에서 되살린 상자 스크롤에 그 상자에서 보던 줄이 상자 안에서 움직인 만큼 더한다
+      //   ③ 창 기준점이 상자 안 줄인데 상자가 다 받지 못했으면(더는 안 굴러감 — 22줄 이하가 되어 .tall 이 빠짐 · 끝에 닿음) 남은 만큼 창으로(예전처럼 그 줄이 같은 높이에)
+      //   keepSave · sc 는 그릴 때마다 지금 상자에서 다시 읽으니 맞춘 값이 다음 그리기에도 이어진다(따로 적어 둘 것 없음)
       if (an) {
-        var el2 = Array.prototype.filter.call(inner.querySelectorAll('[' + an.n + ']'), function (e) { return e.getAttribute(an.n) === an.v && e.tagName === an.tag && e.getClientRects().length; })[0];
-        if (el2) { var d = el2.getBoundingClientRect().top - an.y; if (Math.abs(d) > 1) window.scrollBy(0, d); }
+        var w = an.win, wEl = w ? navFind(inner, w) : null, wBx = wEl && w.box ? wEl.closest('.scroll') : null;
+        if (wBx) { var db = wBx.getBoundingClientRect().top - w.y; if (Math.abs(db) > 1) window.scrollBy(0, db); }
+        else if (wEl && !w.box) { var d = wEl.getBoundingClientRect().top - w.y; if (Math.abs(d) > 1) window.scrollBy(0, d); }
+        an.boxes.forEach(function (b) {
+          var e = navFind(inner, b), bx = e ? e.closest('.scroll') : null;
+          if (!bx) return;
+          var dr = e.getBoundingClientRect().top - bx.getBoundingClientRect().top - b.ry;
+          if (Math.abs(dr) > 1) bx.scrollTop += dr;
+        });
+        if (wBx && w.inbox) { var rs = wEl.getBoundingClientRect().top - (w.y + w.ry); if (Math.abs(rs) > 1) window.scrollBy(0, rs); }
       }
       var now = document.activeElement;
       if (fk && (!now || now === document.body)) {
