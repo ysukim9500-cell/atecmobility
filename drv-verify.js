@@ -901,20 +901,26 @@
     }).catch(function (e) { LIBS = null; throw e; });
     return LIBS;
   }
-  /** 사진을 받아 긴 변 max 픽셀의 JPEG 로 다시 만든다(폰 사진 5MB 를 그대로 넣으면 PDF 가 수십 MB 가 된다).
-   *  캔버스를 거치면 EXIF 방향도 바로 선다. */
-  /** 공개 저장소(evidence) 파일을 fetch 로 받아 응답을 그대로 돌려준다(2026-12-01 「사진을 불러오지 못했습니다」 고침).
+  /** 공개 저장소(evidence) 파일을 fetch 로 받아 read(응답) 의 결과를 돌려준다(2026-12-01 「사진을 불러오지 못했습니다」 고침).
    *  주소 끝에 ?cors=1 을 붙여 fetch 만 쓰는 주소로 받는다 — 화면의 <img> 는 같은 파일을 「보낸 곳 없는 요청」으로 받는데,
    *  그렇게 받아 둔 응답(브라우저 · 중간 통로가 기억해 둔 것)에는 「다른 주소의 화면이 읽어도 된다」는 표시가 없을 수 있다.
    *  fetch 가 그 기억을 다시 쓰면 브라우저가 막아 PDF 에 사진이 빠졌다. 주소가 다르면 기억도 따로라 섞이지 않는다.
-   *  그래도 못 받으면(끊김 등) 기억해 둔 것을 건너뛰고 한 번만 더 받는다. 서버가 없다고 답한 것(404 등)은 다시 받지 않는다. */
-  function fetchPublic(path) {
+   *  그래도 못 받으면(연결이 안 되거나 받는 도중 끊기면) 브라우저가 기억해 둔 것을 건너뛰고 한 번만 더 받는다.
+   *  서버가 없다고 답한 것(404 등)은 다시 받지 않는다. 같은 증상이 다시 생기면 ?cors=1 의 숫자만 올리면 된다(사본을 한 번에 건너뜀). */
+  function fetchPublic(path, read) {
     var url = C.SB + '/storage/v1/object/public/evidence/' + String(path).split('/').map(encodeURIComponent).join('/') + '?cors=1';
-    return fetch(url).catch(function () { return fetch(url, { cache: 'reload' }); })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r; });
+    function go(opt) {
+      return (opt ? fetch(url, opt) : fetch(url)).then(function (r) {
+        if (!r.ok) { var e = new Error('HTTP ' + r.status); e.http = true; throw e; }
+        return read(r);
+      });
+    }
+    return go().catch(function (e) { if (e && e.http) throw e; return go({ cache: 'reload' }); });
   }
+  /** 사진을 받아 긴 변 max 픽셀의 JPEG 로 다시 만든다(폰 사진 5MB 를 그대로 넣으면 PDF 가 수십 MB 가 된다).
+   *  캔버스를 거치면 EXIF 방향도 바로 선다. */
   function loadPhoto(path, max) {
-    return fetchPublic(path).then(function (r) { return r.blob(); })
+    return fetchPublic(path, function (r) { return r.blob(); })
       .then(function (blob) {
         return new Promise(function (ok, no) {
           var u = URL.createObjectURL(blob), img = new Image();
@@ -940,7 +946,7 @@
 
   /** 저장소 파일을 바이트 그대로 받는다(하이패스 영수증 원본 PDF — 공개 bucket evidence 의 <아이디>/hipass/…pdf, 2026-10-23). 못 받으면 null. */
   function loadRaw(path) {
-    return fetchPublic(path).then(function (r) { return r.arrayBuffer(); })
+    return fetchPublic(path, function (r) { return r.arrayBuffer(); })
       .then(function (b) { return new Uint8Array(b); }).catch(function () { return null; });
   }
 
