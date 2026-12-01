@@ -125,6 +125,8 @@
   function cancelOf(it) { return !!(it && it.src && typeof it.src === 'object' && it.src.cancel); }
   function me() { return C.myName(); }
   function myFullName() { return C.nameOf(me()); }
+  /** 카드 명의를 견줄 이름 — 법인차(공용) 계정은 ''(차 명의 카드라 올릴 때 줄을 빼지 않고 검증 C05 도 하지 않는다, 2026-12-01 설계 §7-12). 앞 판 driving-app.js 면 예전 그대로. */
+  function ownerMe() { return C.isCar && C.isCar(me()) ? '' : myFullName(); }
   function isAdmin() { var S = C.state(); return !!(S.ME && S.ME.is_admin); }
   function itemKey(all, cyc) { return (all ? 'all' : 'me') + '|' + cyc; }
   function cmpS(a, b) { a = String(a == null ? '' : a); b = String(b == null ? '' : b); return a < b ? -1 : a > b ? 1 : 0; }
@@ -1337,7 +1339,8 @@
       if (CUP !== s) return;
       var bytes = new Uint8Array(r[1]);
       if (!E.looksLikeSheet(bytes)) throw new Error('NOT_SHEET');
-      var res = E.parse(E.sheetRows(r[0], bytes), { cycle: s.cyc, range: R.cycleRange(s.cyc), me: myFullName(), file: f.name, known: mineRows(s.cyc) });   // range — 연말 설정 기간(2026-10-20) · known — 하이패스 카드 판정(2026-11-02)
+      // range — 연말 설정 기간(2026-10-20) · known — 하이패스 카드 판정(2026-11-02) · me — 명의 대조(법인차 계정은 차 명의 카드라 대조하지 않는다 — 2026-12-01 설계 §7-12)
+      var res = E.parse(E.sheetRows(r[0], bytes), { cycle: s.cyc, range: R.cycleRange(s.cyc), me: ownerMe(), file: f.name, known: mineRows(s.cyc) });
       if (!res.ok) { var er = new Error(res.error); er.res = res; throw er; }
       s.res = res; s.file = f.name;
       s.useOwner = !res.owner.all;         // 모든 줄이 남의 카드면 기본으로 빼 둔다(경고만 — 사용자가 고른다)
@@ -1553,16 +1556,22 @@
     });
     return cnt + ':' + h;
   }
+  /** 법인차 계정의 지금 제출자 번호(2026-12-01 — 고른 대상 카드마다) — 일반 계정 · 앞 판 driving-app.js 면 ''. 미리 본 뒤 제출자를 바꾸면 미리 보기를 다시 받는다. */
+  function filerIdNow() { return C.filerId ? C.filerId('card') : ''; }
   function previewOk(k) {
     var v = PREV[k]; if (!v) return false;
     var p = k.split('|'); if (p.length < 3 || v.sig !== sig(p[0], p[1], p[2])) return false;
+    if ((v.filer || '') !== filerIdNow()) return false;
     // 다시 상신하는 문서가 그 사이(다른 탭에서) 상신됐으면 미리보기 확인은 낡았다
     var a = /^d\d+$/.test(p[2]) ? apprById(p[2].slice(1)) : null;
     return !(a && a.submitted_at && Date.parse(a.submitted_at) > v.at);
   }
   function setPreviewed(k, on) {
     var p = k.split('|');
-    if (on) PREV[k] = { at: Date.now(), sig: sig(p[0], p[1], p[2]) }; else delete PREV[k];
+    if (on) {
+      PREV[k] = { at: Date.now(), sig: sig(p[0], p[1], p[2]) };
+      var f = filerIdNow(); if (f) PREV[k].filer = f;          // 법인차 계정 — 미리 본 제출자(일반 계정은 칸 없음 — 예전 그대로)
+    } else delete PREV[k];
     try { sessionStorage.setItem('drv.cpreviewed', JSON.stringify(PREV)); } catch (e) { }
   }
   /* ── AI 검증(2026-10-12, SPEC §3-1) — expense-ai op card_review: 서버가 card_items 를 직접 읽어 규칙(C01~C10) + Gemini(C07·C08).
@@ -1591,7 +1600,7 @@
   }
   /** 브라우저 규칙 검증 — 대상 줄만(2026-11-03). known = 그 달 내 모든 줄(C05 하이패스 카드 판정에만 — 서버 runCardVerify(items, { known }) 와 같다). */
   function localVerify(cyc, t, aiData) {
-    return R.runVerify(tItems(t), { cycle: cyc, submitterName: myFullName(), expenses: EXP[cyc] || null, ai: aiData || null, known: mineRows(cyc) });
+    return R.runVerify(tItems(t), { cycle: cyc, submitterName: ownerMe(), expenses: EXP[cyc] || null, ai: aiData || null, known: mineRows(cyc) });
   }
   function sayRun(t) {
     VRUN.note = t;
@@ -1734,6 +1743,11 @@
     // 도는 동안은 ① 도는 중 · ②③ 아직(2026-10-20 V3 B2). 빈 칸이 있으면 지금 할 일은 ③ 「빈 칸으로 가기」(V3 B5 — ② PDF 가 깜빡이고 ③ 이 회색이었다)
     var locked = false, stage = busy || !v || !fresh ? 1 : blocked ? 3 : !seen ? 2 : 3;
     var canSubmit = true;                  // 대상이 있으면 늘 상신할 수 있다(살아 있는 문서는 대상이 아니다)
+    // 법인차 계정은 미리 보기 전에 제출자를 고른다(2026-12-01 — 단계 카드 위 「제출자」 띠, C.filerBand · 카드 대상마다). 앞 판 driving-app.js 면 예전 그대로
+    var fCar = !!(C.isCar && C.filerNow && C.isCar(u)), fNeed = fCar && !C.filerNow('card');
+    // ② 설명 — 법인차 계정은 「먼저 제출자를 골라 주세요.」와 고른 뒤 설명을 한 칸에 겹쳐 높이를 고정(고를 때 아래가 밀리지 않게, C.filerNeed)
+    var d2 = v && fresh ? '결재자에게 갈 지출결의서(가로 A4)를 열어 확인하세요.' : '검증을 먼저 해 주세요.';
+    var d2v = fCar && C.filerNeed ? C.filerNeed(d2, fNeed) : fNeed ? '먼저 제출자를 골라 주세요.' : d2;
     VITEMS = [];
     var verdict, clean = '';
     if (busy) verdict = '<span class="gemrun">' + C.vx.gemBadge('AI') + '</span><span class="cvnote">' + esc(VRUN.note || '검증하는 중…') + '</span>';
@@ -1748,7 +1762,7 @@
     var card = function (n, title, desc, button, st) { return C.vx.stepCard(n, stage, title, desc, button, { busy: busy && n === 1, st: st }); };
     var mk = 'c:' + k, AM = C.vx.aiMotion;
     var none = !its.length;
-    var steps = locked ? '' : '<ol class="vsteps" aria-label="상신 순서">' +
+    var steps = locked ? '' : (C.filerBand ? C.filerBand('card', stage === 2) : '') + '<ol class="vsteps" aria-label="상신 순서">' +
       card(1, '검증하기 ' + C.vx.gemBadge('AI'), none ? '먼저 ‘카드 내역’에서 ERP 엑셀을 올려 주세요.'
         : busy ? '규칙으로 살피고, AI가 구분·사용목적을 읽는 중…'
         : v && fresh ? '지금 자료로 검증했어요. 고친 게 있으면 다시 눌러 주세요.'
@@ -1756,8 +1770,8 @@
         : '규칙으로 빈칸, 중복, 기간 밖 줄을 보고 AI가 구분과 사용목적을 봐요.',
         C.vx.gemBtn('data-cvrun' + (busy || none ? ' disabled' : ''), busy ? ((AM && AM.short(mk)) || VRUN.note || 'AI가 읽는 중…') : v && fresh ? '다시 검증하기' : '검증하기',
           busy, ' big' + (stage === 1 && !none ? ' pri' + (busy ? '' : ' cta') : ''), busy && AM && AM.engOf ? AM.engOf(mk) : null)) +
-      card(2, 'PDF 미리보기', v && fresh ? '결재자에게 갈 지출결의서(가로 A4)를 열어 확인하세요.' : '검증을 먼저 해 주세요.',
-        '<button class="btn big' + (stage === 2 ? ' pri cta' : '') + '" data-cpdf=""' + (v && fresh && !busy ? '' : ' disabled') + '>' + ic('dl', 16) + 'PDF 미리보기</button>',
+      card(2, 'PDF 미리보기', d2v,
+        '<button class="btn big' + (stage === 2 && !fNeed ? ' pri cta' : '') + '" data-cpdf=""' + (v && fresh && !busy && !fNeed ? '' : ' disabled') + '>' + ic('dl', 16) + 'PDF 미리보기</button>',
         blocked && !seen ? 'todo' : undefined) +
       card(3, '상신', !canSubmit ? '이미 상신했어요.' : blocked ? '구분·사용목적이 빈 줄이 있어요. 빈 칸을 채우고 다시 검증하면 상신할 수 있어요.' : stage === 3 ? '결재선을 고르고 상신하세요.' : 'PDF 미리보기를 먼저 확인해 주세요.',
         // 빈 칸이 있으면 지금 누를 단추는 「빈 칸으로 가기」(빨강·깜빡임) — 상신 단추는 그 아래 회색(못 누름)
@@ -1881,14 +1895,19 @@
   }
 
   /* ══════════════════ 문서(PDF · 엑셀) ══════════════════ */
+  /** 상신 전 미리 보기(고정본 아님)의 내 문서면 법인차 계정의 지금 제출자(조직도 줄 — 고른 대상 카드의, 2026-12-01) — 그 밖은 null. */
+  function filerOf(u, fz) { return !fz && u === me() && C.filerNow ? C.filerNow('card') : null; }
   function personOf(u, fz) {
+    var fr = filerOf(u, fz);
+    if (fr && C.filerPerson) return C.filerPerson(fr);           // 서버가 상신 때 굳히는 사람과 같은 식(설계 §7-16)
     var p = (fz && fz.person) || {}, o = C.orgPath(u), q = C.personOf(u);
     return { name: p.name || q.name || C.nameOf(u), dept: p.dept || [C.orgName(o), o.unit].filter(Boolean).join(' ') || q.dept || '', position: p.position || q.position || '' };
   }
-  function docItems(rows, defUser) {
+  /** 문서 줄 — 「사용자」 = ERP 카드 명의(비면 defUser). all = 제출자가 든 문서(고정본 snapshot.filer · 미리 보기 제출자, 2026-12-01 설계 §7-11)면 모든 줄 defUser(제출자 이름). */
+  function docItems(rows, defUser, all) {
     return rows.slice().sort(byDate).map(function (it, i) {
       return { id: it.id, no: i + 1, card_no: it.card_no || '', date: it.appr_date || '', appr_no: it.appr_no || '', merchant: it.merchant || '',
-        amount: Math.round(Number(it.amount) || 0), user: String(it.owner_name || '').trim() || defUser || '',
+        amount: Math.round(Number(it.amount) || 0), user: all ? defUser || '' : String(it.owner_name || '').trim() || defUser || '',
         category: it.category || '', purpose: it.purpose || '', note: it.note || '' };
     });
   }
@@ -1896,12 +1915,14 @@
    *  nm = { card_no, seq }(대상 또는 문서) — 기간 글·문서 이름 끝에 꼬리(「 · 카드 끝 1234」·「 · 추가 1」, SPEC §5-5). sheetpdf.js·card-sheet.js 는 그 글을 그대로 그린다. */
   function cDoc(u, cyc, rows, a, fz, verify, mark, docNo, nm) {
     // 결재란 — 세 문서 공통(C.docBoxes · C.boxLabels): 칸 이름은 그 건의 칸 모양(예전 건 v1 · 새 건 v2, 2026-10-14)
-    //   담당 칸 — 상신 전(·반려·회수 뒤) 본인 문서면 지금 내 서명(운행일지 boxesOf 와 같게, 2026-10-14)
-    var p = personOf(u, fz), filed = !!fz, boxes = C.docBoxes(a, p.name, C.liveSign ? C.liveSign(u) : null, u, filed);   // filed — 고정본이면 반려·회수 뒤에도 상신 때 결재란 그대로(2026-10-16 6차)
+    //   담당 칸 — 상신 전(·반려·회수 뒤) 본인 문서면 지금 내 서명(운행일지 boxesOf 와 같게, 2026-10-14). 법인차 계정은 서명 없이 제출자 이름 · 대표이사 칸은 제출자로
+    var p = personOf(u, fz), fr = filerOf(u, fz), filed = !!fz, boxes = C.docBoxes(a, p.name, C.liveSign ? C.liveSign(u) : null, fr || u, filed);   // filed — 고정본이면 반려·회수 뒤에도 상신 때 결재란 그대로(2026-10-16 6차)
     var sx = nm ? docSuffix(nm.card_no, nm.seq) : '';
+    // 「사용자」 칸 — 제출자가 든 문서는 모든 줄 제출자 이름(ERP 카드 명의는 싣지 않는다)
+    var all = fz ? !!(window.Filer && a && window.Filer.of(a)) : !!fr;
     return {
       meta: { name: p.name, cycleName: cycName(cyc) + ' 법인카드' + sx, mark: mark, docNo: docNo },
-      person: p, periodLabel: cycName(cyc) + ' (' + R.span(cyc) + ')' + sx, boxes: boxes, boxLabels: C.boxLabels(a, filed), items: docItems(rows, p.name), verify: verify,
+      person: p, periodLabel: cycName(cyc) + ' (' + R.span(cyc) + ')' + sx, boxes: boxes, boxLabels: C.boxLabels(a, filed), items: docItems(rows, p.name, all), verify: verify,
       sheets: [{ boxes: boxes, boxLabels: C.boxLabels(a, filed) }]   // fillSigns 가 결재란 서명을 여기에 채운다(같은 객체)
     };
   }
@@ -2197,6 +2218,8 @@
     var x = ITEMS[itemKey(true, C.state().CYCKEY)];
     var has = Object.keys(peopleOf((x && x.rows) || []));
     if (view === 'ca_people') return { label: '등록 직원', list: Object.keys(C.state().USERS || {}).concat(has) };
+    // 결재 완료 문서는 그 기간 결재 줄의 제출자 자리도 고를 값에(법인차 문서 — 2026-12-01 설계 §7-17). 앞 판 driving-app.js 는 paths 를 보지 않는다
+    if (view === 'ca_final' && C.ownerPaths) return { label: '카드 내역이 있는 사람', list: has, paths: C.ownerPaths(cycAppr()) };
     return { label: '카드 내역이 있는 사람', list: has };
   }
   function adminRows() {
@@ -2413,8 +2436,8 @@
     var w = C.stepText(s), i = w.lastIndexOf(' (');
     return i < 0 ? esc(w) : esc(w.slice(0, i)) + ' <span style="white-space:nowrap">' + esc(w.slice(i + 1)) + '</span>';
   }
-  /** 이름 차례(같은 사람이면 문서 차례 — 끝자리 → 추가 N). */
-  function byNameDoc(x, y) { return C.nameOf(x.username).localeCompare(C.nameOf(y.username), 'ko') || docCmp(x, y); }
+  /** 이름 차례(같은 사람이면 문서 차례 — 끝자리 → 추가 N). 법인차 문서는 「제출자 · 법인차」 글 차례(2026-12-01). */
+  function byNameDoc(x, y) { return ownLabel(x).localeCompare(ownLabel(y), 'ko') || docCmp(x, y); }
   /** 팀 머리 줄의 「N명」 — 줄이 문서인 표는 「N건」(팀즈·결재 완료 표, 2026-11-03). orgGroupRow 가 그린 것을 바꾼다. */
   function grpCount(html, n, unit) { return html.replace(/<span class="on">[^<]*<\/span>/, '<span class="on">' + n0(n) + unit + '</span>'); }
   /** CSV 「카드」 칸 — 「끝 1234 · 추가 1」 · 「여러 카드」 · 「번호 없음」(카드번호 전체는 넣지 않는다). */
@@ -2431,11 +2454,12 @@
     if (!all || all.err) return notReady('법인카드 결재 완료 문서', all);
     // 2026-11-03 추가 상신(SPEC §5-7): 줄 = 문서(한 사람이 카드마다 여러 줄). 큰 제목 「결재 완료 N건 · ₩X」 + 「M명」 · 칸 「결재 중 N건」·「반려 N건」·「상신 전 N명」
     //   (상신 전 = 회수 문서나 상신 전 줄이 있는 사람 — 아래 「챙겨야 할 사람」·현황 「챙길 사람」과 같은 사람·같은 글, followOf)
-    var list = cycAppr().filter(function (a) { return C.orgMatch(a.username); });
+    //   결재 완료 · 결재 중은 문서의 사람 자리(법인차 문서는 제출자 자리, 2026-12-01 설계 §7-17) · 반려 · 상신 전(챙겨야 할 사람)은 지금처럼 계정 자리
+    var list = cycAppr().filter(function (a) { return C.orgMatch(ownArg(a)); });
     var done = list.filter(function (a) { return a.status === 'approved'; }).sort(byNameDoc);
     var going = list.filter(function (a) { return a.status === 'submitted'; }).sort(byNameDoc);
     var todo = followList(all.filter(function (it) { return C.orgMatch(it.username); }), S.CYCKEY);
-    var nRej = list.filter(function (a) { return a.status === 'rejected'; }).length;
+    var nRej = cycAppr().filter(function (a) { return a.status === 'rejected' && C.orgMatch(a.username); }).length;
     var pre = todo.filter(function (x) { return x.st !== 'rejected'; }), nWd = pre.filter(function (x) { return x.st === 'withdrawn'; }).length;
     var who = {}; done.forEach(function (a) { who[a.username] = 1; });
     var total = done.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0);
@@ -2462,20 +2486,20 @@
       // 세 표 같은 열 순서(팀 묶음 + 파트·센터 · 이름 · 상태) · 「전체 선택」은 표 머리 첫 칸(2026-10-19 사용성 2차 #12, 운행일지와 같게)
       '<th class="fchk"><label class="finall"><input type="checkbox" id="cFinAll"' + FIN.all('card') + (nSel && nSel === vis.length ? ' checked' : '') + '> 전체 선택</label></th>' +
       '<th>파트·센터</th><th>이름</th><th>상태</th><th>날짜</th><th class="n">건수</th><th class="n">금액</th><th>결재선</th><th></th></tr></thead><tbody>' +
-      C.orgGroups(shown, function (a) { return a.username; }, true).map(function (g) {
+      C.orgGroups(shown, ownArg, true).map(function (g) {
         return grpCount(C.orgGroupRow(g, 9, '합계 <b>' + won(g.list.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0)) + '</b>', FIN.grp('card', g)), g.list.length, '건') + g.list.map(function (a) {
           var line = (a.steps || []).map(function (s) { return C.stepText(s); }).join(' → '), tg0 = tagFor(a.card_no, a.seq, a.username, a.cycle);
           // 화면 글 — 「(대표이사 칸)」 괄호 안에서는 줄을 바꾸지 않는다(「(대표이사 / 칸)」으로 갈렸다, 2026-10-28 로봇). title 은 위 line 그대로
           var lineH = (a.steps || []).map(function (s) { var w = C.stepText(s), i = w.lastIndexOf(' ('); return i < 0 ? esc(w) : esc(w.slice(0, i)) + ' <span style="white-space:nowrap">' + esc(w.slice(i + 1)) + '</span>'; }).join(' → ');   // 이름 직책 (칸) — 진행 줄·상신 창과 같은 직책(2026-10-16 5차)
-          return '<tr' + FIN.row('card', a.id, a.username, (a.snapshot || {}).cost) + '><td><input type="checkbox" data-cfinsel="' + a.id + '"' + FIN.box('card', a.id) +
-            (FINSEL[a.id] ? ' checked' : '') + ' aria-label="' + esc(C.nameOf(a.username) + (tg0 ? ' ' + tg0 : '')) + ' 고르기"></td>' +
-            C.orgCell(a.username, true) + '<td><span class="lead">' + esc(C.nameOf(a.username)) + '</span>' + docSub(a) + '</td>' +
+          return '<tr' + FIN.row('card', a.id, ownArg(a), (a.snapshot || {}).cost) + '><td><input type="checkbox" data-cfinsel="' + a.id + '"' + FIN.box('card', a.id) +
+            (FINSEL[a.id] ? ' checked' : '') + ' aria-label="' + esc(ownLabel(a) + (tg0 ? ' ' + tg0 : '')) + ' 고르기"></td>' +
+            C.orgCell(ownArg(a), true) + '<td><span class="lead">' + esc(ownLabel(a)) + '</span>' + docSub(a) + '</td>' +
             '<td><span class="st ok">결재 완료</span>' + (C.prints ? '<div class="prline">' + C.prints.badge('card', a) + '</div>' : '') + '</td>' +
             // 1280 에서 표가 칸보다 넓던 것(2026-10-20 AU6-M3, 개인경비와 같게): 날짜 「MM.DD HH:MM」 · 결재선 두 줄 말줄임 · 단추 셋은 「⋯」 하나
             '<td class="dim" style="white-space:nowrap"' + (a.closed_at ? ' title="결재 완료 ' + esc(C.vx.whenText(a.closed_at)) + '">' + esc(finWhen(a.closed_at)) : '>—') + '</td>' +
             '<td class="n" data-l="건수">' + n0((a.snapshot || {}).n) + '</td><td class="n total" data-l="금액">' + n0((a.snapshot || {}).cost) + '</td>' +
             '<td class="el dim" data-l="결재선" title="' + esc(line) + '"><span style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">' + lineH + '</span></td>' +
-            '<td class="n ract" style="white-space:nowrap">' + C.kmenu(C.nameOf(a.username) + ' 님 ' + (tg0 ? tg0 + ' ' : '') + '결재 완료 문서', [
+            '<td class="n ract" style="white-space:nowrap">' + C.kmenu(ownLabel(a) + ' 님 ' + (tg0 ? tg0 + ' ' : '') + '결재 완료 문서', [
               ['data-cfzpdf="' + a.id + '"', 'PDF 다운로드'], ['data-cfzxlsx="' + a.id + '"', '엑셀 다운로드'],
               ['data-appr="reopen" data-kind="card" data-id="' + a.id + '"', '정정 열기', true]]) + '</td></tr>';
         }).join('');
@@ -2483,11 +2507,11 @@
       : C.blank('아직 결재가 끝난 건이 없어요.', '결재가 끝나면 여기에 모여요.', 'stamp'));
     if (going.length) {
       h += C.sect('결재 중', n0(going.length) + '건', '', '<div class="panel"><div class="scroll" data-rows data-keep="fin-going"><table class="rcard ftab"><thead><tr><th>파트·센터</th><th>이름</th><th>상태</th><th>날짜</th><th class="n">건수</th><th class="n">금액</th><th>현재 결재자</th><th></th></tr></thead><tbody>' +
-        C.orgGroups(going, function (a) { return a.username; }, true).map(function (g) { return grpCount(C.orgGroupRow(g, 8, ''), g.list.length, '건') + g.list.map(function (a) {
+        C.orgGroups(going, ownArg, true).map(function (g) { return grpCount(C.orgGroupRow(g, 8, ''), g.list.length, '건') + g.list.map(function (a) {
           var cur = (a.steps || []).filter(function (s) { return s.seq === a.cur_seq; })[0] || {};
           // 날짜는 결재 완료 표처럼 「11.10 07:00」(전체 「상신 2026-11-10 07:00」은 title) — 예전 글(「상신 2026-11-10 07:00」)이 가장 넓은 칸이라 1024 에서 표가 상자보다
           //   27~33px 넓었고, 붙은 「관리자 반려」 칸이 「현재 결재자」 끝 글자(「…파트장 칸)」)를 덮었다(2026-11-03 화면 다듬기)
-          return '<tr>' + C.orgCell(a.username, true) + '<td><span class="lead">' + esc(C.nameOf(a.username)) + '</span>' + docSub(a) + '</td><td><span class="st warn">결재 중</span></td>' +
+          return '<tr>' + C.orgCell(ownArg(a), true) + '<td><span class="lead">' + esc(ownLabel(a)) + '</span>' + docSub(a) + '</td><td><span class="st warn">결재 중</span></td>' +
             '<td class="dim" style="white-space:nowrap"' + (a.submitted_at ? ' title="상신 ' + esc(C.vx.whenText(a.submitted_at)) + '">' + esc(finWhen(a.submitted_at)) : '>') + '</td>' +
             '<td class="n" data-l="건수">' + n0((a.snapshot || {}).n) + '</td><td class="n" data-l="금액">' + n0((a.snapshot || {}).cost) + '</td><td class="fcur" data-l="현재 결재자">' + curStepHtml(cur) + '</td>' +
             '<td class="n ract"><button class="btn sm" data-appr="force_reject" data-kind="card" data-id="' + a.id + '">관리자 반려</button></td></tr>';
@@ -2509,12 +2533,13 @@
   }
   function finCsv() {
     // 줄 = 문서(2026-11-03) — 「카드」 칸(「끝 1234 · 추가 1」, 카드번호 전체는 넣지 않는다)
-    var S = C.state(), done = cycAppr().filter(function (a) { return a.status === 'approved' && C.orgMatch(a.username); }).sort(byNameDoc);
+    var S = C.state(), done = cycAppr().filter(function (a) { return a.status === 'approved' && C.orgMatch(ownArg(a)); }).sort(byNameDoc);
     var out = [['이름', '아이디', '소속', '카드', '결재 완료', '건수', '금액 합계', '결재 번호']], tn = 0, tc = 0;
     done.forEach(function (a) {
-      var s = a.snapshot || {}, op = C.orgPath(a.username);
+      // 이름 = 문서의 사람(법인차 문서는 제출자 이름) · 아이디 = 계정 그대로 · 소속 = 그 사람 자리(2026-12-01 설계 §7-10 · 7-17)
+      var s = a.snapshot || {}, op = ownPath(a);
       tn += Number(s.n) || 0; tc += Number(s.cost) || 0;
-      out.push([C.nameOf(a.username), a.username, [C.orgName(op), op.unit].filter(Boolean).join(' · '), csvCard(a), a.closed_at ? C.vx.whenText(a.closed_at) : '', Number(s.n) || 0, Number(s.cost) || 0, a.id]);
+      out.push([ownName(a), a.username, [C.orgName(op), op.unit].filter(Boolean).join(' · '), csvCard(a), a.closed_at ? C.vx.whenText(a.closed_at) : '', Number(s.n) || 0, Number(s.cost) || 0, a.id]);
     });
     out.push(['합계', '', '', '', '', tn, tc, '']);
     C.saveBlob(new TextEncoder().encode(csvText(out)), '법인카드_결재완료_금액요약_' + S.CYCKEY + scopeSuffix() + '.csv', 'text/csv;charset=utf-8');
@@ -2524,7 +2549,8 @@
   function finBundle() {
     var S = C.state();
     // 보이는 줄만(출력 안 한 것만 2026-10-14 · 이름으로 찾기 2026-10-23) · 차례는 표에 보이는 차례 — 팀 → 파트·센터 → 이름 → (같은 사람이면) 끝자리·추가 N
-    var ord = FIN.order(Object.keys(FINSEL).map(apprById).filter(function (a) { return a && a.status === 'approved' && finVisible(a); }).sort(docCmp), function (a) { return a.username; });
+    //   법인차 문서는 제출자 자리 · 「제출자 · 법인차」 이름 차례(ownArg — 2026-12-01)
+    var ord = FIN.order(Object.keys(FINSEL).map(apprById).filter(function (a) { return a && a.status === 'approved' && finVisible(a); }).sort(docCmp), ownArg);
     var list = ord.list;
     if (!list.length || FINJOB) return;
     if (list.length > 20) { C.toast('한 번에 20건까지 묶을 수 있어요(지금 ' + list.length + '건). 나눠서 골라 다운로드해 주세요.', true); return; }
@@ -2537,8 +2563,8 @@
     var parts = [], skipped = [], checks = [], partIds = [];   // partIds — 묶음에 실제로 들어간 결재 건(출력 기록용)
     var one = function (i) {
       if (i >= list.length || !alive()) return Promise.resolve();
-      var a = list[i], tg1 = tagFor(a.card_no, a.seq, a.username, a.cycle), who1 = C.nameOf(a.username) + (tg1 ? '(' + tg1 + ')' : '');
-      note((i + 1) + ' / ' + list.length + ' · ' + C.nameOf(a.username) + ' 님 ' + (tg1 ? tg1 + ' ' : '') + '문서를 만드는 중…');
+      var a = list[i], tg1 = tagFor(a.card_no, a.seq, a.username, a.cycle), who1 = ownLabel(a) + (tg1 ? '(' + tg1 + ')' : '');
+      note((i + 1) + ' / ' + list.length + ' · ' + ownLabel(a) + ' 님 ' + (tg1 ? tg1 + ' ' : '') + '문서를 만드는 중…');
       return fetchFrozen(a).then(function (fz) {
         if (!fz) { skipped.push(who1); return; }
         // 결재 완료본 묶음에는 검증 결과 쪽을 넣지 않는다(2026-10-23 사용자 — 2명 이상 묶으면 「검증 결과」 쪽이 끼어 나왔다).
@@ -2671,7 +2697,7 @@
       var a = apprById(el.dataset.cfzverify), f = a && FZSUM[fzKey(a)];
       if (f && f.verify) {
         var vsub = cycName(a.cycle) + withDup(docSuffix(a.card_no, a.seq), a.card_no, dupOf(a.username, a.cycle)) + ' · 상신 시점';
-        C.vx.showItems(C.nameOf(a.username) + ' 법인카드 검증 결과', vsub, vOf(f.verify, Date.parse(f.verify.ran_at || f.frozen_at)), a.username !== C.myName());
+        C.vx.showItems(ownLabel(a) + ' 법인카드 검증 결과', vsub, vOf(f.verify, Date.parse(f.verify.ran_at || f.frozen_at)), a.username !== C.myName());
         subDn(vsub);
       }
       return;
@@ -2704,8 +2730,15 @@
       C.render();
     }
   });
+  /* 결재 줄(문서)의 사람(2026-12-01 법인차 제출자 — 설계 §7-10 · 7-17) — 새 driving-app.js(C.ownerLabel 있음)면 문서의 사람: 법인차 문서는
+     「제출자 · 법인차」 · 제출자 자리, 그 밖은 계정 그대로. 앞 판 driving-app.js(배포 직후 캐시)면 예전처럼 계정 아이디 · 이름(C.x ? … : 예전).
+     ownArg(a) = C.orgCell · orgGroups · orgMatch · FIN.row/match/order 에 넘길 것(새 판은 결재 줄을 받는다). 「챙겨야 할 사람」은 계정 그대로(§7-17). */
+  function ownArg(a) { return C.ownerLabel ? a : a.username; }
+  function ownLabel(a) { return C.ownerLabel ? C.ownerLabel(a) : C.nameOf(a.username); }
+  function ownName(a) { return C.ownerName ? C.ownerName(a) : C.nameOf(a.username); }
+  function ownPath(a) { return C.ownerPath ? C.ownerPath(a) : C.orgPath(a.username); }
   /** 보이는 줄인가 — 「출력 안 한 것만」(2026-10-14) + 이름으로 찾기(2026-10-23). 고른 수·묶어 받기가 화면과 같은 판정. */
-  function finVisible(a) { return (!C.prints || C.prints.keep('card', a)) && FIN.match('card', a.username); }
+  function finVisible(a) { return (!C.prints || C.prints.keep('card', a)) && FIN.match('card', ownArg(a)); }
 
   /** 정정 열기(관리자)로 다시 연 반려 문서인가 — 본체 reopenInfo 와 같은 판정(결재 단계에 reopened_by). */
   function reopened(a) { return !!(a && (a.steps || []).some(function (x) { return x && x.reopened_by; })); }

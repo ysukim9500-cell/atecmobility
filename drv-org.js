@@ -29,15 +29,21 @@
   var Q = '';                                   // 사람 찾기
   var OF = '';                                  // 정리할 것 걸러 보기: '' | 'noacct'(계정 없음) | 'nomail'(메일 없음)
 
-  /** 조직도 어디에도 안 이어진 앱 계정(가입 대기·거절은 뺀다). */
-  function unlinkedAccts(S) {
+  /** 법인차(공용) 계정인가 — 본체의 법인차 표(C.isCar, 2026-12-01). 앞 판 본체면 없다 → 아무도 법인차가 아니다(예전 그대로). */
+  function carAcct(u) { return !!(C.isCar && C.isCar(u)); }
+  /** 조직도 어디에도 안 이어진 앱 계정(가입 대기·거절은 뺀다) — car 참이면 법인차 계정만, 거짓이면 법인차를 뺀 것. */
+  function freeAccts(S, car) {
     var used = {};
     S.ORG.forEach(function (x) { if (x.username) used[x.username] = 1; });
     return Object.keys(S.PEOPLE).filter(function (u) {
       var pp = S.PEOPLE[u] || {};
-      return !used[u] && (!pp.signup_status || pp.signup_status === 'active');
+      return !used[u] && (!pp.signup_status || pp.signup_status === 'active') && carAcct(u) === car;
     }).sort(function (a, b) { return C.nameOf(a).localeCompare(C.nameOf(b), 'ko'); });
   }
+  /** 조직도에 이어 줘야 하는 계정 — 법인차는 뺀다(타일 수 · 주황, 2026-12-01). */
+  function unlinkedAccts(S) { return freeAccts(S, false); }
+  /** 법인차 계정 중 안 이어진 것 — 사람과 잇지 않아도 된다(문서는 상신 때 고른 제출자로 — 설계 §7-14). 연결 창 아래 묶음에만. */
+  function carUnlinked(S) { return freeAccts(S, true); }
   /** 메일이 비었거나 회사 메일이 아닌가(팀즈 알림을 못 받는다). */
   function noMail(o) { return !/^[^@\s]+@atecmobility\.com$/i.test(String(o.email || '').trim()); }
 
@@ -558,10 +564,10 @@
      웹·앱으로 가입했지만 조직도의 어느 사람과도 이어지지 않은 계정. 조직도에서 계정이 비어 있는 사람을 골라 잇는다.
      같은 이름이 있으면 맨 위에 「같은 이름」으로 먼저 보인다. 조직도에 없는 사람이면 「사람 추가」로 만든다. */
   function openUnlinked() {
-    var S = C.state(), unl = unlinkedAccts(S);
+    var S = C.state(), unl = unlinkedAccts(S), car = carUnlinked(S);
     var free = S.ORG.filter(function (o) { return !o.username || !S.PEOPLE[o.username]; });
     var lab = function (o) { return o.name + ' · ' + ([o.team, o.unit].filter(Boolean).join(' › ') || o.division) + (o.rank ? ' · ' + o.rank : ''); };
-    var rows = unl.map(function (u) {
+    var row = function (u) {
       var pp = S.PEOPLE[u] || {}, nm = C.nameOf(u);
       var same = free.filter(function (o) { return o.name === nm; });
       var rest = free.filter(function (o) { return o.name !== nm; }).sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); });
@@ -572,15 +578,22 @@
         '<td class="dim">' + esc([pp.dept, pp.position].filter(Boolean).join(' · ') || '—') + '</td>' +
         '<td style="min-width:240px"><select class="inp" data-olinksel="' + esc(u) + '" style="height:auto">' + opts + '</select></td>' +
         '<td class="n"><button class="btn sm pri" data-olink="' + esc(u) + '">연결</button></td></tr>';
-    }).join('');
-    C.openPanel('조직도에 연결되지 않은 계정', n0(unl.length) + '명',
-      unl.length
-        ? '<div class="anote" style="margin-top:0">웹이나 앱으로 가입했지만 조직도의 누구인지 정해지지 않은 계정이에요. ' +
+    };
+    var rows = unl.map(row).join('');
+    // 법인차 계정은 같은 표 아래에 따로 묶는다(2026-12-01 — 설계 §7-14). 줄 꼴은 같다(이어 두고 싶으면 고르기 · 연결 그대로).
+    //   한 표라 칸이 위 줄과 같은 자리에 선다. 법인차가 없으면 창 글자 그대로, 법인차만 있으면 잇기 안내 없이 묶음만.
+    //   머리 글은 길어서 줄을 바꿀 수 있게 둔다(표 칸은 한 줄이 기본 — 폰에서 옆으로 미는 표 밖으로 잘려 끝까지 못 읽었다)
+    var cars = car.length ? '<tr class="ogrp"><td colspan="4" style="white-space:normal"><div><b>법인차 — 사람과 잇지 않아도 돼요(문서는 상신 때 고른 제출자로)</b>' +
+      '<span class="on">' + n0(car.length) + '명</span></div></td></tr>' + car.map(row).join('') : '';
+    // 창 머리 = 연결할 계정 수. 법인차 계정만 남았으면 「0명」이 아래 법인차 묶음 「N명」과 엇갈려 보인다 — 그때만 한 줄로 풀어 쓴다(최종 검토 M5). 그 밖은 그대로
+    C.openPanel('조직도에 연결되지 않은 계정', !unl.length && car.length ? '연결이 필요한 계정은 없어요 · 법인차 ' + n0(car.length) + '명' : n0(unl.length) + '명',
+      unl.length || car.length
+        ? (unl.length ? '<div class="anote" style="margin-top:0">웹이나 앱으로 가입했지만 조직도의 누구인지 정해지지 않은 계정이에요. ' +
           '<b>조직도의 그 사람</b>을 고르고 ‘연결’을 누르세요. 같은 이름이 한 명이면 미리 골라 뒀어요. ' +
           '조직도에 없는 사람이면 창을 닫고 ‘＋ 사람 추가’로 만든 뒤 앱 계정을 고르세요.<br>' +
-          '연결하면 <b>결재자로 고를 수 있고</b>, 관리 화면의 <b>소속(사업부·팀·파트)</b>도 바르게 묶여요.</div>' +
-          '<div class="panel" style="margin-top:12px"><div class="scroll"><table><thead><tr><th>계정</th><th>가입 때 적은 부서</th><th>조직도의 누구?</th><th></th></tr></thead><tbody>' +
-          rows + '</tbody></table></div></div>'
+          '연결하면 <b>결재자로 고를 수 있고</b>, 관리 화면의 <b>소속(사업부·팀·파트)</b>도 바르게 묶여요.</div>' : '') +
+          '<div class="panel"' + (unl.length ? ' style="margin-top:12px"' : '') + '><div class="scroll"><table><thead><tr><th>계정</th><th>가입 때 적은 부서</th><th>조직도의 누구?</th><th></th></tr></thead><tbody>' +
+          rows + cars + '</tbody></table></div></div>'
         : C.blank('모든 계정이 조직도에 연결돼 있어요.', null, 'users'),
       '<span style="flex:1"></span><button class="btn" data-close>닫기</button>', true);
   }

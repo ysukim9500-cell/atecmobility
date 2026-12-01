@@ -433,6 +433,9 @@
   // 「이번 기간 내역 없음」 표시(approval_none, 2026-11-02 docs/none-mark/SPEC.md) — { 'kind|아이디|기간': 1 }. RLS 가 본인 것(관리자는 전부)만 준다.
   //   표가 없거나(배포 차례) 못 읽으면 빈 것 = 표시 없음(SPEC §9).
   var NONE = {};
+  // 법인차(공용) 계정 표(driving_car_accounts, 2026-12-01 법인차 제출자 — 설계 §7-1) — { 아이디: 1 }. 바꾸는 것은 관리자(RPC) · 읽기는 로그인한 사람 모두.
+  //   법인차 판단은 이 표 하나다(계정 이름은 앱 키로 누구나 바꿀 수 있어 보지 않는다). 표가 없거나 못 읽으면 빈 것 = 법인차 없음(「내역 없음」 표시와 같은 꼴).
+  var CAR = {};
   /** 확장 모듈(drv-*.js)이 얹는 것들. 파일 끝의 '확장 모듈 이음매'에서 채운다. */
   // hold — 새 판으로 저절로 새로 고치기 전에 묻는 모듈 함수(C.holdReload, 2026-11-25 묶음 E 고침 1 — verHold): 화면 밖 상태(저장 전 · 보내는 중)가 있으면 참
   var EXT = { apprExtra: null, wantSummaries: null, beforeSubmit: null, sumText: null, previewBytes: null, onCycle: [], dirty: [], onGo: [], hold: [],
@@ -518,6 +521,8 @@
   /** 상신 창 「의견」에 적던 글 — 기간(종류:기간)마다. 결재선을 고쳐 창을 다시 그려도 그대로, 상신되면 지운다(2026-10-21).
    *  SUB_NOTE_PREV[열쇠] = 이번 기간에 반려·회수된 건의 의견을 불러와 채웠다(안내 한 줄). */
   var SUB_NOTE = {}, SUB_NOTE_PREV = {};
+  /** 법인차 계정(2026-12-01 법인차 제출자) — 그 의견 칸을 어느 제출자(조직도 줄 번호 글)로 정했나. 제출자가 바뀌면 불러온 의견 · 빈 칸은 그 제출자로 다시 정한다(renderSubmit). */
+  var SUB_NOTE_F = {};
   /** 상신 창 「1월 운행 없음(퇴사 등) — 기본지급액을 이 문서에서 받기」를 골랐는가(2026-11-30 연말 기본지급액) — 의견과 같은 열쇠(사람|기간).
    *  결재선을 고쳐 창을 다시 그려도 그대로, 상신되면 지운다. 칸은 합산 켠 해의 12월분 2차 운행일지 상신 창에만 있다(subSelfOk).
    *  SUB_SELF_PREV[열쇠] = 다시 상신이라 앞 문서(반려·회수·정정 열린 건)의 「받기」로 미리 켜 두었다(안내 한 줄 — 최종 검토 F3). */
@@ -924,7 +929,7 @@
       // 한 건이 빠지거나 두 번 들어왔다. 서버(approval-act)도 같은 이유로 id 를 넣어 두었다.
       '&start_time=gte.' + r.lo + '&start_time=lt.' + r.hi + '&order=start_time.desc,id.desc';
   }
-  /* 기간과 무관한 것들(사람·차량·영수증·교육 셋·단가·설정·결재·사람 목록·조직도·결재선 지정·「내역 없음」 표시·결재 의견 줄) — 14조각, putStatic 이 같은 차례로 넣는다.
+  /* 기간과 무관한 것들(사람·차량·영수증·교육 셋·단가·설정·결재·사람 목록·조직도·결재선 지정·「내역 없음」 표시·결재 의견 줄·법인차 표) — 15조각, putStatic 이 같은 차례로 넣는다.
      ★ 1000행씩 나눠 받는 읽기는 모두 겹치지 않는 열쇠로 정렬한다(2026-10-20 AU2 #16) — 정렬이 없거나 같은 값이 있으면
        페이지 경계에서 한 줄이 빠지거나 두 번 들어올 수 있다(지금은 1000행 미만이라 안 났다).
      null = 따로 받는 조각(7 app_config · 11 결재선 지정).
@@ -953,17 +958,21 @@
     '/rest/v1/approval_none?select=kind,username,cycle&order=kind.asc,username.asc,cycle.asc',
     // 결재 의견 줄(2026-11-26 묶음 D — approval_comments, 읽기는 부모 결재 줄이 보이는가 하나). 못 받거나 표가 없으면(404 — 옛 서버) 받아 둔 것 그대로 ·
     //   적재를 막지 않는다. 한 번도 못 읽었으면(CMT_OK 거짓) 의견은 예전 그림(상신 의견 · 승인 의견, 읽기만)
-    '/rest/v1/approval_comments?select=id,kind,approval_id,src,author,author_name,author_pos,body,mentions,created_at,edited_at&order=id.asc'
+    '/rest/v1/approval_comments?select=id,kind,approval_id,src,author,author_name,author_pos,body,mentions,created_at,edited_at&order=id.asc',
+    // 법인차(공용) 계정 표(2026-12-01 법인차 제출자) — 「내역 없음」 표시처럼 적재 때 못 받거나 표가 없으면(404 — 배포 차례) 빈 목록 = 법인차 없음 ·
+    //   조용히 받기 때 못 받으면 받아 둔 그대로. 적재를 막지 않는다
+    '/rest/v1/driving_car_accounts?select=username&order=username.asc'
   ];
   var APPR_PATH = STATIC_PATHS[8], NONE_PATH = STATIC_PATHS[12], CMT_PATH = STATIC_PATHS[13];
   var STATIC_OBJ = [function () { return USERS; }, function () { return VEHICLES; }, function () { return ALL_EVID; }, function () { return EDUV; },
     function () { return EDUP; }, function () { return EDUT; }, function () { return RATES; }, function () { return QBOUNDS; }, function () { return APPR; },
-    function () { return PEOPLE; }, function () { return ORG; }, function () { return LINE_OV; }, function () { return NONE; }, function () { return CMT; }];
+    function () { return PEOPLE; }, function () { return ORG; }, function () { return LINE_OV; }, function () { return NONE; }, function () { return CMT; },
+    function () { return CAR; }];
   var STATIC_MEMO = [];
   function staticMemo(i) { var m = STATIC_MEMO[i]; return m && m.obj === STATIC_OBJ[i]() ? m : null; }
-  /** 14조각을 받는 약속 — 조각마다 { v: 값, pages | text | json: 서명 } · 조용히 받기(quiet)에서 넣어 둔 것과 같으면 { same: true } · 건너뜀(o.noAppr — 같은 때
+  /** 15조각을 받는 약속 — 조각마다 { v: 값, pages | text | json: 서명 } · 조용히 받기(quiet)에서 넣어 둔 것과 같으면 { same: true } · 건너뜀(o.noAppr — 같은 때
    *  결재함 받기(apprRefresh)가 결재 건·표시·의견 줄을 받는 중, N8) { skip: true }. 표시를 못 받으면 quiet 는 v null(받아 둔 표시 그대로), 적재는 빈 목록(표시 없음, SPEC §9).
-   *  의견 줄(13)을 못 받으면 늘 v null — 받아 둔 줄 그대로(처음이면 예전 그림, 2026-11-26 묶음 D). */
+   *  의견 줄(13)을 못 받으면 늘 v null — 받아 둔 줄 그대로(처음이면 예전 그림, 2026-11-26 묶음 D). 법인차 표(14)는 표시와 같은 꼴. */
   function staticReqs(quiet, o) {
     o = o || {};
     var sg = o.signal;
@@ -988,7 +997,7 @@
       }
       var p = fetchAllSig(path, { signal: sg, memo: m ? m.pages : null })
         .then(function (x) { return x.same ? { same: true, pages: x.pages } : { v: x.rows, pages: x.pages }; });
-      return i === 12 || i === 13 ? p.catch(function (e) { if (e && e.name === 'AbortError') throw e; return { v: quiet || i === 13 ? null : [] }; }) : p;
+      return i === 12 || i === 13 || i === 14 ? p.catch(function (e) { if (e && e.name === 'AbortError') throw e; return { v: quiet || i === 13 ? null : [] }; }) : p;
     });
   }
   /** staticReqs 로 받은 것을 넣는다 — 적재와 조용히 새로 받기(navCommit)가 같이 쓴다. { rulesNew: 서버 기간 설정이 바뀌었나, changed: 넣은 조각이 있나 }.
@@ -1042,6 +1051,11 @@
       if (x.same) CMT_GEN++;                                                  // 같아도 세대를 올린다(먼저 출발한 옛 목록이 덮지 못하게 — 표시와 같다)
       else { var cs = cmtSet(x.v); if (cs.flip) ch = true; else if (cs.ch) cmtCh = true; }
       keep(13);
+    }
+    x = out[14];
+    if (x && !x.skip && !moved(14) && (x.same || x.v)) {                     // v null = 못 받음(조용히 새로 받기) — 받아 둔 표 그대로
+      if (!x.same) { setCar(x.v); ch = true; }
+      keep(14);
     }
     STATIC_AT = at || Date.now();
     return { rulesNew: rulesNew, changed: ch, cmtCh: cmtCh };
@@ -2843,7 +2857,8 @@
         var x = USERS[u], op = orgPath(u), oo = orgOf(u) || {};
         var hay = [x.name || '', u, x.dept || '', op.div, op.team, op.unit, oo.rank || '', oo.role || '', x.position || ''].join(' ').toLowerCase();
         return '<tr data-pq="' + esc(hay) + '" data-pr="' + roleOf(u) + '">' +
-          '<td><span class="lead" data-pt="' + esc(x.name || u) + '">' + esc(x.name || u) + '</span></td>' +
+          // 법인차(공용) 계정은 이름 옆 딱지 「법인차」(2026-12-01 — 법인차 표 CAR 로만 판단, 계정 이름은 안 본다). 찾기 형광펜이 이름 칸만 다시 그리게 딱지는 그 밖에
+          '<td><span class="lead" data-pt="' + esc(x.name || u) + '">' + esc(x.name || u) + '</span>' + (isCar(u) ? carTag() : '') + '</td>' +
           '<td class="dim" data-pt="' + esc(u) + '">' + esc(u) + '</td>' +
           (function () {
             // 소속 칸도 찾은 글자에 형광펜이 들어가게 data-pt 를 단다(orgCell 과 같은 모양).
@@ -2866,6 +2881,8 @@
               it.push(['data-pwreset="' + esc(u) + '"', '비밀번호 초기화', true]);
             }
             it.push(['data-drvset="' + esc(u) + '" data-on="' + (x.uses_driving === false ? '1' : '0') + '"', x.uses_driving === false ? '운전함으로 바꾸기' : '운전 안 함으로 바꾸기']);
+            // 법인차 표시 켜기 · 끄기(2026-12-01) — 운전 항목처럼 모든 줄(본인 · 고정 계정도). data-on = 바꿀 값
+            it.push(['data-carset="' + esc(u) + '" data-on="' + (isCar(u) ? '0' : '1') + '"', isCar(u) ? '법인차 표시 끄기' : '법인차 계정으로 표시']);
             return (fixed ? '<span class="dim kfix">' + fixed + '</span>' : '') + kmenu((x.name || u) + ' 님 작업', it);
           })() +
           '</td></tr>';
@@ -3084,6 +3101,58 @@
     });
   }
 
+  /* ── 법인차(공용) 계정 표시 켜기 · 끄기(2026-12-01 법인차 제출자 — 설계 §7-1) ──
+     권한 관리 표: 이름 옆 딱지 「법인차」 · 줄 끝 「⋯」 「법인차 계정으로 표시」 / 「법인차 표시 끄기」. 바꾸는 것은 관리자 RPC(driving_set_car_account —
+     로그인 토큰으로 관리자인지 서버가 본다). 바뀌면 CAR 를 바로 고친다 — 띠 · 딱지 · 조직도 묶음이 다음 그리기부터 바뀐다(조용히 새로 받기를 기다리지 않는다).
+     법인차가 아닌 줄은 딱지가 없다(줄 글자 그대로). */
+  /** 이름 옆 딱지 — 직원 현황 이름 옆 「관리자」 딱지(.admtag)와 같은 자리 · 같은 꼴. 색만 옅은 회색(빨강은 단추 · 경고에만)이고 기준선은 이름과 같다. */
+  function carTag() { carTagCss(); return ' <span class="admtag car">법인차</span>'; }
+  /** 딱지 모양은 처음 그릴 때 한 번 넣는다(filerCss 꼴 — 앞 판 화면 HTML 캐시여도 제 모양). */
+  function carTagCss() {
+    if ($('carTagCss')) return;
+    var s = document.createElement('style');
+    s.id = 'carTagCss';
+    s.textContent = '.admtag.car{color:var(--ink-700);background:var(--ink-100);vertical-align:baseline}';
+    document.head.appendChild(s);
+  }
+  /** 확인 창(openDrvSet 꼴) — 무엇이 바뀌는지 · 이미 상신한 문서는 그대로.
+   *  끌 때는 「계정 이름이 들어가요」라고 쓰지 않는다 — 법인차가 아닌 계정의 문서에는 계정에 이어 둔 조직도 사람이 들어가기도 한다(설계 §1). */
+  function openCarSet(target, on) {
+    var nm = nameOf(target);
+    openPanel(on ? '법인차 계정으로 표시' : '법인차 표시 끄기', nm + ' (' + target + ')',
+      '<div class="anote" style="margin-top:0">' + (on
+        ? '이 계정은 상신할 때마다 <b>실제로 상신하는 분(제출자)을 조직도에서 고르고</b>, 문서에는 그분 이름이 들어가요.'
+        : '이 계정은 개인 계정처럼 <b>제출자를 고르지 않고</b> 상신해요.') +
+      ' 이미 상신한 문서는 그대로예요.</div>',
+      '<span style="flex:1"></span><button class="btn" data-close>취소</button>' +
+      '<button class="btn pri" id="btnCarSetGo" data-target="' + esc(target) + '" data-on="' + (on ? '1' : '0') + '">바꾸기</button>');
+  }
+  function runCarSet(target, on) {
+    var btn = $('btnCarSetGo'); if (btn) { btn.disabled = true; btn.textContent = '바꾸는 중…'; }
+    var fail = function (code) {
+      if (btn) { btn.disabled = false; btn.textContent = '바꾸기'; }
+      toast(code === 'NOT_ALLOWED' ? '운행일지 관리자만 바꿀 수 있어요.'
+        : code === 'BAD_TARGET' ? '그 계정을 찾지 못했어요.'
+        : '바꾸지 못했어요. 잠시 후 다시 해 주세요.', true);
+    };
+    apiRetry('/rest/v1/rpc/driving_set_car_account', {
+      // 서버(2026-12-01): p_actor = 나(웹 세션 아이디), 돌려주는 값 'ok' | 'NOT_ALLOWED' | 'BAD_TARGET' | 'BAD_INPUT'
+      method: 'POST', body: JSON.stringify({ p_actor: myName(), p_target: target, p_value: !!on })
+    }).then(function (r) {
+      return r.text().then(function (t) { var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { j = t; } return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      var code = typeof res.j === 'string' ? res.j : '';
+      if (!res.ok || code !== 'ok') { fail(code); return; }
+      // 새 객체로 바꿔 넣는다 — 그 사이 출발한 조용히 새로 받기(putStatic moved(14))가 옛 목록으로 덮지 않게
+      var c = {};
+      Object.keys(CAR).forEach(function (k) { if (k !== target) c[k] = 1; });
+      if (on) c[target] = 1;
+      CAR = c;
+      closePanel(); render();
+      toast(nameOf(target) + (on ? ' 계정을 법인차 계정으로 표시했어요.' : ' 계정의 법인차 표시를 껐어요.'));
+    }).catch(function () { fail(''); });
+  }
+
   /* ══════════════════ 결재 ══════════════════
      결재 단위는 사람 × 마감주기. 운행 건별로 결재하지 않는다.
      결재선은 상신 창을 열 때 조직도에서 자동으로 채워 주되 잠그지 않는다 — 칸마다 바꾸거나 비울 수 있다(autoLine).
@@ -3132,7 +3201,9 @@
     });
     // 대표이사 칸은 전자 결재를 하지 않는다. 상신자가 사업부장(조직도 직책)이면 빗금 대신 빈칸으로 두어
     // 출력한 종이에 대표이사가 손으로 서명한다. 나머지 직원 문서는 그대로 빗금(2026-10-14 사용자).
-    if (!b['대표이사'] && isDivHead(who || (a && a.username))) b['대표이사'] = { name: '', date: '' };
+    //   법인차 문서(2026-12-01)는 상신 때 굳은 제출자로 · 상신 전 미리 보기는 who(아이디 또는 제출자 조직도 줄)로 본다
+    var fl = !live && window.Filer ? window.Filer.of(a) : null;
+    if (!b['대표이사'] && isDivHead(fl || who || (a && a.username))) b['대표이사'] = { name: '', date: '' };
     return b;
   }
 
@@ -3181,15 +3252,20 @@
    */
   function previousSteps() {
     var mine = myName(), kd = kindDef(SUB_KIND);
+    // 법인차 계정(2026-12-01 법인차 제출자 — 설계 §7-9)은 지금 제출자가 굳은 문서만 본다(앞사람 결재선이 끼지 않게 · 제출자가 없으면 없음). 일반 계정은 거르지 않는다(지금 그대로)
+    var fid = isCar(mine) ? filerId(SUB_KIND) : null, ok = function (a) { return fid === null || filerSame(a, fid); };
     var cur = sameCycleLine();
+    if (cur && !ok(cur)) cur = null;
     var latest = function (list) {
       return list.filter(function (a) {
-        return a.username === mine && a.cycle !== CYCKEY() && (a.steps || []).length && boxSetOf(a) === 'v2';
+        return a.username === mine && a.cycle !== CYCKEY() && (a.steps || []).length && boxSetOf(a) === 'v2' && ok(a);
       }).sort(function (a, b) { return (b.submitted_at || '').localeCompare(a.submitted_at || ''); })[0];
     };
     // 개인경비·법인카드는 그 종류 결재 건에서 먼저 찾고, 처음 올리는 것이면 운행일지 때의 결재선을 불러온다.
     //   한 기간에 문서가 여럿인 종류(법인카드 추가 상신)는 이번 기간에 먼저 올린 다른 문서의 결재선이 「지난번」이다(sameMonthLine).
-    var past = cur || sameMonthLine() || (kd ? (latest(kd.rows() || []) || latest(APPR)) : latest(APPR));
+    var mon = cur ? null : sameMonthLine();
+    if (mon && !ok(mon)) mon = null;
+    var past = cur || mon || (kd ? (latest(kd.rows() || []) || latest(APPR)) : latest(APPR));
     if (!past) return null;
     return usableSteps(past.steps);
   }
@@ -3228,8 +3304,12 @@
     for (var i = 0; i < ORG.length; i++) if (ORG[i].username === u && ORG[i].active !== false) return ORG[i];
     return null;
   }
-  /** 조직도 직책이 사업부장인 계정인가 — 그 사람이 올린 문서는 대표이사 칸을 손 서명 빈칸으로 둔다(2026-10-14). */
-  function isDivHead(u) { var o = u ? orgOf(u) : null; return !!(o && String(o.role || '').trim() === '사업부장'); }
+  /** 조직도 직책이 사업부장인가 — 그 사람이 올린 문서는 대표이사 칸을 손 서명 빈칸으로 둔다(2026-10-14).
+   *  x = 계정 아이디(그 계정의 조직도 줄) 또는 객체(2026-12-01 법인차 제출자 — 조직도 줄은 role, 굳은 제출자는 role 이 없어 position). */
+  function isDivHead(x) {
+    if (x && typeof x === 'object') return String((x.role != null ? x.role : x.position) || '').trim() === '사업부장';
+    var o = x ? orgOf(x) : null; return !!(o && String(o.role || '').trim() === '사업부장');
+  }
   function orgLabel(u) {
     var o = orgOf(u), p = personOf(u);
     if (!o) return [p.dept, p.position].filter(Boolean).join(' · ');
@@ -3414,10 +3494,17 @@
     return [ORGF.div === '-' ? '소속미지정' : ORGF.div, ORGF.team, ORGF.unit].filter(Boolean).slice(-1)[0] || '';
   }
   function orgFilterOn() { return !!(ORGF.div || ORGF.team || ORGF.unit); }
-  function orgMatch(u) {
-    if (!orgFilterOn()) return true;
-    var p = orgPath(u);
+  /** x = 계정 아이디(지금 그대로 — orgPath · nameOf) 또는 결재 줄(→ 그 문서의 사람 — ownerPath · ownerLabel, 2026-12-01 법인차 제출자).
+   *  관리 표 · 결재 완료 문서 · 보는 범위가 함께 쓴다(orgMatch · orgCell · orgGroups · finRow · finMatch · finOrder). */
+  function xPath(x) { return x && typeof x === 'object' ? ownerPath(x) : orgPath(x); }
+  function xLabel(x) { return x && typeof x === 'object' ? ownerLabel(x) : nameOf(x); }
+  /** 그 자리가 지금 보는 범위 안인가. */
+  function orgPathIn(p) {
     return (!ORGF.div || (ORGF.div === '-' ? !p.div : p.div === ORGF.div)) && (!ORGF.team || p.team === ORGF.team) && (!ORGF.unit || p.unit === ORGF.unit);
+  }
+  function orgMatch(x) {
+    if (!orgFilterOn()) return true;
+    return orgPathIn(xPath(x));
   }
   /** 조직도 순서(사업부·팀이 처음 나오는 줄). 조직도에 없는 소속은 뒤로. */
   function orgRank(p) {
@@ -3431,24 +3518,24 @@
     var p = orgPath(u), o = [orgName(p), p.unit].filter(Boolean).join(' · ');
     return '<td class="whoc"><span class="wo">' + esc(o) + '</span><b>' + esc(nameOf(u)) + '</b></td>';
   }
-  /** 표의 첫 칸 — 팀(굵게) 아래 사업부·파트. */
-  function orgCell(u, inGroup) {
+  /** 표의 첫 칸 — 팀(굵게) 아래 사업부·파트. x = 계정 또는 결재 줄(xPath). */
+  function orgCell(x, inGroup) {
     // 팀 묶음 안에서는 팀 이름이 묶음 줄에 있으니 파트·센터만 보인다.
-    if (inGroup) { var q = orgPath(u); return '<td class="orgc">' + (q.unit ? '<b>' + esc(q.unit) + '</b>' : '<span>팀 직속</span>') + '</td>'; }
-    var p = orgPath(u), sub = [p.team ? p.div : '', p.unit].filter(Boolean).join(' · ');
+    if (inGroup) { var q = xPath(x); return '<td class="orgc">' + (q.unit ? '<b>' + esc(q.unit) + '</b>' : '<span>팀 직속</span>') + '</td>'; }
+    var p = xPath(x), sub = [p.team ? p.div : '', p.unit].filter(Boolean).join(' · ');
     return '<td class="orgc"><b>' + esc(orgName(p)) + '</b>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</td>';
   }
-  /** items 를 팀(사업부+팀)으로 묶는다. getU(item) = 계정. 묶음 안의 순서는 들어온 순서 그대로. */
+  /** items 를 팀(사업부+팀)으로 묶는다. getU(item) = 계정 또는 결재 줄(xPath — 법인차 문서는 제출자 자리). 묶음 안의 순서는 들어온 순서 그대로. */
   function orgGroups(items, getU, byUnit) {
     var by = {}, out = [];
     items.forEach(function (it) {
-      var p = orgPath(getU(it)), k = p.div + '|' + p.team;
+      var p = xPath(getU(it)), k = p.div + '|' + p.team;
       if (!by[k]) { by[k] = { k: k, p: p, rank: orgRank(p), list: [] }; out.push(by[k]); }
       by[k].list.push(it);
     });
     // byUnit: 묶음 안을 파트·센터 이름순으로(같은 파트끼리 붙게). 아니면 들어온 순서(예: 금액 큰 순) 그대로.
     if (byUnit) out.forEach(function (g) {
-      g.list = g.list.map(function (it, i) { return { it: it, i: i, k: orgPath(getU(it)).unit || '￿' }; })
+      g.list = g.list.map(function (it, i) { return { it: it, i: i, k: xPath(getU(it)).unit || '￿' }; })
         .sort(function (a, b) { return a.k.localeCompare(b.k, 'ko') || a.i - b.i; }).map(function (x) { return x.it; });
     });
     return out.sort(function (a, b) { return a.rank - b.rank || orgName(a.p).localeCompare(orgName(b.p), 'ko'); });
@@ -3468,7 +3555,10 @@
     if (xu) xu.list.forEach(function (u) { seen[u] = 1; });
     else ALL_TRIPS.forEach(function (t) { if (t.start_time >= r.lo && t.start_time < r.hi) seen[t.username] = 1; });
     var us = Object.keys(seen);
-    var cnt = function (f) { var c = {}; us.forEach(function (u) { var p = orgPath(u); if (f(p)) { var v = f(p); c[v] = (c[v] || 0) + 1; } }); return c; };
+    // 사람마다 자리 하나 + 결재 완료 문서 화면이면 그 기간 결재 줄의 제출자 자리(법인차 문서 — 제출자마다 한 번, 2026-12-01 설계 §7-17).
+    //   확장 화면은 모듈이 paths 로(orgUsers), 운행일지 결재 완료 문서는 여기서. 제출자 문서가 없으면 더하는 것이 없다(지금과 같다)
+    var ps = us.map(orgPath).concat(xu ? (xu.paths || []) : VIEW === 'a_final' ? ownerPaths(APPR.filter(function (a) { return a.cycle === CYCKEY(); })) : []);
+    var cnt = function (f) { var c = {}; ps.forEach(function (p) { if (f(p)) { var v = f(p); c[v] = (c[v] || 0) + 1; } }); return c; };
     var divs = cnt(function (p) { return p.div || '-'; });
     var inDiv = function (p) { return !ORGF.div || (ORGF.div === '-' ? !p.div : p.div === ORGF.div); };
     var teams = cnt(function (p) { return inDiv(p) ? p.team : ''; });
@@ -3480,7 +3570,7 @@
         return '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') + '>' + esc(k === '-' ? '소속 미지정' : k) + ' (' + obj[k] + '명)</option>';
       }).join('');
     };
-    var shown = us.filter(orgMatch).length;
+    var shown = orgFilterOn() ? ps.filter(orgPathIn).length : ps.length;
     return '<div class="orgbar' + (orgFilterOn() ? ' on' : '') + '" role="group" aria-label="보는 범위">' +
       '<span class="obl">' + ic('users', 14) + '보는 범위</span>' +
       '<label class="osel"><span>사업부</span><select id="ofDiv">' + opt(divs, ORGF.div, '전체') + '</select></label>' +
@@ -3488,7 +3578,7 @@
       '<label class="osel"><span>팀</span><select id="ofTeam"' + (Object.keys(teams).length ? '' : ' disabled') + '>' + opt(teams, ORGF.team, '전체') + '</select></label>' +
       '<span class="oarr" aria-hidden="true">›</span>' +
       '<label class="osel"><span>파트·센터</span><select id="ofUnit"' + (Object.keys(units).length ? '' : ' disabled') + '>' + opt(units, ORGF.unit, '전체') + '</select></label>' +
-      '<span class="ocnt">' + (xu ? esc(xu.label) : '운행한 사람') + ' <b>' + n0(shown) + '</b>' + (orgFilterOn() ? ' / ' + n0(us.length) : '') + '명</span>' +
+      '<span class="ocnt">' + (xu ? esc(xu.label) : '운행한 사람') + ' <b>' + n0(shown) + '</b>' + (orgFilterOn() ? ' / ' + n0(ps.length) : '') + '명</span>' +
       (orgFilterOn() ? '<button class="btn sm" id="ofClear">' + ic('close', 12) + '범위 초기화</button>' : '') +
       '</div>';
   }
@@ -3530,8 +3620,9 @@
     if (!a || !(a.steps || []).length) return '';
     // 번호·이름을 한 덩어리(.astep)로 묶고, 다음 단계로 가는 선은 앞 덩어리 끝에 붙인다 —
     // 폰에서 줄이 바뀌어도 번호만 윗줄에 남거나 아랫줄이 선부터 시작하지 않게(2026-10-08)
+    //   첫 칸(상신한 사람) — 법인차 문서는 「제출자 · 법인차」(ownerLabel, 2026-12-01)
     var h = '<div class="aprog"><span class="astep"><span class="anode done">' + ic('check', 12) + '</span>' +
-      '<span class="alabel">' + esc(nameOf(a.username)) + '</span>';
+      '<span class="alabel">' + esc(ownerLabel(a)) + '</span>';
     a.steps.forEach(function (s) {
       var st = s.result === 'approved' ? 'done'
         : s.result === 'rejected' ? 'bad'
@@ -3556,7 +3647,7 @@
     var out = [];
     if (!a) return out;
     var note = a.snapshot && typeof a.snapshot.note === 'string' ? a.snapshot.note.trim() : '';
-    if (note) out.push({ who: nameOf(a.username), tag: '담당', at: a.submitted_at, txt: note });
+    if (note) out.push({ who: ownerLabel(a), tag: '담당', at: a.submitted_at, txt: note });     // 법인차 문서는 「제출자 · 법인차」(2026-12-01)
     (a.steps || []).slice().sort(function (x, y) { return x.seq - y.seq; }).forEach(function (s) {
       var c = s && s.comment != null ? String(s.comment).trim() : '';
       if (!c || s.result !== 'approved') return;
@@ -4278,15 +4369,252 @@
     window.visualViewport.addEventListener('scroll', function () { if (POP) cmtPopPlace(); });
   }
 
+  /* ══════════════════ 법인차 제출자(2026-12-01 — 설계 docs/superpowers/specs/2026-11-30-corpcar-filer-design.md §7-3 · 7-4 · 7-16) ══════════════════
+     법인차(공용) 계정은 검증·상신 화면 단계 카드 바로 위 「제출자」 띠에서 조직도 사람 한 명(제출자)을 고른다 — 미리 보기 · 상신이 그 사람으로.
+       · 법인차 = 표 driving_car_accounts(CAR) 하나. 법인차가 아니면 띠가 없고 문서 · 요청도 지금 그대로다.
+       · 지금 제출자 = 이 탭에서 고른 사람(FILER_PICK — 종류 · 기간 · 대상마다) → 없으면 그 계정의 가장 최근 문서의 제출자(서버 자료라 어느 기기에서나 같다).
+         그 줄이 조직도에서 내려갔으면 제출자가 없는 것으로 본다(옛 이름으로 굳지 않게 — 서버도 FILER_BAD 로 막는다).
+       · 고를 목록 = Filer.candidates — 그 법인차 계정의 조직도 자리 기준(같은 센터 · 팀 · 사업부 먼저) · 딱지 「외주」·「법인차 연결」.
+       · 띠 높이는 비었음 · 고름 · 찾는 중 모두 같다(높이 고정). 찾는 목록은 겹쳐 뜬다(아래 글을 밀지 않는다). 적는 동안은 목록만 다시 그린다(한글 조합 중 건너뜀).
+       · 띠 모양은 띠를 처음 그릴 때 한 번 넣는다(filerCss — 띠를 그리는 이 파일과 같이 온다). */
+  function setCar(rows) {
+    CAR = {};
+    (rows || []).forEach(function (x) { if (x && x.username) CAR[x.username] = 1; });
+  }
+  /** 법인차(공용) 계정인가 — 표 driving_car_accounts 에 있을 때만. */
+  function isCar(u) { return !!u && CAR[u] === 1; }
+  /** 넣다 만 결재선·의견·미리 채운 출처 · 고른 제출자의 열쇠 — 종류:기간. 한 기간에 문서가 여럿인 종류(법인카드 추가 상신, 2026-11-03 PLAN K5)는
+   *  모듈의 draftTag()(이번 상신 대상 표시 — 문서 번호·카드 짧은 지문, 카드번호 아님)를 뒤에 붙여 대상마다 따로. 갈고리가 없으면 예전 그대로. */
+  function filerKey(kind) {
+    var kd = kind ? kindDef(kind) : null, tg = kd && typeof kd.draftTag === 'function' ? String(kd.draftTag() || '') : '';
+    return (kind ? kind + ':' : '') + CYCKEY() + (tg ? '|' + tg : '');
+  }
+  /** 이 탭에서 고른 제출자 — { filerKey: 조직도 줄 번호(글) }. */
+  var FILER_PICK = {};
+  /** 찾는 중인 띠 — { kind, key, q: 찾는 말 } | null. 열쇠가 바뀌면(기간 · 대상) 닫힌 것으로 그린다. */
+  var FILER_UI = null;
+  /** 지금 제출자(조직도 줄) — 법인차 계정일 때만. 고른 줄(없으면 처음 값)이 활성 조직도에 이름과 함께 있으면 그 줄, 아니면 null.
+   *  처음 값(조정자 판정 2026-12-01) = 이 기간(대상) 문서가 반려 · 회수(정정 열림도 반려)됐고 제출자가 굳어 있으면 그 문서의 제출자 — 다시 상신하는 문서는
+   *  그 사람이고 반려 결재선 미리 채우기(설계 §7-9 ②)와도 맞는다. 그런 문서가 없으면 가장 최근 문서의 제출자(§7-3). 이 탭에서 고른 사람이 둘보다 먼저. */
+  function filerNow(kind) {
+    var me = myName(), F = window.Filer;
+    if (!F || !isCar(me)) return null;
+    var key = filerKey(kind || ''), id;
+    if (Object.prototype.hasOwnProperty.call(FILER_PICK, key)) id = FILER_PICK[key];
+    else {
+      var kd = kind ? kindDef(kind) : null, cur = kind ? (kd && typeof kd.mine === 'function' ? kd.mine(CYCKEY()) : null) : myAppr();
+      var cf = cur && (cur.status === 'rejected' || cur.status === 'withdrawn') ? F.of(cur) : null;
+      id = cf ? cf.org_id : F.lastOrgId(allAppr(), me);
+    }
+    if (id == null || id === '') return null;
+    for (var i = 0; i < ORG.length; i++) {
+      var r = ORG[i];
+      if (r && String(r.id) === String(id) && r.active !== false && String(r.name == null ? '' : r.name).trim()) return r;
+    }
+    return null;
+  }
+  /** 지금 제출자의 조직도 줄 번호(글) — 없거나 법인차가 아니면 ''. */
+  function filerId(kind) { var f = filerNow(kind); return f ? String(f.id) : ''; }
+  /** 문서 a 에 굳은 제출자가 제출자 fid(조직도 줄 번호 글)인가 — 번호로만 견준다(운영 jsonb 는 filer 키 차례를 바꿔 돌려준다). fid 가 '' 면 늘 거짓. */
+  function filerSame(a, fid) {
+    var F = window.Filer, f = F && a ? F.of(a) : null;
+    return !!f && !!fid && String(f.org_id) === String(fid);
+  }
+  /** 조직도 줄의 개인 계정 — 이어진 계정이 있고 법인차가 아닐 때만(서버가 굳히는 filer.username 과 같은 규칙), 아니면 ''.
+   *  계정이 지금도 있다고 믿지 않는다 — 없어진 계정이면 관리자 지정 결재선(lineOverride)이 없어 그냥 건너뛴다. */
+  function filerUname(row) {
+    var u = row ? String(row.username == null ? '' : row.username).trim() : '';
+    return u && !isCar(u) ? u : '';
+  }
+  /** 조직도 줄 → 문서의 사람 { name, dept, position } — 서버가 상신 때 굳히는 것과 같은 식(Filer.person · fromOrg). */
+  function filerPerson(row) { var F = window.Filer; return F.person(F.fromOrg(row, isCar, nameOf(myName()))); }
+  /** 계정 줄 u 의 사본에 사람 p { name, dept, position }만 덮는다 — 회사 · 차종 · 차 번호는 계정 그대로(서버 운행일지 data.user 와 같다). */
+  function filerUser(u, p) { return Object.assign({}, u, { name: p.name, dept: p.dept, position: p.position }); }
+  /** 지금 자료로 만드는 운행기록부(PDF 미리보기 · 정산 엑셀 · 인쇄 — 고정본 아님)의 사람 — 그 기간 문서 a 의 상태로 정한다(설계 §7-10 · 7-16, 고침 1):
+   *    살아 있음(문서 없음 · draft · 반려 · 회수) = 상신 전 미리 보기 → 내 문서면 검증·상신 화면에서 고른 제출자(법인차 계정만 — filerNow)
+   *    결재 중 · 결재 완료 → 그 문서에 굳은 제출자(snapshot.filer). 제출자가 없는 문서(일반 계정 · 예전 문서)는 null = 계정 그대로(지금과 같다)
+   *  돌려주는 것 { p: 문서의 사람 { name, dept, position }, who: 결재란 대표이사 칸 판단(조직도 줄 · 굳은 제출자) } | null */
+  function filerDoc(mine, a) {
+    var F = window.Filer;
+    if (FROZEN_ON || !F) return null;
+    if (docLive(a, false)) { var f = mine === myName() ? filerNow('') : null; return f ? { p: filerPerson(f), who: f } : null; }
+    var fz = F.of(a);
+    return fz ? { p: F.person(fz), who: fz } : null;
+  }
+  /** 조직도 줄의 딱지 — 「외주」 · 「법인차 연결」(법인차 계정에 이어진 줄). linked 를 안 주면 그 줄의 계정으로 본다. */
+  function filerKinds(row, linked) {
+    if (linked === undefined) { var u = String(row.username == null ? '' : row.username).trim(); linked = !!u && isCar(u); }
+    return (row.outsourced ? ['외주'] : []).concat(linked ? ['법인차 연결'] : []);
+  }
+  function filerKindsHtml(ks) { return ks.map(function (k) { return '<span class="kind">' + esc(k) + '</span>'; }).join(''); }
+  /** 찾는 목록 — 줄마다 data-filerpick(조직도 줄 번호). 지금 제출자 줄은 표시. */
+  function filerCandHtml(kind) {
+    var q = FILER_UI ? String(FILER_UI.q || '') : '', cur = filerId(kind);
+    var list = window.Filer.candidates(ORG, { isCar: isCar, home: orgOf(myName()), q: q });
+    if (!list.length) return '<div class="fbnone">' + (q.trim() ? '‘' + esc(q.trim()) + '’ 검색 결과가 없어요.' : '고를 수 있는 분이 없어요.') + '</div>';
+    return list.map(function (c) {
+      var p = filerPerson(c.row), meta = [p.dept, p.position].filter(Boolean).join(' · '), on = String(c.row.id) === cur;
+      return '<button type="button" class="fbi' + (on ? ' on' : '') + '" data-filerpick="' + esc(String(c.row.id)) + '"' + (on ? ' aria-current="true"' : '') + '>' +
+        '<b>' + esc(p.name) + '</b>' + filerKindsHtml(filerKinds(c.row, c.carLinked)) + (meta ? '<span class="fbim">' + esc(meta) + '</span>' : '') + '</button>';
+    }).join('');
+  }
+  /** 검증·상신 화면 「제출자」 띠(단계 카드 바로 위) — 법인차 계정일 때만, 아니면 ''.
+   *  now = 미리 보기(②) 차례 — 제출자가 아직 없으면 띠가 지금 할 일이다(빨간 테두리 · 「고르기」 깜빡임). */
+  function filerBand(kind, now) {
+    kind = kind || '';
+    if (!window.Filer || !isCar(myName())) return '';
+    filerCss();
+    if (FILER_UI && FILER_UI.kind === kind && FILER_UI.key !== filerKey(kind)) FILER_UI = null;     // 찾는 사이 기간 · 대상이 바뀌었다 — 찾기는 끝난 것으로
+    var f = filerNow(kind), open = !!(FILER_UI && FILER_UI.kind === kind), hot = !!now && !f, lid = 'fbl-' + (kind || 'd');
+    var h = '<div class="fband ' + (open ? 'open' : f ? 'pick' : 'none') + (hot ? ' now' : '') + '" data-filerband="' + esc(kind) + '"' + (now ? ' data-fbnow="1"' : '') +
+      ' role="group" aria-labelledby="' + lid + '"><span class="fbl" id="' + lid + '">제출자</span>';
+    if (open) {
+      return h + '<input class="inp fbq" id="filerQ" data-fk="filerQ" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="제출자 찾기" ' +
+        'aria-controls="filerCand" placeholder="이름·소속으로 찾기" value="' + esc(FILER_UI.q || '') + '">' +
+        '<div class="fbc" id="filerCand">' + filerCandHtml(kind) + '</div>' +
+        '<button type="button" class="btn fba" data-filerclose="' + esc(kind) + '">닫기</button></div>';
+    }
+    if (f) {
+      var p = filerPerson(f), meta = [p.dept, p.position].filter(Boolean).join(' · '), ks = filerKinds(f);
+      h += '<span class="fbn"><b>' + esc(p.name) + '</b>' + filerKindsHtml(ks) + '</span>' +
+        (meta ? '<span class="fbm" title="' + esc([p.name, meta].concat(ks).join(' · ')) + '">' + esc(meta) + '</span>' : '');
+    } else h += '<span class="fbe">제출자를 골라 주세요</span><span class="fbh">실제로 상신하는 분이에요</span>';
+    return h + '<button type="button" class="btn fba' + (hot ? ' pri cta' : '') + '" data-filerfind="' + esc(kind) + '">' + (f ? '바꾸기' : '고르기') + '</button></div>';
+  }
+  /** ② 카드 설명(법인차 계정 — 고침 1) — 「먼저 제출자를 골라 주세요.」와 고른 뒤의 설명(after, HTML)을 같은 칸에 겹쳐 두고 하나만 보인다(need = 제출자 없음).
+   *  설명 칸 높이 = 둘 중 긴 글이라 제출자를 고르거나 잃어도 ② 카드 높이가 그대로다(폰은 설명 칸 높이가 글 줄 수를 따른다 — 320 에서 한 줄 밀렸다). */
+  function filerNeed(after, need) {
+    filerCss();
+    var hide = ' class="fhide" aria-hidden="true"';
+    return '<span class="fneed"><span' + (need ? '' : hide) + '>먼저 제출자를 골라 주세요.</span><span' + (need ? hide : '') + '>' + after + '</span></span>';
+  }
+  function filerBandEl(kind) {
+    var bs = document.querySelectorAll('#inner [data-filerband]');
+    for (var i = 0; i < bs.length; i++) if (bs[i].getAttribute('data-filerband') === kind) return bs[i];
+    return null;
+  }
+  /** 띠만 다시 그린다(화면 전체를 다시 그리지 않는다 — 띠 높이가 같아 아무것도 움직이지 않는다). focus = 'q'(찾기 칸) · 'btn'(바꾸기 · 고르기) */
+  function filerPaint(kind, focus) {
+    var el = filerBandEl(kind);
+    if (!el) return;
+    var box = document.createElement('div');
+    box.innerHTML = filerBand(kind, el.getAttribute('data-fbnow') === '1');
+    var nb = box.firstChild;
+    if (!nb) { el.parentNode.removeChild(el); return; }          // 그 사이 법인차가 아니게 됐다(다음 그리기가 화면을 맞춘다)
+    el.parentNode.replaceChild(nb, el);
+    var t = focus === 'q' ? $('filerQ') : focus === 'btn' ? nb.querySelector('[data-filerfind]') : null;
+    if (t) { try { t.focus({ preventScroll: true }); } catch (e) { } }
+  }
+  function filerShut(focusBtn) { if (!FILER_UI) return; var k = FILER_UI.kind; FILER_UI = null; filerPaint(k, focusBtn ? 'btn' : ''); }
+  /** 제출자를 고른다 — 상신 창은 고른 사람을 보이기만 하므로(설계 §7-16) 열려 있으면 닫고, 미리 보기 확인을 다시 받게 화면을 다시 그린다.
+   *  kb = 키보드로 골랐다(Enter · Space) — 다시 그린 띠의 「바꾸기」로 초점을 돌려준다(마우스 · 손가락이면 두지 않는다 — 빨간 초점 테두리가 남지 않게). */
+  function filerPick(kind, id, kb) {
+    FILER_PICK[filerKey(kind)] = String(id);
+    FILER_UI = null;
+    if ($('panel').classList.contains('open') && $('btnSubmitAppr')) closePanel();
+    render();
+    // 같은 화면을 다시 그린 것이다 — 결과 상자 등의 나타나기 움직임(.fade 0.24s · 5px 위로 미끄러짐)이 고를 때마다 다시 돌지 않게
+    //   그리기(paint) 전에 떼어 낸다(설계 §2 「고르는 동안 화면이 움직임」 — 최종 검토 I1). 이 고르기 길만 — 화면을 옮기면 예전처럼 돈다.
+    var fs = document.querySelectorAll('#inner .fade');
+    for (var i = 0; i < fs.length; i++) fs[i].classList.remove('fade');
+    var el = kb ? filerBandEl(kind) : null, b = el && el.querySelector('[data-filerfind]');
+    if (b) { try { b.focus({ preventScroll: true }); } catch (e) { } }
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target, el;
+    if (!t || !t.closest) return;
+    if ((el = t.closest('[data-filerfind]'))) { var k = el.getAttribute('data-filerfind') || ''; FILER_UI = { kind: k, key: filerKey(k), q: '' }; filerPaint(k, 'q'); return; }
+    if (t.closest('[data-filerclose]')) { filerShut(true); return; }
+    if ((el = t.closest('[data-filerpick]'))) { var bd = el.closest('[data-filerband]'); filerPick(bd ? bd.getAttribute('data-filerband') || '' : '', el.getAttribute('data-filerpick'), e.detail === 0); return; }
+    if (FILER_UI && !t.closest('[data-filerband]')) filerShut(false);          // 띠 밖을 누르면 찾기를 닫는다
+  });
+  // 찾기 칸 — 목록만 다시 그린다(칸은 그대로라 한글 조합이 깨지지 않는다). 조합 중에는 건너뛰고 조합이 끝나면 그린다(drv-org lovQ 꼴)
+  document.addEventListener('input', function (e) {
+    if (!FILER_UI || !e.target || e.target.id !== 'filerQ') return;
+    FILER_UI.q = e.target.value;
+    if (e.isComposing) return;
+    var c = $('filerCand'); if (c) c.innerHTML = filerCandHtml(FILER_UI.kind);
+  });
+  document.addEventListener('compositionend', function (e) {
+    if (!FILER_UI || !e.target || e.target.id !== 'filerQ') return;
+    FILER_UI.q = e.target.value;
+    var c = $('filerCand'); if (c) c.innerHTML = filerCandHtml(FILER_UI.kind);
+  });
+  // Esc = 찾기만 닫는다(창 닫기 · 메뉴 닫기로 가지 않게 capture 로 먼저) · Enter = 맨 위 사람
+  document.addEventListener('keydown', function (e) {
+    if (!FILER_UI || !e.target || !e.target.closest || !e.target.closest('[data-filerband]')) return;
+    if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); filerShut(true); return; }
+    if (e.key === 'Enter' && e.target.id === 'filerQ') {
+      e.preventDefault();
+      // 한글 조합을 끝내는 Enter · 빈 찾는 말 Enter 는 건너뛴다 — 빈 칸이면 목록이 전부라 맨 위 사람(같은 센터 가나다 첫 분)이 제출자가 된다
+      //   (결재자 찾기 #apprQ 와 같은 막이 — 거기도 빈 Enter 로 가나다순 첫 직원이 들어가던 일이 있었다)
+      if (e.isComposing || e.keyCode === 229 || !String(FILER_UI.q || '').trim()) return;
+      var top = document.querySelector('#filerCand [data-filerpick]');
+      if (top) top.click();
+    }
+  }, true);
+  // 목록을 누르는 동안 찾기 칸 초점을 지킨다(폰 화면 자판이 내려가며 화면이 흔들리지 않게 · 아래 focusout 에 걸리지 않게)
+  document.addEventListener('mousedown', function (e) { if (FILER_UI && e.target && e.target.closest && e.target.closest('#filerCand')) e.preventDefault(); });
+  // 초점이 띠 밖의 칸 · 단추로 가면(Tab) 찾기를 닫는다 — 앱 밖으로 나간 것(relatedTarget 없음)은 그대로
+  document.addEventListener('focusout', function (e) {
+    if (!FILER_UI || !e.target || !e.target.closest) return;
+    var bd = e.target.closest('[data-filerband]'), to = e.relatedTarget;
+    if (bd && to && !bd.contains(to)) filerShut(false);
+  });
+  /** 띠 모양(이 띠에만 — 공통 CSS 는 건드리지 않는다, drv-cycles css() 꼴). 단계 카드와 같은 상자 · 같은 왼쪽 · 오른쪽 끝.
+   *  넓은 폭: 높이 64 · 줄 둘(20) — 이름표 | 이름 + 딱지 / 소속 · 직책 | 단추(40). 폰(≤600): 높이 68 · 줄 둘(22) · 아래 줄은 이름표 밑에서부터 · 단추 · 칸 44.
+   *  이름표와 첫 줄은 같은 기준선(grid 기준선 맞춤) · 찾기 칸은 두 줄 높이 그대로(띠 높이가 바뀌지 않는다). */
+  function filerCss() {
+    if ($('filerCss')) return;
+    var s = document.createElement('style');
+    s.id = 'filerCss';
+    s.textContent = [
+      '.fband{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:20px 20px;column-gap:16px;row-gap:0;',
+      'align-items:baseline;align-content:center;height:64px;box-sizing:border-box;margin:0 0 16px;padding:0 20px;border:1px solid var(--ink-200);border-radius:12px;background:var(--surface)}',
+      '.fband.now{padding:0 19px;border:2px solid var(--red);background:var(--red-50)}',
+      '.fband .fbl{grid-column:1;grid-row:1;font-size:14px;line-height:20px;font-weight:700;color:var(--ink-600);white-space:nowrap}',
+      '.fband.now .fbl,.fband.now .fbe{color:var(--red-700)}',
+      '.fband .fbn{grid-column:2;grid-row:1;display:flex;align-items:baseline;gap:8px;min-width:0;overflow:hidden;white-space:nowrap;line-height:20px}',
+      '.fband .fbn b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:700;color:var(--ink-900)}',
+      '.fband .kind{flex:none;line-height:18px}',
+      '.fband .fbm,.fband .fbh{grid-column:2;grid-row:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:20px;color:var(--ink-600)}',
+      '.fband .fbe{grid-column:2;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:700;color:var(--ink-800)}',
+      '.fband .fba{grid-column:3;grid-row:1 / 3;align-self:center;height:40px;min-height:40px}',
+      '.fband .fbq{grid-column:2;grid-row:1 / 3;align-self:center;width:100%;min-width:0;height:40px;margin:0;box-sizing:border-box}',
+      '.fband .fbc{position:absolute;left:-1px;right:-1px;top:calc(100% + 6px);z-index:30;max-height:min(320px,60vh);overflow:auto;overscroll-behavior:contain;',
+      'background:var(--surface);border:1px solid var(--ink-200);border-radius:12px;box-shadow:0 18px 44px -18px rgba(29,37,43,.34),0 2px 6px rgba(29,37,43,.06)}',
+      '.fband.now .fbc{left:-2px;right:-2px}',
+      '.fband .fbi{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;width:100%;min-height:44px;padding:11px 16px;border:0;border-bottom:1px solid var(--ink-100);',
+      'background:none;font:inherit;font-size:14px;line-height:20px;text-align:left;color:var(--ink-800);cursor:pointer;word-break:keep-all}',
+      '.fband .fbi:last-child{border-bottom:0}',
+      '.fband .fbi:hover{background:var(--sunken)}',
+      '.fband .fbi:focus-visible{outline:2px solid var(--red);outline-offset:-2px}',
+      '.fband .fbi.on{background:var(--red-50)}',
+      '.fband .fbi b{font-weight:700;color:var(--ink-900)}',
+      '.fband .fbi .fbim{font-size:13px;color:var(--ink-600)}',
+      '.fband .fbnone{padding:14px 16px;font-size:13px;line-height:20px;color:var(--ink-600)}',
+      // 옆 창이 열린 동안 뒤 화면 띠 단추는 깜빡이지 않는다(단계 카드와 같은 규칙)
+      'body:has(#panel.open) .fband .btn.cta{animation:none}',
+      // ② 카드 설명 — 두 글을 한 칸에 겹쳐 하나만 보인다(filerNeed)
+      '.fneed{display:grid}.fneed > span{grid-area:1 / 1}.fneed > .fhide{visibility:hidden}',
+      // 상신 창 담당 칸 — 제출자가 없을 때 흐린 글(Task 7). 칸이 좁으면(폰) 낱말 사이에서 줄을 바꾼다 — 칸 밖으로 나가지 않게
+      '.ag-b .ag-nof{max-width:100%;font-size:12px;line-height:1.4;color:var(--ink-500);word-break:keep-all;overflow-wrap:anywhere}',
+      '@media (max-width:600px){',
+      '.fband{grid-template-rows:22px 22px;column-gap:10px;height:68px;padding:0 14px}',
+      '.fband.now{padding:0 13px}',
+      '.fband .fbm,.fband .fbh{grid-column:1 / 3}',
+      '.fband .fba,.fband .fbq{height:44px;min-height:44px}',
+      '.fband .fbi .fbim{flex-basis:100%}',
+      '}'
+    ].join('');
+    document.head.appendChild(s);
+  }
+
   /* ── 상신 창 ── */
   /** 상신 창이 다루는 결재 문서 종류. '' = 운행일지, 'expense' = 개인경비(EXT.kinds). */
   var SUB_KIND = '';
-  /** 넣다 만 결재선·의견·미리 채운 출처의 열쇠 — 종류:기간. 한 기간에 문서가 여럿인 종류(법인카드 추가 상신, 2026-11-03 PLAN K5)는
-   *  모듈의 draftTag()(이번 상신 대상 표시 — 문서 번호·카드 짧은 지문, 카드번호 아님)를 뒤에 붙여 대상마다 따로. 갈고리가 없으면 예전 그대로. */
-  function draftKey() {
-    var kd = SUB_KIND ? kindDef(SUB_KIND) : null, tg = kd && typeof kd.draftTag === 'function' ? String(kd.draftTag() || '') : '';
-    return (SUB_KIND ? SUB_KIND + ':' : '') + CYCKEY() + (tg ? '|' + tg : '');
-  }
+  /** 넣다 만 결재선·의견·미리 채운 출처의 열쇠 — filerKey(SUB_KIND)(종류:기간 + 대상 꼬리). */
+  function draftKey() { return filerKey(SUB_KIND); }
   function openSubmit(kind) {
     SUB_KIND = kindDef(kind) ? kind : '';
     APPR_SWAP = false;
@@ -4302,8 +4630,16 @@
     //   ④ 조직도 자동 결재선(autoLine)
     //   예전 칸 모양(v1)으로 올린 결재선은 미리 채우는 데 쓰지 않는다.
     //   (한 기간에 문서가 여럿인 종류 — 법인카드 추가 상신, 2026-11-03 SPEC §5-4: ② 다음에 「같은 기간 가장 최근 문서의 결재선」(새 칸 모양, 상태 상관없음 — 모듈 lineFrom))
+    //   법인차 계정(2026-12-01 법인차 제출자 — 설계 §7-8 · 7-9 · 7-18)은 지금 제출자 기준 차례로 따로(filerOpen). 일반 계정은 아래 예전 차례 그대로
     var key = draftKey();
-    if (Object.prototype.hasOwnProperty.call(DRAFT_KEEP, key)) {
+    if (isCar(myName())) {
+      // 창에 보이는 제출자를 이 탭에서 고른 사람으로 붙잡는다(FILER_PICK — 열쇠 = draftKey) — 고른 사람 없이 처음 값(가장 최근 문서의 제출자)으로 연 창이 열린 채
+      //   결재 건만 새로 받기(탭 복귀 · 바뀜 표식 — 공용 계정이라 다른 기기에서 다른 제출자로 상신)로 처음 값이 바뀌어도 창에 보인 사람으로 상신한다(누른 순간 filerNow).
+      //   띠에서 바꾸면 그 사람으로(창은 닫힌다). 제출자가 없으면 붙잡지 않는다
+      var f0 = filerId(SUB_KIND);
+      if (f0 && !Object.prototype.hasOwnProperty.call(FILER_PICK, key)) FILER_PICK[key] = f0;
+      filerOpen(key);
+    } else if (Object.prototype.hasOwnProperty.call(DRAFT_KEEP, key)) {
       DRAFT = DRAFT_KEEP[key].slice();
     } else {
       var back = sameCycleLine(), bs = back && usableSteps(back.steps);
@@ -4316,12 +4652,48 @@
       else { var al = autoLine(myName()); DRAFT = al.steps.slice(); FILL_SRC[key] = { src: 'auto', notes: al.notes }; }
     }
     APPR_Q = '';
-    // 넣을 칸: 비어 있으면 첫 칸(바로 이름을 칠 수 있게), 미리 채웠으면 까닭이 적힌 빈칸(「직접 골라 주세요」), 없으면 고르지 않는다.
-    var fs0 = FILL_SRC[key] || { notes: [] };
-    APPR_BOX = !DRAFT.length ? APPR_BOXES[0]
-      : (fs0.notes.map(function (n) { return n.box; }).filter(function (b) { return b && !draftAt(b); })[0] || '');
+    fillBox(key);
     renderSubmit();
     var box = $('apprQ'); if (box) box.focus();
+  }
+  /** 넣을 칸: 비어 있으면 첫 칸(바로 이름을 칠 수 있게), 미리 채웠으면 까닭이 적힌 빈칸(「직접 골라 주세요」), 없으면 고르지 않는다.
+   *  창을 열 때(openSubmit)와 「제출자 기준으로 다시 채우기」가 같이 쓴다.
+   *  법인차 계정의 stale(앞 제출자 기준으로 채운 뒤 손댄 결재선 — filerOpen)이면 그 까닭은 앞 제출자 자리 것이라 없는 것으로 본다(renderSubmit 도 보이지 않는다).
+   *  일반 계정은 보지 않는다(법인차였다가 관리자가 끈 계정에 stale 이 남아 있어도 예전 그대로) */
+  function fillBox(key) {
+    var fs0 = FILL_SRC[key] || { notes: [] }, ns = fs0.stale && isCar(myName()) ? [] : fs0.notes;
+    APPR_BOX = !DRAFT.length ? APPR_BOXES[0]
+      : (ns.map(function (n) { return n.box; }).filter(function (b) { return b && !draftAt(b); })[0] || '');
+  }
+  /** 법인차 계정 상신 창의 결재선 미리 채우기(2026-12-01 설계 §7-8 · 7-9) —
+   *    ① 이 기간에 넣다 만 결재선: 그것을 채운 제출자(FILL_SRC[key].filer)가 지금 제출자와 같으면 그대로. 다르면 — 손대지 않았으면 버리고 다시 채우고(filerFill),
+   *       손댔으면(edited) 그대로 두고 stale(창에 「제출자 기준으로 다시 채우기」). 제출자가 다시 같아지면 stale 도 풀린다.
+   *    ②~④ filerFill. */
+  function filerOpen(key) {
+    var fs = FILL_SRC[key], fid = filerId(SUB_KIND);
+    if (Object.prototype.hasOwnProperty.call(DRAFT_KEEP, key) && fs && (fs.filer === fid || fs.edited)) {
+      DRAFT = DRAFT_KEEP[key].slice();
+      fs.stale = fs.filer !== fid;
+      return;
+    }
+    filerFill(key);
+  }
+  /** 법인차 계정 — 지금 제출자 자리로 결재선을 채운다(창을 열 때 · 「제출자 기준으로 다시 채우기」).
+   *    ② 이번 기간 반려 · 회수된 문서의 결재선(새 칸 모양) — 그 문서에 굳은 제출자가 지금 제출자일 때만(prev)
+   *    ③ 제출자의 개인 계정(filerUname)에 관리자가 지정한 결재선(admin — 지정하지 않은 칸은 ④ 그대로, 제출자 본인 칸은 비움)
+   *    ④ 제출자 자리(사업부 · 팀 · 센터·파트) 자동 결재선(auto — 제출자 본인이 그 장이면 그 칸은 비움 · 대표이사 칸 판단도 제출자, renderSubmit)
+   *  같은 달 법인카드 결재선 · 법인차 계정 자신의 지정 결재선은 쓰지 않는다(공용 계정 — 앞사람 결재선이 끼지 않게, §7-9).
+   *  제출자가 없으면 채우지 않는다(src 'none' — 출처 줄 없음, 상신 단추가 「제출자를 골라 주세요」로 막는다).
+   *  FILL_SRC[key] 는 새 객체 — 채운 제출자(filer)를 적고 edited · stale 은 없다. */
+  function filerFill(key) {
+    var fr = filerNow(SUB_KIND), fid = fr ? String(fr.id) : '';
+    var back = fr ? sameCycleLine() : null, bs = back && filerSame(back, fid) ? usableSteps(back.steps) : null;
+    if (bs) { DRAFT = bs; FILL_SRC[key] = { src: 'prev', notes: [], filer: fid }; return; }
+    if (!fr) { DRAFT = []; FILL_SRC[key] = { src: 'none', notes: [], filer: '' }; return; }
+    var al = lineAt({ division: fr.division || '', team: fr.team || '', unit: fr.unit || '' }, fr);
+    var fu = filerUname(fr), ov = fu ? lineOverride(fu) : null;
+    if (ov) { var m = applyOverride(al, ov, fu); DRAFT = m.steps.slice(); FILL_SRC[key] = { src: 'admin', notes: m.notes, part: !!m.part, filer: fid }; return; }
+    DRAFT = al.steps.slice(); FILL_SRC[key] = { src: 'auto', notes: al.notes, filer: fid };
   }
   /** 결재자 찾기 입력에 지금 쳐 놓은 글자. 창을 다시 그려도 남는다. */
   var APPR_Q = '';
@@ -4494,10 +4866,16 @@
       (T.biz === T.n ? '운행 ' + n0(T.n) + '건' : '업무 운행 ' + n0(T.biz) + '건 · 전체 ' + n0(T.n) + '건') + ' · ' + won(T.cost);
 
     // ── 결재란: 운행기록부에 찍히는 모양 그대로 ──
+    //   법인차 계정(2026-12-01 법인차 제출자 — 설계 §7-3 · 7-8 · 7-16): 담당 = 지금 제출자(검증·상신 화면 띠에서 고른 사람 — 이름 · 직책 → 직급),
+    //   없으면 흐린 「제출자를 골라 주세요」. 대표이사 칸 · 아래 안내도 제출자로(isDivHead(조직도 줄)). 일반 계정은 예전 글자 그대로
+    //   제출자에게 직책 · 직급이 둘 다 없으면 직책 줄을 빈칸 한 글자(&nbsp;)로 — 빈 <small> 은 높이가 0 이라 담당 이름만 옆 칸보다 반 줄 아래로 내려앉는다(최종 검토 M2)
+    var subCar = isCar(myName()), fr = subCar ? filerNow(SUB_KIND) : null, fid = fr ? String(fr.id) : '', fp = fr ? filerPerson(fr) : null;
+    if (subCar) filerCss();
     var h = '<div class="agrid" role="group" aria-label="결재란">' +
       '<div class="ag-lab" aria-hidden="true">결<br>재</div>' +
-      '<div class="ag-cell me"><div class="ag-h">담당</div><div class="ag-b"><b>' + esc(ME.name || myName()) + '</b>' +
-      '<small>' + esc(boxPos(myName()) || '본인') + '</small></div></div>';
+      '<div class="ag-cell me"><div class="ag-h">담당</div><div class="ag-b">' + (!subCar ? '<b>' + esc(ME.name || myName()) + '</b>' +
+      '<small>' + esc(boxPos(myName()) || '본인') + '</small>' : fp ? '<b>' + esc(fp.name) + '</b><small>' + (esc(fp.position) || '&nbsp;') + '</small>'
+        : '<span class="ag-nof">제출자를 골라 주세요</span>') + '</div></div>';
     // 칸 머리 — 「센터·파트장」은 폰 칸에 한 줄로 안 들어가 가운뎃점 뒤에서 줄을 바꿀 수 있게 한다.
     var bh = function (b) { return esc(b).replace('·', '·<wbr>'); };
     APPR_BOXES.forEach(function (b) {
@@ -4514,7 +4892,7 @@
       }
     });
     // 대표이사 — 고르지 않는 칸. 사업부장이 올린 문서만 출력한 종이에 대표이사가 손으로 서명하는 빈칸, 나머지는 빗금.
-    h += isDivHead(myName())
+    h += isDivHead(subCar ? fr : myName())
       ? '<div class="ag-cell hand" title="인쇄한 문서에 대표이사가 손으로 서명하는 칸이에요"><div class="ag-h">대표이사</div>' +
         '<div class="ag-b"><small>수기 서명</small></div></div>'
       : '<div class="ag-cell hand slash" title="전자 결재는 사업부장에서 끝나요"><div class="ag-h">대표이사</div><div class="ag-b"></div></div>';
@@ -4525,9 +4903,16 @@
       : '아직 넣은 분이 없어요. 결재받을 칸을 누르고 이름을 넣어 주세요.') + '</div>';
     // 미리 채운 출처 + 비운 칸의 까닭(그 칸을 아직 비워 둔 동안만) — 2026-10-14
     var fs = FILL_SRC[draftKey()];
-    if (fs) {
+    //   법인차 계정 — 넣다 만 결재선이 다른 제출자 기준이면(stale, filerOpen) 출처 줄 바로 아래 「제출자 기준으로 다시 채우기」(설계 §7-8).
+    //   제출자가 없으면 두지 않는다(채울 자리가 없다). 제출자 없이 연 창(src 'none')에서 손으로 넣은 결재선이면 출처 줄 없이 단추만. 일반 계정에는 stale 이 없다
+    //   단추 줄 위 여백은 아래 「지난번 결재선」 단추 줄과 같은 10px(둘 다 보이는 창이 있다 — Task 7 ⑤)
+    var refill = fs && fs.stale && fr ? '<div style="margin-top:10px"><button class="btn sm" id="btnFilerRefill">' + ic('users', 13) + '<span>제출자 기준으로 다시 채우기</span></button></div>' : '';
+    //   src 'none' = 법인차 계정이 제출자 없이 연 창(채운 것이 없다 — 출처 줄 없음). 일반 계정에는 없다
+    if (fs && fs.src !== 'none') {
       // keep = 관리자가 지정한 분을 못 써서 자동으로 채운 칸 — 채워져 있어도 까닭을 남긴다(2026-10-14)
-      var left = (fs.notes || []).filter(function (n) { return !n.box || n.keep || !draftAt(n.box); });
+      //   stale(법인차 계정 — 앞 제출자 기준으로 채운 결재선) 이면 그 까닭은 앞 제출자 자리 것이라 보이지 않는다(지금 제출자에게 틀린 까닭 — 「다시 채우기」가 새 까닭을 채운다).
+      //   일반 계정은 보지 않는다(fillBox 와 같다)
+      var left = subCar && fs.stale ? [] : (fs.notes || []).filter(function (n) { return !n.box || n.keep || !draftAt(n.box); });
       h += '<div class="ag-fill" data-fill="' + esc(fs.src) + '">' + (fs.src === 'prev'
         ? '이번 기간에 반려·회수된 결재선을 불러왔어요.'
         : fs.src === 'month' ? '이번 기간에 먼저 올린 문서의 결재선을 불러왔어요.'
@@ -4535,10 +4920,11 @@
         : fs.src === 'admin' ? '관리자가 지정한 결재선을 불러왔어요.' + (fs.part ? ' 지정하지 않은 칸은 조직도로 채웠어요.' : '')
           : '조직도의 센터·파트장, 팀장, 사업부장 순서로 결재선을 미리 채웠어요.') +
         (fs.edited ? ' 그 뒤 직접 바꾼 칸이 있어요.' : ' 칸마다 바꾸거나 ×로 비울 수 있어요.') + '</div>' +   // 직접 고친 뒤에도 「미리 채웠습니다」만 남아 헷갈렸다(2026-10-15)
+        refill +
         (left.length ? '<div class="ag-notes">' + left.map(function (n) {
           return '<div data-agnote="' + esc(n.box) + '">' + ic('alert', 13) + '<span>' + esc(n.t) + '</span></div>';
         }).join('') + '</div>' : '');
-    }
+    } else h += refill;
 
     // 이름 넣기 — 고른 칸에 들어간다.
     if (APPR_BOX) {
@@ -4562,16 +4948,25 @@
     }
     h += '<div class="anote" style="margin-top:10px">결재받을 <b>칸을 누르고 이름</b>을 넣으세요. <b>비워 둔 칸은 빗금(/)</b>으로 찍히고 건너뛰어요. ' +
       '결재는 왼쪽 칸부터 진행되고 <b>사업부장에서 끝나요</b>' +
-      (isDivHead(myName()) ? '. 대표이사 칸은 인쇄한 문서에 대표이사가 손으로 서명해요.</div>' : '. 대표이사 칸도 빗금이에요.</div>');
+      (isDivHead(subCar ? fr : myName()) ? '. 대표이사 칸은 인쇄한 문서에 대표이사가 손으로 서명해요.</div>' : '. 대표이사 칸도 빗금이에요.</div>');
 
     // 상신 의견(선택, 2026-10-21 사용자) — 결재 창의 「의견」 칸과 같은 모양. 보낸 글은 서버가 이 상신의 요약(snapshot.note)에 굳히고
     //   결재선 모두가 결재함에서 본다. 결재선을 고쳐 창을 다시 그려도 적던 글은 그대로(SUB_NOTE). 다시 상신이면 그때 의견을 불러와 채운다.
     var nk = myName() + '|' + draftKey();
+    //   법인차 계정(조정자 판정 2026-12-01): 의견 칸을 정한 제출자(SUB_NOTE_F)와 지금 제출자가 다르면 — 불러온 의견 · 빈 칸은 지금 제출자로 다시 정하고(아래),
+    //   직접 적은 글은 그대로 둔다(그 글은 이제 지금 제출자 몫). 창을 다시 그릴 때마다가 아니라 제출자가 바뀌었을 때만
+    if (subCar && SUB_NOTE[nk] !== undefined && SUB_NOTE_F[nk] !== fid) {
+      if (SUB_NOTE_PREV[nk] || !String(SUB_NOTE[nk]).trim()) delete SUB_NOTE[nk];
+      else SUB_NOTE_F[nk] = fid;
+    }
     if (SUB_NOTE[nk] === undefined) {
       // 이번 기간에 반려·회수된 내 건의 의견(결재선과 달리 예전 칸 모양 건이어도 불러온다)
       var nb = KD ? KD.mine(CYCKEY()) : myAppr();
       var nprev = nb && (nb.status === 'rejected' || nb.status === 'withdrawn') && nb.snapshot && typeof nb.snapshot.note === 'string' ? nb.snapshot.note : '';
+      // 법인차 계정 — 그 문서에 굳은 제출자가 지금 제출자일 때만(앞사람 의견이 다른 사람 문서에 끼지 않게, 조정자 판정). 다르면 빈 칸
+      if (subCar && nprev && !filerSame(nb, fid)) nprev = '';
       SUB_NOTE[nk] = nprev; SUB_NOTE_PREV[nk] = !!nprev;
+      if (subCar) SUB_NOTE_F[nk] = fid;
     }
     // 연말 기본지급액 1월분 합산(2026-11-30) — 합산 켠 해의 12월분 2차 운행일지 상신 창에만: 「1월 운행 없음 — 이 문서에서 받기」(기본 꺼짐).
     //   고르면 보내는 값에 base_self: true — 서버가 2차 요약·고정본의 표시에 굳히고(approval-act/base-merge.ts) 문서는 그 차 km 의 기본지급액으로 그린다.
@@ -4621,9 +5016,10 @@
       '상신을 누르면 먼저 검증하고, 맞지 않는 곳이 있으면 올리기 전에 알려 드려요.</div>';
 
     $('pBody').innerHTML = h;
+    // 법인차 계정이 제출자 없이 연 창 — 상신 단추를 끄고 「제출자를 골라 주세요」(누름 처리도 같은 글로 막는다). 일반 계정은 예전 그대로
     $('pFoot').innerHTML = '<span style="flex:1"></span>' +
       '<button class="btn" data-close>취소</button>' +
-      '<button class="btn pri" id="btnSubmitAppr">상신</button>';
+      (subCar && !fr ? '<button class="btn pri" id="btnSubmitAppr" disabled>제출자를 골라 주세요</button>' : '<button class="btn pri" id="btnSubmitAppr">상신</button>');
     $('panel').classList.add('open');
   }
 
@@ -4722,6 +5118,9 @@
           if (payload && payload.action === 'submit') {
             var kdF = kindDef(payload.kind);
             if (kdF && typeof kdF.onSubmitFail === 'function') { try { kdF.onSubmitFail(ej, res.st); } catch (e) { console.error('상신 실패 처리(모듈) 오류', e); } }
+            // 서버가 법인차 제출자를 받지 않았다(2026-12-01 — FILER_BAD: 고른 줄이 그 사이 조직도에서 내려감 · FILER_REQUIRED · FILER_NOT_CAR: 법인차 표가 바뀜) —
+            //   조직도 · 법인차 표를 바로 다시 받는다. 창이 열린 동안은 맡아 두었다가 닫으면 넣는다(띠 · 상신 창이 옛 이름으로 남지 않게). 일반 계정에는 오지 않는 코드
+            if (/^FILER_(BAD|REQUIRED|NOT_CAR)$/.test(String(ej.code || ''))) navRefresh({ force: true });
           }
           return false;
         }
@@ -5491,7 +5890,7 @@
             : '반려하면 상신자가 자료를 고쳐 다시 상신할 수 있어요.') + '</div>';
     }
     if (act === 'approve' || act === 'reject') body += inboxNextHint(id, kind);   // 「다음 문서가 바로 열립니다」(2026-10-20 D2, 결재함에서 연 창만)
-    openPanel(nameOf(a.username) + ' · ' + (kd ? kd.tag + ' ' : '') + title, cname,
+    openPanel(ownerLabel(a) + ' · ' + (kd ? kd.tag + ' ' : '') + title, cname,
       body,
       // 아래 단추 차례 = [동작] [취소] — 동작 단추가 왼쪽, 취소가 오른쪽(2026-10-20 사용자 「승인버튼하고 취소버튼하고 바꿔줬으면 해」).
       //   DOM 차례가 곧 Tab 차례(의견 칸 → 동작 → 취소). 높이·색·Esc(닫기)는 그대로.
@@ -5532,7 +5931,8 @@
     var dayOf = function (a) { var t = Date.parse(a.submitted_at || ''); return isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ''; };
     var base = others.filter(function (a) {
       if (!INBOX_ALLCYC && a.cycle !== cyk && (kindOf(a) || 'd') + ':' + a.id !== INBOX_JUST) return false;
-      if (q && String(nameOf(a.username) || '').replace(/\s+/g, '').indexOf(q) < 0) return false;
+      // 상신자 이름 — 법인차 문서는 「제출자 · 법인차」 글이라 두 이름 어느 쪽으로도 걸린다(2026-12-01)
+      if (q && String(ownerLabel(a) || '').replace(/\s+/g, '').indexOf(q) < 0) return false;
       var d = dayOf(a);
       if (INBOX_D1 && (!d || d < INBOX_D1)) return false;
       if (INBOX_D2 && (!d || d > INBOX_D2)) return false;
@@ -5775,8 +6175,9 @@
       var push = function (k, ms, txt, why, turn) {
         if (!ms || (!turn && ms < lo)) return;
         // 윗줄(문서) — 내 차례 알림은 본문이 이미 「누구 님 무슨 문서」라 윗줄에는 내 칸만 적는다.
+        //   문서 주인 — 법인차 문서는 「제출자 · 법인차」(ownerLabel, 2026-12-01). 「내」는 계정이 나일 때 그대로
         out.push({ k: base + ':' + k, ms: ms, sys: D.sys, tag: D.tag,
-          doc: turn ? (turn.box ? turn.box + ' 칸 결재 요청' : '결재 요청') : (a.username === me ? '내 ' : nameOf(a.username) + ' 님 ') + D.tag + ' ' + D.month,
+          doc: turn ? (turn.box ? turn.box + ' 칸 결재 요청' : '결재 요청') : (a.username === me ? '내 ' : ownerLabel(a) + ' 님 ') + D.tag + ' ' + D.month,
           txt: txt, why: why || '', turn: !!turn, id: a.id, kind: kindOf(a) });
       };
       if (a.username === me) {
@@ -5816,7 +6217,7 @@
           var prev = steps.filter(function (s) { return s.seq < a.cur_seq && s.acted_at; }).pop();
           var tms = noteMs(prev && prev.acted_at) || noteMs(a.submitted_at);
           push('turn' + a.cur_seq + ':' + (a.submitted_at || ''), tms,
-            nameOf(a.username) + ' 님 ' + D.tag + ' ' + D.month + ' 결재 차례예요', '', cur);
+            ownerLabel(a) + ' 님 ' + D.tag + ' ' + D.month + ' 결재 차례예요', '', cur);
         }
       }
     });
@@ -5835,7 +6236,7 @@
         if (!ms || ms < lo) return;
         var D = noteDoc(a), who = String(c.author_name || '').trim() || nameOf(c.author);
         out.push({ k: (kindOf(a) || 'd') + ':' + a.id + ':c' + c.id, ms: ms, sys: D.sys, tag: D.tag,
-          doc: (a.username === me ? '내 ' : nameOf(a.username) + ' 님 ') + D.tag + ' ' + D.month,
+          doc: (a.username === me ? '내 ' : ownerLabel(a) + ' 님 ') + D.tag + ' ' + D.month,
           txt: who + (called ? ' 님이 의견에서 나를 불렀어요' : ' 님이 의견을 남겼어요'), why: String(c.body == null ? '' : c.body), turn: false, cmt: true, id: a.id, kind: kindOf(a) });
       });
     }
@@ -6049,7 +6450,7 @@
     //   빨간 「승인」은 화면에 하나 — 내 차례 맨 앞 카드(lead), 나머지는 테두리 단추(2026-10-20 V3 다듬기)
     var card = function (a) {
       var nk = inboxNextOf(akey(a)), p = nk ? nk.split(':') : null, nb = p ? apprFind(+p[1], p[0] === 'd' ? '' : p[0]) : null;
-      return apprCard(a, { next: nb ? nameOf(nb.username) : '', lead: INBOX_ORDER[0] === akey(a) });
+      return apprCard(a, { next: nb ? ownerLabel(nb) : '', lead: INBOX_ORDER[0] === akey(a) });
     };
     var grp = function (cls, label, n, desc) {
       return '<h3 class="ibgrp ' + cls + '"><span class="d2chip ' + cls + '">' + label + ' ' + n0(n) + '</span><span class="ibgd">' + desc + '</span></h3>';
@@ -6069,7 +6470,7 @@
     var nk = inboxNextOf((kind || 'd') + ':' + id);
     if (!nk) return '';
     var p = nk.split(':'), b = apprFind(+p[1], p[0] === 'd' ? '' : p[0]);
-    return b ? '<div class="anote d2nexthint">' + ic('chev', 13) + '승인·반려하면 다음 문서(' + esc(nameOf(b.username)) + ')가 바로 열려요.</div>' : '';
+    return b ? '<div class="anote d2nexthint">' + ic('chev', 13) + '승인·반려하면 다음 문서(' + esc(ownerLabel(b)) + ')가 바로 열려요.</div>' : '';
   }
   /** 승인·반려가 끝나면 — 다음 문서의 「문서 보기」를 편 채로 다시 그리고(apvSlot), 그 카드로 옮겨 깜빡이고(noteFocusCard), 승인 단추에 초점을 둔다. */
   function inboxNextMark(payload) {
@@ -6142,7 +6543,8 @@
       (canWithdraw ? '<button class="btn sm amx" data-appr="withdraw" data-id="' + a.id + '"' + kattr + '>회수</button>' : '');
     return '<div class="acard cmp' + (canAct ? ' turn' : '') + (det ? ' det' : '') + (kd ? ' akind-' + esc(kindOf(a)) : '') + '" data-akey="' + esc(akey) + '">' +
       '<div class="ahd">' + (anyKind ? '<span class="akind' + (kd ? ' ' + (kd.mode || 'x') : '') + '">' + esc(kd ? kd.tag : '운행일지') + '</span>' : '') +
-      '<b>' + esc(nameOf(a.username)) + '</b>' +
+      // 문서 주인 — 법인차 문서는 「제출자 · 법인차」(ownerLabel, 2026-12-01 — 길면 카드 안에서 줄을 바꾼다)
+      '<b>' + esc(ownerLabel(a)) + '</b>' +
       // 다른 화면과 같은 이름으로 부른다("2026-09분" → "2026년 9월분").
       // 개인경비는 기간이 20일~19일이라 달 이름만으로는 헷갈린다 — 범위를 같이 적는다(kd.cycLabel).
       //   「… · 카드 끝 1234 · 추가 1」처럼 「 · 」로 이은 이름은 조각으로(dnMaybe — 폰에서 줄 끝 「·」·「카드 끝」/「1234」 갈림 없게, 2026-11-03 디자인 검사 M1)
@@ -6479,6 +6881,23 @@
   /** 이름 조회. app_users 는 RLS 로 본인만 보이므로 사람 목록(뷰)을 함께 본다. */
   function nameOf(u) { var x = USERS[u] || PEOPLE[u]; return (x && x.name) || u || '—'; }
   function personOf(u) { return USERS[u] || PEOPLE[u] || {}; }
+  /* ── 결재 줄(문서)의 사람(2026-12-01 법인차 제출자 — 설계 §7-10 · 7-17, web/filer.js) ──
+     법인차(공용) 계정이 상신한 문서는 요약에 실제 제출자(snapshot.filer)가 굳어 있다 — 그 문서의 사람 = 「제출자 이름 · 법인차 이름」(ownerLabel) ·
+     이름만(CSV 이름 칸 — ownerName) · 자리 = 제출자의 조직도 자리(ownerPath — 묶기 · 보는 범위). 제출자가 없는 문서(일반 계정 · 예전 문서)는
+     계정 이름 · 계정 자리 그대로(nameOf · orgPath — 글자까지 지금과 같다). filer.js 가 안 실렸어도 그대로. */
+  function ownerName(a) { return window.Filer ? window.Filer.name(a, nameOf) : nameOf(a ? a.username : undefined); }
+  function ownerLabel(a) { return window.Filer ? window.Filer.label(a, nameOf) : nameOf(a ? a.username : undefined); }
+  function ownerPath(a) { var p = window.Filer ? window.Filer.path(a) : null; return p || orgPath(a ? a.username : undefined); }
+  /** 결재 줄들 가운데 제출자가 든 결재 중 · 결재 완료 문서의 자리(제출자마다 한 번) — 결재 완료 문서 화면 「보는 범위」 고를 값에 더한다.
+   *  그 화면의 결재 완료 · 결재 중 표만 제출자 자리로 묶인다(반려 · 회수는 「챙겨야 할 사람」에 계정 자리로). 제출자 문서가 없으면 []. */
+  function ownerPaths(list) {
+    var seen = {}, out = [];
+    (list || []).forEach(function (a) {
+      var f = window.Filer && a && (a.status === 'approved' || a.status === 'submitted') ? window.Filer.of(a) : null;
+      if (f && !seen[f.org_id]) { seen[f.org_id] = 1; out.push(window.Filer.path(a)); }
+    });
+    return out;
+  }
   /** 다시 그린 뒤 같은 요소로 포커스를 돌려준다(셀렉트를 키보드로 넘길 때 필요). */
   /** 끌어다 놓기 연결. 화면·패널을 다시 그릴 때마다 새로 붙인다. */
   function bindDrop(dz, onFiles) {
@@ -7154,7 +7573,7 @@
       return '<div class="cards3 one"><div class="cardx"><div class="k">내가 결재할 것</div><div class="v hot">' + n0(ib.length) + '<small>건</small></div>' +
         // 세 건까지 줄로(「3건」인데 두 줄만 보였다 — 2026-10-28 검사 로봇), 넘으면 「외 N건」
         '<div class="rows">' + ib.slice(0, 3).map(function (a) {
-          return '<div><span>' + esc(nameOf(a.username)) + ' · ' + esc(monthOf(a.cycle)) + '</span><b>' + won((a.snapshot || {}).cost) + '</b></div>';
+          return '<div><span>' + esc(ownerLabel(a)) + ' · ' + esc(monthOf(a.cycle)) + '</span><b>' + won((a.snapshot || {}).cost) + '</b></div>';
         }).join('') + (ib.length > 3 ? '<div><span class="dim">외 ' + n0(ib.length - 3) + '건</span></div>' : '') + '</div><button class="lk" data-v="inbox">결재함 열기 →</button></div></div>';
     };
     // 상신 뒤(결재 중·완료)·빈 기간에는 남은 일·금액 카드가 없다(결재 띠 요약과 같은 숫자 — 2026-10-15 2차). 「내가 결재할 것」은 있을 때만.
@@ -10045,12 +10464,12 @@
     var n = String(name || '').toLowerCase().replace(/\s+/g, '');
     return !words.length || words.some(function (w) { return n.indexOf(w) >= 0; });
   }
-  /** 그 사람이 찾기에 맞는가 — 묶어 받기·고른 수가 화면과 같은 판정을 쓴다. */
-  function finMatch(kind, u) { return finHit(finWords(kind), nameOf(u)); }
-  /** 줄(tr)에 붙일 것 — 팀 열쇠(orgGroups 와 같은 사업부|팀) · 이름 · 금액(찾는 중 팀 합계) */
-  function finRow(kind, id, u, amt) {
-    var p = orgPath(u);
-    return ' data-frow="' + esc(id) + '" data-fgk="' + esc(p.div + '|' + p.team) + '" data-fname="' + esc(nameOf(u)) + '" data-famt="' + (Number(amt) || 0) + '"';
+  /** 그 사람이 찾기에 맞는가 — 묶어 받기·고른 수가 화면과 같은 판정을 쓴다. x = 계정 또는 결재 줄(법인차 문서는 「제출자 · 법인차」 글 — 두 이름 다 걸린다). */
+  function finMatch(kind, x) { return finHit(finWords(kind), xLabel(x)); }
+  /** 줄(tr)에 붙일 것 — 팀 열쇠(orgGroups 와 같은 사업부|팀) · 이름 · 금액(찾는 중 팀 합계). x = 계정 또는 결재 줄(xPath · xLabel). */
+  function finRow(kind, id, x, amt) {
+    var p = xPath(x);
+    return ' data-frow="' + esc(id) + '" data-fgk="' + esc(p.div + '|' + p.team) + '" data-fname="' + esc(xLabel(x)) + '" data-famt="' + (Number(amt) || 0) + '"';
   }
   /** 고르기 칸(input)에 붙일 것. data-fk — 화면을 다시 그려도 초점이 그 칸으로 돌아온다(keepRestore). */
   function finBox(kind, id) { return ' data-fid="' + esc(id) + '" data-fk="fin:' + esc(kind) + ':' + esc(id) + '"'; }
@@ -10075,9 +10494,10 @@
     return '<tr class="finnone" hidden><td colspan="' + cols + '"><div class="blank" style="padding:22px 0"><div class="t">찾는 이름이 없어요.</div>' +
       '<div class="d">이름 일부만 써도 돼요. 여러 명은 띄어 쓰세요.</div></div></td></tr>';
   }
-  /** 묶음 차례 = 표에 보이는 차례(팀 → 파트·센터 → 이름). team = 고른 사람이 모두 한 팀이면 그 팀 이름(파일 이름), 아니면 ''. */
+  /** 묶음 차례 = 표에 보이는 차례(팀 → 파트·센터 → 이름). team = 고른 사람이 모두 한 팀이면 그 팀 이름(파일 이름), 아니면 ''.
+   *  getU(줄) = 계정 또는 결재 줄(법인차 문서는 제출자 자리 · 「제출자 · 법인차」 이름 차례). */
   function finOrder(list, getU) {
-    var by = list.slice().sort(function (x, y) { return nameOf(getU(x)).localeCompare(nameOf(getU(y)), 'ko'); });
+    var by = list.slice().sort(function (x, y) { return xLabel(getU(x)).localeCompare(xLabel(getU(y)), 'ko'); });
     var gs = orgGroups(by, getU, true);
     return { list: [].concat.apply([], gs.map(function (g) { return g.list; })), team: gs.length === 1 ? orgName(gs[0].p) : '' };
   }
@@ -10725,6 +11145,9 @@ window.EduGuard = {
     var u = personOf(mine);
     var r = cycleRange(CYC);
     var a = APPR.filter(function (x) { return x.username === mine && x.cycle === CYCKEY(); })[0];
+    // 법인차 문서의 사람(2026-12-01) — PDF · 엑셀과 같은 규칙(filerDoc — 상신 전 고른 제출자 · 결재 중 · 완료 굳은 제출자 · 그 밖 계정 그대로)
+    var fd = filerDoc(mine, a), fw = fd ? fd.who : null;
+    if (fd) u = filerUser(u, fd.p);
 
     // ★ 목적을 먼저 거른다. 앱도 거른 목록을 넘기므로, 차량 분리·영수증 합산·
     //   근거자료 행·합계가 모두 거른 뒤 기준이 된다.
@@ -10745,9 +11168,9 @@ window.EduGuard = {
 
     var h = '';
     var pick = evidBySheet(mine, plates, r);
-    plates.forEach(function (p, i) { h += printSheet(mine, u, p, byPlate[p], r, a, pick[i]); });
+    plates.forEach(function (p, i) { h += printSheet(mine, u, p, byPlate[p], r, a, pick[i], fw); });
     // 연말 기본지급액(2026-11-30) — 결재 문서(pdfDocFor)와 같게 넘긴 km 표시의 차 중 시트가 없는 차도 한 장씩
-    carryPlates(docBm(mine), plates).forEach(function (p) { h += printSheet(mine, u, p, [], r, a, {}); });
+    carryPlates(docBm(mine), plates).forEach(function (p) { h += printSheet(mine, u, p, [], r, a, {}, fw); });
     h += printEvidencePages(mine, u, r);
     return h;
   }
@@ -10759,8 +11182,9 @@ window.EduGuard = {
     }, null) || 0;
   }
 
-  /** 운행기록부 한 장 = 차량 한 대. 앱 ExcelExporter.buildSheetXml 과 같은 순서로 만든다. */
-  function printSheet(mine, u, plate, list, r, a, pick) {
+  /** 운행기록부 한 장 = 차량 한 대. 앱 ExcelExporter.buildSheetXml 과 같은 순서로 만든다.
+   *  fw = 법인차 문서의 결재란 대표이사 칸 판단(filerDoc 의 who — 제출자 조직도 줄 · 굳은 제출자, 2026-12-01). 없으면 예전 그대로. */
+  function printSheet(mine, u, plate, list, r, a, pick, fw) {
     // 앱 188행: 같은 날이면 계기판 순, 그 다음 시각 순.
     var rows = list.slice().sort(function (x, y) {
       return dayNo(x.start_time) - dayNo(y.start_time)
@@ -10842,7 +11266,7 @@ window.EduGuard = {
     //   아직 결재 안 했거나 반려한 사람의 이름을 찍으면 서명처럼 보여
     //   사내 결재 문서가 위조로 오해된다(2026-09-15 지적). 그 칸은 비워서
     //   앱 엑셀처럼 도장을 찍을 수 있게 둔다.
-    var boxMap = boxesOf(a, u, mine), FORM_BOXES = boxLabels(a);
+    var boxMap = boxesOf(a, u, mine, fw), FORM_BOXES = boxLabels(a);
     var signIds = Object.keys(boxMap).map(function (k) { return boxMap[k].signId; })
       .filter(function (id) { return id && SIGNS[id] === undefined && !SIGN_ASKED[id]; });
     if (signIds.length) loadSigns(signIds).then(render);
@@ -11309,7 +11733,8 @@ window.EduGuard = {
     if (ap && (ap.status === 'submitted' || ap.status === 'approved')) {
       var done = ap.status === 'approved';
       openPanel(done ? '결재 완료 문서' : '결재 문서',
-        nameOf(target) + ' · ' + cycleName(CYC) + ' · ' + cycleSpan(CYC),
+        // 문서의 사람 — 제출자가 든 법인차 문서는 「제출자 · 법인차」(같은 창 결재 띠 첫 칸과 같게 · 설계 §7-10, 최종 검토 M1). 그 밖은 계정 이름 그대로
+        ownerLabel(ap) + ' · ' + cycleName(CYC) + ' · ' + cycleSpan(CYC),
         '<div class="hpnote" style="margin-top:0">' + ic('check', 16) + '<span><b>' +
         (done ? '결재가 끝났어요.' : '결재 중이에요.') + '</b> 상신할 때의 자료로 만든 문서예요. ' +
         // 상신 뒤 덧붙인 하이패스 영수증 원본은 더해진다(2026-10-23) — 「언제 받아도 같은 내용」만 말하면 틀린다
@@ -11325,7 +11750,10 @@ window.EduGuard = {
       return;
     }
     $('pTitle').textContent = '운행기록부';
-    $('pSub').textContent = nameOf(target) + ' · ' + cycleName(CYC) + ' · ' + cycleSpan(CYC);
+    // 상신 전(살아 있는 문서) — 이 창이 만드는 PDF · 엑셀 · 인쇄의 사람(filerDoc — 법인차 계정이 고른 제출자)을 결재 중 · 완료 창과 같은 꼴
+    //   「제출자 · 법인차」로(설계 §7-10 · 7-16). 고른 제출자가 없거나 법인차 계정이 아니면 계정 이름 그대로
+    var fd = filerDoc(target, ap);
+    $('pSub').textContent = (fd ? window.Filer.labelOf({ name: fd.p.name, car: nameOf(target) }) : nameOf(target)) + ' · ' + cycleName(CYC) + ' · ' + cycleSpan(CYC);
     $('pBody').innerHTML =
       '<div class="form"><div class="frow"><label class="flab">담을 운행</label><div class="fbody">' +
       '<div class="radios" role="group" aria-label="담을 운행">' + PURPOSES.map(function (p) {
@@ -14012,6 +14440,9 @@ window.EduGuard = {
     }
     if ((el = e.target.closest('[data-drvset]'))) { openDrvSet(el.dataset.drvset, el.dataset.on === '1'); return; }
     if ((el = e.target.closest('#btnDrvSetGo'))) { if (!el.disabled) runDrvSet(el.dataset.target, el.dataset.on === '1'); return; }
+    // 법인차 표시 켜기 · 끄기(2026-12-01 — 권한 관리 「⋯」)
+    if ((el = e.target.closest('[data-carset]'))) { openCarSet(el.dataset.carset, el.dataset.on === '1'); return; }
+    if ((el = e.target.closest('#btnCarSetGo'))) { if (!el.disabled) runCarSet(el.dataset.target, el.dataset.on === '1'); return; }
     if ((el = e.target.closest('[data-pwreset]'))) {
       openPermConfirm('pw', el.dataset.pwreset, false); return;
     }
@@ -14051,7 +14482,15 @@ window.EduGuard = {
     if (e.target.closest('#ofClear')) { ORGF = { div: '', team: '', unit: '' }; saveOrgF(); PAGES = {}; AUDIT = null; applyScope(); render(); return; }
     if (e.target.closest('#btnPrevLine')) {
       var pv = previousSteps();
-      if (pv) { DRAFT = pv.slice(); FILL_SRC[draftKey()] = { src: 'last', notes: [] }; APPR_Q = ''; APPR_BOX = ''; renderSubmit(); }
+      // 법인차 계정(2026-12-01) — 불러온 결재선도 어느 제출자 것인지 적는다(제출자를 바꾸면 손대지 않은 것으로 보고 다시 채운다 — filerOpen)
+      if (pv) { DRAFT = pv.slice(); FILL_SRC[draftKey()] = isCar(myName()) ? { src: 'last', notes: [], filer: filerId(SUB_KIND) } : { src: 'last', notes: [] }; APPR_Q = ''; APPR_BOX = ''; renderSubmit(); }
+      return;
+    }
+    // 「제출자 기준으로 다시 채우기」(법인차 계정, 2026-12-01 설계 §7-8) — 넣다 만 결재선을 지금 제출자 자리로 다시 채운다(filerFill ②~④ — 바꾼 칸 · 다른 제출자 표시는 지움)
+    if (e.target.closest('#btnFilerRefill')) {
+      var rk = draftKey();
+      filerFill(rk); APPR_Q = ''; APPR_SWAP = false; fillBox(rk); renderSubmit();
+      var rq = $('apprQ'); if (rq) rq.focus(); else { var rs = $('btnSubmitAppr'); if (rs) rs.focus(); }   // 단추가 사라진 자리 — 다음 할 일로
       return;
     }
     if (e.target.closest('#btnApprPdf')) { doPrint(); return; }
@@ -14071,6 +14510,10 @@ window.EduGuard = {
       return;
     }
     if (e.target.closest('#btnSubmitAppr')) {
+      // 법인차 계정(2026-12-01 법인차 제출자) — 누른 순간의 제출자(아래 보내는 값 filer_org_id). 없으면 단추와 같은 글로 막는다
+      //   (제출자가 없으면 단추도 꺼 두지만 — 그린 뒤에 없어졌을 때를 위해 · 창을 다시 그려 꺼진 단추로)
+      var subFr = isCar(myName()) ? filerNow(SUB_KIND) : null;
+      if (isCar(myName()) && !subFr) { toast('제출자를 골라 주세요', true); renderSubmit(); return; }
       var bad = DRAFT.filter(function (s) { return !s.approver; });
       if (!DRAFT.length) { toast('결재자를 한 명 이상 넣어 주세요.', true); return; }
       if (bad.length) { toast('아직 고르지 않은 결재자가 있어요.', true); return; }
@@ -14116,6 +14559,8 @@ window.EduGuard = {
           steps: DRAFT.map(function (s) { return { approver: s.approver, box: s.box }; })
         };
         if (subKD) payload.kind = subKind;             // 개인경비 상신 — 서버가 그 기간 expense_items 를 굳힌다
+        // 법인차 계정 — 누른 순간의 제출자 조직도 줄 번호(수). 서버가 그 줄을 조직도에서 다시 읽어 굳힌다(웹이 보낸 이름은 믿지 않는다). 일반 계정은 칸 자체가 없다(지금 그대로)
+        if (subFr) payload.filer_org_id = Number(subFr.id);
         // 상신 대상(법인카드 추가 상신 — card_no·approval_id, null 도 그대로 싣는다). 위 칸(action·cycle·결재선·종류)은 덮지 않는다.
         if (ex0 && typeof ex0 === 'object') Object.keys(ex0).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(payload, k)) payload[k] = ex0[k]; });
         // 상신 의견(선택, 2026-10-21) — 결재선처럼 보내는 순간의 칸에서 읽는다. 비었으면 보내지 않는다(서버도 빈 글은 의견 없음).
@@ -14129,7 +14574,7 @@ window.EduGuard = {
         var b = $('btnSubmitAnyway') || sb;
         if (document.contains(b)) { b.disabled = true; b.textContent = '상신하는 중…'; }
         callAppr(payload, '상신했어요.').then(function (ok) {
-          if (ok) { delete SUB_NOTE[nkey]; delete SUB_NOTE_PREV[nkey]; delete SUB_SELF[nkey]; delete SUB_SELF_PREV[nkey]; }     // 올라간 의견 · 고른 것은 결재 건에 있다 — 적던 것은 지운다
+          if (ok) { delete SUB_NOTE[nkey]; delete SUB_NOTE_PREV[nkey]; delete SUB_NOTE_F[nkey]; delete SUB_SELF[nkey]; delete SUB_SELF_PREV[nkey]; }     // 올라간 의견 · 고른 것은 결재 건에 있다 — 적던 것은 지운다
           // 상신되면 그 주기는 잠긴다 — 통행료 채우기에 쳐 둔 값은 더 저장할 수 없다.
           if (ok && subKD) delete DRAFT_KEEP[dk0];
           else if (ok) { FILLS = {}; delete DRAFT_KEEP[dk0]; }
@@ -14578,13 +15023,15 @@ window.EduGuard = {
   }
 
   /** 운행기록부 결재란 — 세 문서 공통 docBoxes 를 그대로 쓴다(2026-10-14 「세 결재 시스템 동일」).
-   *  담당 칸: 상신된 건이면 상신 때 서명, 상신 전 미리보기(·반려·회수 뒤)면 지금 내 서명. */
-  function boxesOf(a, u, mine) {
-    return docBoxes(a, u.name || mine, liveSign(mine), mine);
+   *  담당 칸: 상신된 건이면 상신 때 서명, 상신 전 미리보기(·반려·회수 뒤)면 지금 내 서명. f = 법인차 계정의 상신 전 제출자(조직도 줄 — 대표이사 칸 판단, 2026-12-01). */
+  function boxesOf(a, u, mine, f) {
+    return docBoxes(a, u.name || mine, liveSign(mine), f || mine);
   }
   /** 상신 전(·반려·회수 뒤) 문서의 담당 칸에 찍을 지금 내 서명 id — 본인 문서이고 올린 서명이 있을 때만.
-   *  개인경비·법인카드도 같은 것을 쓴다(C.liveSign, 2026-10-14 — 세 문서 담당 칸이 같게). */
+   *  개인경비·법인카드도 같은 것을 쓴다(C.liveSign, 2026-10-14 — 세 문서 담당 칸이 같게).
+   *  법인차(공용) 계정은 늘 null — 담당 칸은 제출자 이름 도장이다(올린 서명이 본인 모르게 찍히지 않게, 설계 §7-7). */
   function liveSign(who) {
+    if (isCar(who)) return null;
     return who === myName() && MYSIGN && MYSIGN.image ? MYSIGN.id : null;
   }
   /**
@@ -15303,6 +15750,9 @@ window.EduGuard = {
    */
   function pdfDocFor(who, a) {
     var mine = who || myName(), u = personOf(mine), r = cycleRange(CYC);
+    // 법인차 문서의 사람(2026-12-01) — 상신 전이면 고른 제출자 · 결재 중 · 완료면 굳은 제출자 · 그 밖은 계정 그대로(filerDoc — 정산 엑셀 · 인쇄와 같은 규칙)
+    var fd = filerDoc(mine, a);
+    if (fd) u = filerUser(u, fd.p);
     var all = TRIPS.filter(function (t) {
       return t.username === mine && PRINT_PURPOSES.indexOf(t.purpose || '') >= 0;
     });
@@ -15310,7 +15760,7 @@ window.EduGuard = {
     //   정산 영수증(주차·통행료)이 없을 때 그 빈 시트(0km · 0원)를 두지 않는다 — 엑셀(xlsxFiles)과 같은 규칙으로 장 수 · 차례를 맞춘다. 영수증이 있으면 둔다.
     var bm = docBm(mine);
     var g = platesOf(all, carryPlates(bm, []).length && !hasSettleEvid(mine, r) ? null : (u.plate_no || ''));
-    var boxes = boxesOf(a, u, mine), labels = boxLabels(a);
+    var boxes = boxesOf(a, u, mine, fd && fd.who), labels = boxLabels(a);
     var pick = evidBySheet(mine, g.plates, r), legacy = legacyDoc(a);
     var sheets = g.plates.map(function (p, i) {
       var d = sheetDataFor(mine, u, p, g.by[p], r, pick[i], legacy);
@@ -15534,10 +15984,13 @@ window.EduGuard = {
     var g = platesOf(all, hasSettleEvid(mine, r) ? (u.plate_no || '') : null);
     var pick = evidBySheet(mine, g.plates, r), legacy = legacyDoc(a);
     var ap = a === undefined ? apprOf(mine, CYCKEY()) : a;
+    // 법인차 문서의 사람(2026-12-01) — PDF(pdfDocFor) · 인쇄와 같은 규칙(filerDoc — 상신 전 고른 제출자 · 결재 중 · 완료 굳은 제출자 · 그 밖 계정 그대로)
+    var fd = filerDoc(mine, ap);
+    if (fd) u = filerUser(u, fd.p);
     var labels = boxLabels(ap);
     // 결재란 칸 값(2026-10-14 — 법인카드·개인경비 엑셀과 같게): 결재 건이 있으면 PDF 와 같은 boxesOf(docBoxes)로
     //   승인한 칸 이름·날짜, 결재선에 없는 칸 빗금. 결재 건이 없는 상신 전 엑셀은 앱 엑셀 그대로 빈칸.
-    var boxes = ap ? boxesOf(ap, u, mine) : null;
+    var boxes = ap ? boxesOf(ap, u, mine, fd && fd.who) : null;
     var file = function (plate, list, pk) {
       var safe = String(plate).replace(/[^0-9A-Za-z가-힣]/g, '') || '차량';
       var data = sheetDataFor(mine, u, plate, list, r, pk, legacy);
@@ -15734,6 +16187,9 @@ window.EduGuard = {
       // 「항목 금액」 한 덩이(2026-11-03 화면 다듬기 — esc 한 HTML 에 쓴다, 검증 항목 설명 등)
       keepPairs: keepPairs,
       nameOf: nameOf, personOf: personOf, myName: myName,
+      // 결재 줄(문서)의 사람(2026-12-01 법인차 제출자) — 「제출자 · 법인차」 · 이름만 · 자리 · 제출자 자리 목록. 제출자 없는 문서는 nameOf · orgPath 그대로.
+      //   orgCell · orgGroups · orgMatch · fin.row · fin.match · fin.order 는 계정 아이디 대신 결재 줄도 받는다(그 문서의 사람으로). 모듈은 C.ownerLabel 이 있을 때만 줄을 넘긴다
+      ownerName: ownerName, ownerLabel: ownerLabel, ownerPath: ownerPath, ownerPaths: ownerPaths,
       orgCell: orgCell, orgGroups: orgGroups, orgGroupRow: orgGroupRow, orgMatch: orgMatch, orgPath: orgPath, orgName: orgName, myAppr: myAppr, apprOf: apprOf,
       cycleRange: cycleRange, cycleName: cycleName, cycleSpan: cycleSpan,
       // 기간 엔진(2026-10-20 연말 마감) — 모듈은 기간을 CR(cycle-rules.js)로 센다. 키 글자 → 이름·범위, 갈래 글자 → kind
@@ -15760,6 +16216,11 @@ window.EduGuard = {
       isAll: isAll, isMulti: isMulti, singleOnly: singleOnly, BOXES: BOXES,
       // 결재란·결재선 — 세 문서(운행일지·개인경비·법인카드)와 조직도 화면이 같은 것을 쓴다(2026-10-14)
       BOXES_V1: BOXES_V1, boxSetOf: boxSetOf, boxLabels: boxLabels, docBoxes: docBoxes, liveSign: liveSign,
+      // 법인차 제출자(2026-12-01) — 법인차 계정인가 · 지금 제출자(조직도 줄 | null) · 그 번호('') · 검증·상신 「제출자」 띠 HTML(kind, ② 차례) ·
+      //   조직도 줄 → 문서의 사람 { name, dept, position }. 모듈은 없으면(앞 판 본체) 예전 그대로 돈다
+      isCar: isCar, filerNow: filerNow, filerId: filerId, filerBand: filerBand, filerPerson: filerPerson,
+      // ② 카드 설명 — 「먼저 제출자를 골라 주세요.」와 고른 뒤 설명을 한 칸에 겹쳐 높이를 고정(filerNeed(after, need), 법인차 계정만 — 고침 1)
+      filerNeed: filerNeed,
       autoLine: autoLine, lineAt: lineAt, apprHint: APPR_HINT, canApprove: canApprove, retryHint: retryHint, endDot: endDot, lockSay: lockSay,
       // 관리자가 지정한 결재선(2026-10-14) — 조직도 화면(drv-org.js)이 같은 계산으로 보이고 고친다
       APPR_BOXES: APPR_BOXES, effLine: effLine, applyOverride: applyOverride, lineOverride: lineOverride,

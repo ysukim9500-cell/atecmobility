@@ -124,8 +124,9 @@
     var s = cur(kind, a);
     if (s === undefined) { want(kind, [a.id]); return ''; }
     if (!s || down(kind)) return '';
+    // 문서 주인 — 법인차 문서는 「제출자 · 법인차」(C.ownerLabel, 2026-12-01 — 앞 판 driving-app.js 면 계정 이름 그대로)
     var key = esc(kind + ':' + a.id), CR = C.CR || window.CycleRules, cy = CR.parse(a.cycle),
-      who = esc(C.nameOf(a.username) + ' · ' + (cy ? CR.name(cy) : String(a.cycle || '')));   // 다른 창과 같은 「2026년 9월분」(2026-10-15) · 「2026년 12월분 2차」(연말 추가 기간, 2026-10-20)
+      who = esc((C.ownerLabel ? C.ownerLabel(a) : C.nameOf(a.username)) + ' · ' + (cy ? CR.name(cy) : String(a.cycle || '')));   // 다른 창과 같은 「2026년 9월분」(2026-10-15) · 「2026년 12월분 2차」(연말 추가 기간, 2026-10-20)
     if (!s.n) {
       return '<button type="button" class="prb none" data-prhist="' + key + '" data-prwho="' + who + '" title="아직 아무도 출력하지 않았어요. 누르면 출력 기록이 열려요.">미출력</button>';
     }
