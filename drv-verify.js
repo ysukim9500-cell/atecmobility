@@ -903,9 +903,18 @@
   }
   /** 사진을 받아 긴 변 max 픽셀의 JPEG 로 다시 만든다(폰 사진 5MB 를 그대로 넣으면 PDF 가 수십 MB 가 된다).
    *  캔버스를 거치면 EXIF 방향도 바로 선다. */
+  /** 공개 저장소(evidence) 파일을 fetch 로 받아 응답을 그대로 돌려준다(2026-12-01 「사진을 불러오지 못했습니다」 고침).
+   *  주소 끝에 ?cors=1 을 붙여 fetch 만 쓰는 주소로 받는다 — 화면의 <img> 는 같은 파일을 「보낸 곳 없는 요청」으로 받는데,
+   *  그렇게 받아 둔 응답(브라우저 · 중간 통로가 기억해 둔 것)에는 「다른 주소의 화면이 읽어도 된다」는 표시가 없을 수 있다.
+   *  fetch 가 그 기억을 다시 쓰면 브라우저가 막아 PDF 에 사진이 빠졌다. 주소가 다르면 기억도 따로라 섞이지 않는다.
+   *  그래도 못 받으면(끊김 등) 기억해 둔 것을 건너뛰고 한 번만 더 받는다. 서버가 없다고 답한 것(404 등)은 다시 받지 않는다. */
+  function fetchPublic(path) {
+    var url = C.SB + '/storage/v1/object/public/evidence/' + String(path).split('/').map(encodeURIComponent).join('/') + '?cors=1';
+    return fetch(url).catch(function () { return fetch(url, { cache: 'reload' }); })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r; });
+  }
   function loadPhoto(path, max) {
-    var url = C.SB + '/storage/v1/object/public/evidence/' + path.split('/').map(encodeURIComponent).join('/');
-    return fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+    return fetchPublic(path).then(function (r) { return r.blob(); })
       .then(function (blob) {
         return new Promise(function (ok, no) {
           var u = URL.createObjectURL(blob), img = new Image();
@@ -931,8 +940,7 @@
 
   /** 저장소 파일을 바이트 그대로 받는다(하이패스 영수증 원본 PDF — 공개 bucket evidence 의 <아이디>/hipass/…pdf, 2026-10-23). 못 받으면 null. */
   function loadRaw(path) {
-    var url = C.SB + '/storage/v1/object/public/evidence/' + String(path).split('/').map(encodeURIComponent).join('/');
-    return fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    return fetchPublic(path).then(function (r) { return r.arrayBuffer(); })
       .then(function (b) { return new Uint8Array(b); }).catch(function () { return null; });
   }
 
@@ -1983,7 +1991,7 @@
 
   // 개인경비(drv-expense.js)가 같은 모양·같은 순서를 쓰도록 내어 준다 — 결과 창·Gemini 단추·검증 딱지·사진 받기.
   C.vx = {
-    makePdf: makePdf, buildPdf: buildPdf, ensureLibs: ensureLibs, loadPhoto: loadPhoto, pool: pool, safeName: safeName,
+    makePdf: makePdf, buildPdf: buildPdf, ensureLibs: ensureLibs, loadPhoto: loadPhoto, loadRaw: loadRaw, pool: pool, safeName: safeName,
     gemBtn: gemBtn, gemBadge: gemBadge, sumChip: sumChip, sumText: sumText, whenText: whenText, showItems: showItems, warnTail: warnTail,
     pdfUrls: function () { return PDF_URLS; }, setPdfUrls: function (a) { PDF_URLS.forEach(function (u) { URL.revokeObjectURL(u); }); PDF_URLS = a || []; },
     // 2026-10-20 디자인 v2 — 세 시스템이 같이 쓰는 검증·상신 단계 카드와 AI 검증 모션
