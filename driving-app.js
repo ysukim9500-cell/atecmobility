@@ -63,6 +63,8 @@
   }
 
   function toast(msg, bad, opt) {
+    // 회원 탈퇴를 보내는 중 · 끝나 넘어가는 중에는 탈퇴 알림({ leave: true })만 띄운다 — 뒤에서 도는 받기의 만료 알림 등이 탈퇴 결과 알림을 덮지 않게(2026-12-02)
+    if (LEAVE && (LEAVE.sending || LEAVE.done) && !(opt && opt.leave)) return;
     var t = $('toast');
     // 오류는 화면낭독기가 하던 말을 끊고 바로 읽게 한다(alert). 그 밖의 알림은 차례를 기다린다(status).
     t.setAttribute('role', bad ? 'alert' : 'status');
@@ -141,13 +143,16 @@
      바뀜 표식(approval_live_mark, 2026-11-25)은 10초마다 읽는다 — 쓰기로 세면 그때마다 맡아 둔 조용한 받기(NAV_PEND)가 버려진다.
      의견 칸에서 부를 사람 목록(approval_comment_people, 2026-11-26 묶음 D)도 읽기만 한다. */
   var WRITE_N = 0, WRITE_GEN = 0;
+  /* 회원 탈퇴 상태(2026-12-02 계획 leave1201 Task 4 — 내 계정 「회원 탈퇴」 구역 · leaveAsk) — busy 묻는 중 · wait 0.6초 넘어 기다림 글이 보임 ·
+     sending 탈퇴를 보내고 답을 기다림 · done 성공해서 쪽이 넘어가는 중 · seq 늦게 온 답 가르기 · app 앱 사용 날(확인 칸을 요구) · outLater 미뤄 둔 로그아웃 */
+  var LEAVE = { busy: false, wait: false, sending: false, done: false, seq: 0, app: null, outLater: false };
   var READ_POST = /^\/(rest\/v1\/rpc\/(expense_cycle_locked|card_cycle_locked|card_cycle_fp|approval_print_stats|approval_print_history|toll_accuracy_monthly|approval_live_mark|approval_comment_people)|functions\/v1\/(driving-verify|trip-geo))(\?|$)/;
   function isWrite(path, opt) {
     var m = String((opt && opt.method) || 'GET').toUpperCase(), p = String(path || '');
     if (m === 'GET' || m === 'HEAD' || READ_POST.test(p)) return false;
     // expense-ai op status(1순위 AI 엔진·안 읽은 사진 묻기)도 읽기만 한다(2026-11-03 — AI 엔진 표시가 검증·올리기 화면에서 미리 묻는다)
     if (/^\/functions\/v1\/expense-ai(\?|$)/.test(p) && /^\{"op":"status"[,}]/.test(String((opt && opt.body) || ''))) return false;
-    return !(/^\/functions\/v1\/driving-account(\?|$)/.test(p) && /"action"\s*:\s*"(whoami|signups)"/.test(String((opt && opt.body) || '')));
+    return !(/^\/functions\/v1\/driving-account(\?|$)/.test(p) && /"action"\s*:\s*"(whoami|signups|leave_check)"/.test(String((opt && opt.body) || '')));
   }
   function writeDone() {
     WRITE_N = Math.max(0, WRITE_N - 1); WRITE_GEN++;
@@ -2984,6 +2989,7 @@
       frow('새 비밀번호 확인', '<input class="inp pw" type="password" id="pwNew2" autocomplete="new-password">') +
       '</div><div style="margin-top:14px;text-align:right">' +
       '<button class="btn pri" id="btnPwSave">비밀번호 바꾸기</button></div></div>');
+    h += leaveSect();              // 회원 탈퇴는 늘 맨 아래(2026-12-02)
     return h;
 
     function kv(k, v) { return '<tr><th>' + k + '</th><td>' + v + '</td></tr>'; }
@@ -2993,6 +2999,271 @@
         '</label><div class="fbody">' + body +
         (hint ? '<div class="fhint">' + hint + '</div>' : '') + '</div></div>';
     }
+  }
+
+  /* ── 회원 탈퇴(2026-12-02 계획 leave1201 Task 4) ──
+     내 계정 맨 아래 구역 → 「회원 탈퇴」 → 서버에 탈퇴할 수 있는지 먼저 묻는다(leave_check — 읽기만) → 까닭이 있으면 막힘 창, 없으면 확인 창
+     (지워지는 것 · 남는 것 · 아이디 다시 적기 · 본인 비밀번호 · 최근 앱을 쓴 계정이면 앱 확인 칸). 판정 · 글은 서버(driving-account leave.ts)가 정본 —
+     웹은 받은 글을 그대로 보이고 끝에 마침표만 붙인다(endDot). 화면 규칙: 보이고 숨기기는 visibility 만 · 「…중」 글은 0.6초가 지나야 · 단추 글자 · 크기 그대로. */
+  var LEAVE_T = {
+    sect: '탈퇴하면 이 계정과 내 기록이 지워지고 <b>되돌릴 수 없어요</b>. 아래 단추를 누르면 탈퇴할 수 있는지와 무엇이 지워지는지 먼저 알려 드려요.',
+    wait: '확인하는 중…',
+    p1: '<b>탈퇴하면 이 아이디로 다시 로그인할 수 없고, 지운 기록은 앱과 웹에서 되살릴 수 없어요.</b> 다시 가입할 때는 새 아이디로 해 주세요.',
+    p2: '<b>지워지는 것</b><br>계정(아이디·비밀번호), 모든 운행 기록과 차량, 아직 결재받지 않은 영수증·개인경비·법인카드 내역과 사진',
+    p2n: '<b>지워지는 것</b><br>계정(아이디·비밀번호), 아직 결재받지 않은 개인경비·법인카드 내역과 사진',
+    p3: '<b>남는 것</b><br>상신했던 문서와 결재가 끝난 기간의 근거, 결재 서명과 의견, 안전교육 기록, 올린 원본 파일(하이패스 PDF·스캔)은 회사 기록으로 남아요. 사고에 대비해 지운 기록은 1년 동안 서버 관리자만 볼 수 있게 보관한 뒤 지워요.',
+    p3n: '<b>남는 것</b><br>상신했던 문서와 결재가 끝난 기간의 근거, 결재 서명과 의견, 안전교육 기록, 올린 원본 파일(스캔)은 회사 기록으로 남아요. 사고에 대비해 지운 기록은 1년 동안 서버 관리자만 볼 수 있게 보관한 뒤 지워요.',
+    p4: '아직 상신하지 않은 내역은 정산받을 수 없어요. 받을 돈이 있으면 먼저 상신하고, 결재가 끝난 뒤에 탈퇴해 주세요.',
+    p5: '휴대폰 앱의 기록은 웹에서 지울 수 없어요. 앱을 쓰고 있다면 앱 메뉴의 회원 탈퇴로 탈퇴해 주세요. 앱의 기록까지 지워지고 웹 비밀번호는 필요 없어요. 웹에서 탈퇴했다면 휴대폰에서 앱을 지워 주세요.',
+    app: '이 계정은 {day}에 휴대폰 앱에서 쓰였어요. 앱이 남아 있으면 지운 기록이 다시 올라와 회사 월간 리포트가 멈출 수 있어요. 앱에서 탈퇴하거나, 휴대폰에서 앱을 지운 뒤 아래 칸을 눌러 주세요.',
+    appLab: '휴대폰 앱', appBox: '휴대폰에서 앱을 지웠어요',
+    idHint: '지금 로그인한 아이디(<b>{id}</b>)를 그대로 적어 주세요.',
+    pwHint: '지금 로그인한 <b>{id}</b> 계정의 비밀번호예요. 여러 번 틀리면 로그인이 10분 동안 잠겨요.',
+    going: '탈퇴하는 중…',
+    unavail: '지금은 탈퇴를 처리할 수 없어요. 잠시 후 다시 해 주세요.',
+    net: '서버에 연결하지 못했어요. 잠시 후 다시 해 주세요.',
+    late: '지금은 확인하지 못했어요. 잠시 후 다시 해 주세요.',
+    busy: '탈퇴를 처리하고 있어요. 잠시만 기다려 주세요.',
+    fail: '탈퇴하지 못했어요. 지워진 것은 없어요. 잠시 후 다시 해 주세요.',
+    unknown: '탈퇴가 끝났는지 확인하지 못했어요. 잠시 뒤 다시 로그인해 보세요. 로그인이 되면 탈퇴되지 않은 거예요.',
+    expired: '로그인이 만료됐어요. 다시 로그인해 주세요.'
+  };
+  /** 내 계정 맨 아래 「회원 탈퇴」 구역 — 묻는 중(LEAVE.busy)이면 단추가 꺼진 채 · 0.6초가 지났으면(LEAVE.wait) 기다림 글이 보인 채로 다시 그려진다. */
+  function leaveSect() {
+    return sect('회원 탈퇴', null, '',
+      '<div class="panel" style="padding:20px"><div class="anote" style="margin-top:0">' + LEAVE_T.sect + '</div>' +
+      '<div style="margin-top:14px;text-align:right"><span class="dim" id="leaveWait" role="status" style="visibility:' + (LEAVE.wait ? 'visible' : 'hidden') +
+      ';margin-right:10px">' + LEAVE_T.wait + '</span><button class="btn" id="btnLeaveOpen"' + (LEAVE.busy ? ' disabled' : '') + '>회원 탈퇴</button></div></div>');
+  }
+  /** 다시 그리지 않고 단추 꺼짐 · 기다림 글 보임만 맞춘다(글자 · 크기 · 자리는 그대로). */
+  function leavePaint() {
+    var b = $('btnLeaveOpen'), w = $('leaveWait');
+    if (b) b.disabled = !!LEAVE.busy;
+    if (w) w.style.visibility = LEAVE.wait ? 'visible' : 'hidden';
+  }
+  /** 「회원 탈퇴」 — 서버에 탈퇴할 수 있는지 묻는다(leave_check). 시간 손잡이 window.__LEAVE_KNOB.checkMs(하네스 · 기본 20초). */
+  function leaveAsk() {
+    if (LEAVE.busy || LEAVE.sending) return;
+    var my = ++LEAVE.seq;
+    LEAVE.busy = true; LEAVE.wait = false; leavePaint();
+    var waitT = setTimeout(function () { if (my === LEAVE.seq && LEAVE.busy) { LEAVE.wait = true; leavePaint(); } }, 600);
+    var ms = (window.__LEAVE_KNOB && window.__LEAVE_KNOB.checkMs) || 20000, ask;
+    try {
+      ask = apiRetry('/functions/v1/driving-account', { method: 'POST', body: '{"action":"leave_check"}' })
+        .then(function (r) { return r.text().then(function (t) { var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { } return { r: r, j: j }; }); })
+        .catch(function () { return { net: true }; });
+    } catch (e) { ask = Promise.resolve({ net: true }); }
+    Promise.race([ask, new Promise(function (ok) { setTimeout(function () { ok({ late: true }); }, ms); })]).then(function (x) {
+      clearTimeout(waitT);
+      if (my !== LEAVE.seq) return;                       // 늦게 온 답
+      LEAVE.seq++;                                        // 이 묻기는 끝 — 뒤에 오는 답은 버린다
+      LEAVE.busy = false; LEAVE.wait = false; leavePaint();
+      if (VIEW !== 'account' || $('panel').classList.contains('open')) return;   // 다른 화면으로 갔거나 다른 창이 열렸다
+      if (x.late) { toast(LEAVE_T.late, true); return; }
+      if (x.net) { toast(LEAVE_T.net, true); return; }
+      var r = x.r, j = x.j || {};
+      if (r.status === 401) { toast(endDot(j.error) || LEAVE_T.expired, true); setTimeout(signOut, 900); return; }
+      if (r.ok && j.ok) { leaveShow(j); return; }
+      toast(j.code ? (endDot(j.error) || LEAVE_T.unavail) : LEAVE_T.unavail, true);   // code 없는 답 = 옛 서버(400 알 수 없는 요청) · HTML
+    });
+  }
+  /** 묻기 답으로 창을 연다 — can 이 아니면 까닭 글과 [닫기](막힘 창), can 이면 확인 창. */
+  function leaveShow(res) {
+    var me = myName(), was = $('panel').classList.contains('open');
+    PANEL_FROM = $('btnLeaveOpen') || PANEL_FROM;
+    var sub = nameOf(me) + ' (' + me + ')';
+    if (!res.can) {
+      LEAVE.app = null;
+      // 열린 확인 창이 막힘 창으로 바뀌면(보낸 뒤 409 — Task 5) 시트 높이를 그대로 둔다(폰 아래 시트는 글 높이를 따라가 위 끝이 내려앉았다). 닫을 때 closePanel 이 푼다
+      var sh0 = was ? $('pSheet').getBoundingClientRect().height : 0;
+      openPanel('회원 탈퇴', sub, '<div class="anote" style="margin-top:14px">' + esc(endDot(res.message)) + '</div>',
+        '<span style="flex:1"></span><button class="btn" data-close>닫기</button>');
+      if (sh0) $('pSheet').style.minHeight = sh0 + 'px';
+      if (was) { try { $('pSheet').focus({ preventScroll: true }); } catch (e) { } }   // 열린 창을 다시 그림 — 사라진 칸에 있던 초점을 창으로
+      return;
+    }
+    $('pSheet').style.minHeight = '';
+    var drv = usesDriving(me), idb = esc(me);
+    LEAVE.app = res.app || null;
+    var h = '<div class="anote" style="margin-top:14px">' + LEAVE_T.p1 + '</div>' +
+      '<div class="anote">' + (drv ? LEAVE_T.p2 : LEAVE_T.p2n) + '</div>' +
+      '<div class="anote">' + (drv ? LEAVE_T.p3 : LEAVE_T.p3n) + '</div>' +
+      '<div class="anote">' + LEAVE_T.p4 + '</div>' +
+      '<div class="anote">' + LEAVE_T.p5 + '</div>' +
+      (LEAVE.app ? '<div class="anote">' + LEAVE_T.app.replace('{day}', esc(LEAVE.app)) + '</div>' : '') +
+      '<div class="form" style="margin-top:14px">' +
+      // 앱 확인 칸 — 지금 있는 .subself(체크해도 테두리 색 · 안쪽 그림자만 바뀐다). subselfrow = 이름표 글을 칸 첫 줄 가운데에
+      (LEAVE.app ? '<div class="frow subselfrow"><span class="flab">' + LEAVE_T.appLab + '</span><div class="fbody"><label class="subself">' +
+        '<input type="checkbox" id="leaveApp"><span>' + LEAVE_T.appBox + '</span></label></div></div>' : '') +
+      '<div class="frow"><label class="flab" for="leaveId">아이디</label><div class="fbody">' +
+      '<input class="inp" id="leaveId" name="leave-confirm" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="leaveIdHint">' +
+      '<div class="fhint" id="leaveIdHint">' + LEAVE_T.idHint.replace('{id}', idb) + '</div></div></div>' +
+      // 숨은 아이디 칸은 줄과 줄 사이(비밀번호 칸 바로 앞 차례) — .fbody 첫 자식이 보이는 칸이라 이름표 높이 규칙이 두 줄에 똑같이 걸린다
+      mineUserField() +
+      '<div class="frow"><label class="flab" for="leavePw">본인 비밀번호</label><div class="fbody">' +
+      '<input class="inp" type="password" id="leavePw" autocomplete="current-password" aria-describedby="leavePwHint leaveSay">' +
+      '<div class="fhint" id="leavePwHint">' + LEAVE_T.pwHint.replace('{id}', idb) + '</div>' +
+      // 칸 오류(Task 5) 자리 — 두 줄을 미리 잡아 둔다(보이고 숨기기는 visibility 만)
+      '<div class="fhint" id="leaveSay" role="alert" style="visibility:hidden;min-height:3.2em;color:var(--red)">&nbsp;</div></div></div></div>';
+    openPanel('회원 탈퇴', sub, h,
+      '<span style="flex:1"></span><button class="btn pri" id="btnLeaveGo" style="min-width:128px;justify-content:center" aria-describedby="leaveIdHint" disabled>탈퇴</button>' +
+      '<button class="btn" data-close>취소</button>');
+    // 초점은 넓은 화면에서만 아이디 칸에 — 폰 · 태블릿은 시트(키보드가 올라와 ①~④를 밀어 올리지 않게)
+    if (window.innerWidth >= 901) { var f = $('leaveId'); if (f) { try { f.focus({ preventScroll: true }); } catch (e) { } } }
+    else if (was) { try { $('pSheet').focus({ preventScroll: true }); } catch (e) { } }   // 열린 창을 다시 그림(앱 확인 칸 — Task 5) — 사라진 단추에 있던 초점을 창으로
+  }
+  /** [탈퇴] 켜기 — 아이디가 지금 아이디와 같고(앞뒤 빈칸 뺌 · 대소문자 그대로) · 비밀번호가 있고 · 앱 확인 칸이 있으면 체크했을 때. 모양 · 크기는 그대로. */
+  function leaveSync() {
+    var g = $('btnLeaveGo'); if (!g) return;
+    var id = String(($('leaveId') || {}).value || '').trim(), pw = String(($('leavePw') || {}).value || ''), ap = $('leaveApp');
+    g.disabled = !!LEAVE.sending || !(id === myName() && pw.length > 0 && (!LEAVE.app || !!(ap && ap.checked)));
+  }
+  /** 칸 아래 오류 글(#leaveSay) — 글만 바꾸고 visibility 로 보이고 숨긴다(빈 글이면 숨김 · 자리는 늘 두 줄). */
+  function leaveSay(text) {
+    var s = $('leaveSay'); if (!s) return;
+    if (!text && s.style.visibility === 'hidden') return;
+    s.textContent = text || ' ';
+    s.style.visibility = text ? 'visible' : 'hidden';
+  }
+  /** 아이디 칸을 떠날 때 값이 지금 아이디와 다르면 도움말 글자만 빨강 · aria-invalid(글은 그대로라 움직이지 않는다). */
+  function leaveIdMark(on) {
+    var i = $('leaveId'), hn = $('leaveIdHint'); if (!i || !hn) return;
+    hn.style.color = on ? 'var(--red)' : '';
+    if (on) i.setAttribute('aria-invalid', 'true'); else i.removeAttribute('aria-invalid');
+  }
+  /* ── 회원 탈퇴 실행(2026-12-02 계획 leave1201 Task 5) ──
+     [탈퇴] → driving-account leave(사람 토큰 · 서버가 판정하고 앱과 같은 길로 지운다). 보내는 동안(LEAVE.sending) 창 닫기 · 뒤로 가기 · 새로 고침 · 로그아웃 ·
+     다른 알림을 막는다. 보내기 전 이 탭에 「보내는 중」 표시(sessionStorage drv_leaving = 아이디)를 남긴다 — 답을 못 받고 새로 고쳐도 다시 열린 쪽이 내 줄을 물어 이어 본다(leaveResume).
+     결과를 모르면(시간 초과 · 연결 끊김 · 뜻밖의 답) 0 · 3 · 10초에 내 계정 줄이 남았는지 묻는다(leaveSettle) — 없으면 탈퇴가 된 것이다.
+     시간 손잡이(하네스) window.__LEAVE_KNOB = { timeoutMs, probeMs }. */
+  function leaveGo() {
+    var g = $('btnLeaveGo'); if (!g || LEAVE.sending || LEAVE.done) return;
+    var u = myName(), id = String(($('leaveId') || {}).value || '').trim(), pw = String(($('leavePw') || {}).value || ''), ap = $('leaveApp');
+    if (!u || id !== u || !pw || (LEAVE.app && !(ap && ap.checked))) return;
+    var my = ++LEAVE.seq, cl = $('pFoot').querySelector('[data-close]');
+    LEAVE.sending = true; leaveSay(''); ss('drv_leaving', u);
+    g.disabled = true; if (cl) cl.disabled = true;
+    // 0.6초 안에 끝나면 「…중」 글을 띄우지 않는다(폭은 min-width 라 그대로)
+    setTimeout(function () { var b = $('btnLeaveGo'); if (b && my === LEAVE.seq && LEAVE.sending) b.textContent = LEAVE_T.going; }, 600);
+    var ms = (window.__LEAVE_KNOB && window.__LEAVE_KNOB.timeoutMs) || 30000, ctl = null, send;
+    try { ctl = new AbortController(); } catch (e) { }
+    try {
+      send = apiRetry('/functions/v1/driving-account', { method: 'POST', signal: ctl ? ctl.signal : undefined,
+        body: JSON.stringify({ action: 'leave', confirm: id, password: pw, app_gone: !!(ap && ap.checked) }) })
+        .then(function (r) { return r.text().then(function (t) { var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { } return { r: r, j: j }; }); })
+        .catch(function () { return { net: true }; });
+    } catch (e) { send = Promise.resolve({ net: true }); }
+    // 끊기가 안 먹어도(답이 멈춘 연결) 넘어가게 같은 시간의 타이머와 경주 — 이긴 쪽 하나만 쓰고, 늦게 온 답은 seq 로 버린다
+    Promise.race([send, new Promise(function (ok) { setTimeout(function () { ok({ late: true }); }, ms); })]).then(function (x) {
+      if (x.late && ctl) { try { ctl.abort(); } catch (e) { } }
+      if (my !== LEAVE.seq || !LEAVE.sending) return;
+      LEAVE.seq++;
+      leaveAfter(u, x);
+    });
+  }
+  /** 탈퇴 답 → 할 일. 창 DOM 은 매번 다시 집는다(leaveStop · leaveSay — 창이 닫혔으면 알림만). */
+  function leaveAfter(u, x) {
+    var r = x && x.r, j = (x && x.j) || {}, c = r && j.code ? String(j.code) : '';
+    if (r && r.ok && j.ok) { leaveDone(u); return; }
+    if (r && r.status === 401) { leaveSettle(u, true); return; }
+    // 아무것도 안 지워진 것이 확실한 칸 오류 — 칸 아래 두 줄 자리에(폰에서 알림 띠가 비밀번호 칸을 가린다)
+    if (/^(PASSWORD|LOCKED|CONFIRM|NO_PASSWORD)$/.test(c)) {
+      ss('drv_leaving', null); leaveStop({ say: endDot(j.error || ''), focus: c === 'CONFIRM' ? 'leaveId' : 'leavePw' }); return;
+    }
+    if (c === 'BUSY' || c === 'UNAVAILABLE') { ss('drv_leaving', null); leaveStop({ toast: endDot(j.error) || LEAVE_T.unavail, focus: 'btnLeaveGo' }); return; }
+    // 실행 순간 막힘 — 창이 막힘 창으로 바뀐다(빨간 [탈퇴]가 남지 않게)
+    if (/^(PROTECTED|CAR|DOC|REOPEN|CARRY|LINE|RATE)$/.test(c)) { ss('drv_leaving', null); leaveStop({ show: { can: false, message: j.error } }); return; }
+    // 실행 순간 앱 사용 — 확인 칸이 있는 창으로 다시 그린다
+    if (c === 'APP') { ss('drv_leaving', null); leaveStop({ toast: endDot(j.error), show: { can: true, app: j.app || null } }); return; }
+    if (c === 'FAIL') {
+      // 서버가 「안 지웠다」고 답했다 — 그래도 한 번 내 줄을 물어 맞춰 본다
+      var my = LEAVE.seq;
+      leaveProbe(u).then(function (s) {
+        if (my !== LEAVE.seq || LEAVE.done) return;
+        if (s === 'gone') { leaveDone(u); return; }
+        if (s === 'here') ss('drv_leaving', null);
+        leaveStop({ toast: s === 'here' ? LEAVE_T.fail : LEAVE_T.unknown, focus: 'btnLeaveGo' });
+      });
+      return;
+    }
+    leaveSettle(u, false);         // UNKNOWN · 모르는 코드 · 코드 없는 답(옛 서버 · HTML) · 연결 끊김 · 시간 초과
+  }
+  /** 「멈춤」 — 보내기를 끝내고 창을 다시 쓸 수 있게(단추 글 「탈퇴」 · 켜짐 맞춤 · 취소 켬). o = { toast, show(leaveShow 인자), say(칸 아래 글), focus(칸 id) }.
+   *  멈춘 사이 미뤄 둔 로그아웃(LEAVE.outLater — 로그인 만료)이 있었으면 이제 만료 알림 → 0.9초 뒤 로그아웃. */
+  function leaveStop(o) {
+    o = o || {};
+    LEAVE.sending = false;
+    var g = $('btnLeaveGo'), pf = $('pFoot'), cl = pf && pf.querySelector('[data-close]');
+    if (g) g.textContent = '탈퇴';
+    leaveSync();
+    if (cl) cl.disabled = false;
+    if (o.toast) toast(o.toast, true, { leave: true });
+    if (o.show) leaveShow(o.show);
+    if (o.say) leaveSay(o.say);
+    var f = o.focus && $(o.focus); if (f) { try { f.focus({ preventScroll: true }); } catch (e) { } }
+    if (LEAVE.outLater) { LEAVE.outLater = false; toast(LEAVE_T.expired, true); setTimeout(signOut, 900); }
+  }
+  /** 결과를 모를 때 — probeMs(기본 0 · 3 · 10초)마다 내 줄을 묻는다. 한 번이라도 없으면 탈퇴가 된 것. 끝까지 아니면:
+   *  expired(401 — 세션이 끊김) 이면 표시를 지우고 만료 알림 → 로그아웃, 아니면 「확인하지 못했어요」(표시는 남긴다 — 새로 고치면 다시 묻는다). */
+  function leaveSettle(u, expired) {
+    var at = (window.__LEAVE_KNOB && window.__LEAVE_KNOB.probeMs) || [0, 3000, 10000], t0 = Date.now(), my = LEAVE.seq, i = 0;
+    (function next() {
+      if (my !== LEAVE.seq || LEAVE.done) return;
+      if (i >= at.length) {
+        if (expired) { ss('drv_leaving', null); LEAVE.outLater = true; leaveStop({}); }
+        else leaveStop({ toast: LEAVE_T.unknown, focus: 'btnLeaveGo' });
+        return;
+      }
+      setTimeout(function () {
+        leaveProbe(u).then(function (s) {
+          if (my !== LEAVE.seq || LEAVE.done) return;
+          if (s === 'gone') { leaveDone(u); return; }
+          i++; next();
+        });
+      }, Math.max(0, (+at[i] || 0) - (Date.now() - t0)));
+    })();
+  }
+  /** 내 계정 줄이 남았나 — 갱신 없이 한 번(api). 200 + 빈 배열 'gone' · 200 + 줄 'here' · 그 밖(만료 · 오류 · 연결 끊김 · 시간 초과) 'unknown'. */
+  function leaveProbe(u) {
+    var cap = Math.min(8000, (window.__LEAVE_KNOB && window.__LEAVE_KNOB.timeoutMs) || 8000), p;
+    try {
+      p = api('/rest/v1/app_users?select=username&username=eq.' + encodeURIComponent(u))
+        .then(function (r) { return r.status !== 200 ? 'unknown' : r.json().then(function (a) { return Array.isArray(a) ? (a.length ? 'here' : 'gone') : 'unknown'; }); })
+        .catch(function () { return 'unknown'; });
+    } catch (e) { p = Promise.resolve('unknown'); }
+    return Promise.race([p, new Promise(function (ok) { setTimeout(function () { ok('unknown'); }, cap); })]);
+  }
+  /** 이 브라우저에 남은 그 사람의 기억 — 알림 읽음 · 숨긴 알림 · 영수증 차례 · 포털의 아이디 저장(그 사람일 때만) · 카드 상태 한 줄 · 보내는 중 표시. */
+  function leaveLocalClean(u) {
+    try {
+      var ks = []; for (var i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i));   // 다 모은 뒤 지운다(지우면서 돌면 하나씩 남는다)
+      ks.forEach(function (k) {
+        if (k && (k === 'drv.notice.' + u || k.indexOf('drv.noticex.' + u + '.') === 0 || k.indexOf('drv.evsubmax.' + u + '.') === 0)) localStorage.removeItem(k);
+      });
+    } catch (e) { }
+    try { if (localStorage.getItem('work_saved_uid') === u) localStorage.removeItem('work_saved_uid'); } catch (e) { }
+    ss('drv_portal_hint', null); ss('drv_leaving', null);
+  }
+  /** 탈퇴 끝 — 창을 닫고(받기 · 다시 그리기는 돌리지 않는다) 기억을 지운 뒤 포털 로그인 칸으로(한 줄 안내 drv_left).
+   *  같은 브라우저의 다른 탭에는 drv.left 로 알린다(쓰고 바로 지움 — 그 탭들의 storage 듣기만 받는다). fromOther = 다른 탭에서 받은 알림. */
+  function leaveDone(u, fromOther) {
+    LEAVE.sending = false; LEAVE.done = true;     // 떠날 때 되묻지 않고(beforeunload) · 다른 알림 · 로그아웃은 계속 막는다
+    var pw = $('leavePw'); if (pw) pw.value = '';
+    var pn = $('panel'); if (pn) pn.classList.remove('open');
+    leaveLocalClean(u);
+    ss('drv_left', String(Date.now()));
+    if (!fromOther) { try { localStorage.setItem('drv.left', JSON.stringify({ u: u, t: Date.now() })); localStorage.removeItem('drv.left'); } catch (e) { } }
+    sessionEnd('');
+  }
+  /** 시작할 때 「보내는 중」 표시가 남아 있으면(답을 못 받고 새로 고침) — 지금 사람이면 내 줄을 물어 이어 본다. */
+  function leaveResume() {
+    var u = ss('drv_leaving'), m = me(), who = m && (m.username || m.app_username);
+    if (!u || u !== who) { ss('drv_leaving', null); enter(); return; }
+    leaveProbe(u).then(function (s) {
+      if (s === 'gone') { leaveDone(u); return; }
+      ss('drv_leaving', null); enter();
+      if (s !== 'here') toast(LEAVE_T.unknown, true);
+    });
   }
 
   /** 「내 계정」의 결재 서명 칸. 지금 서명(또는 기본 도장)을 보이고, 파일을 올리거나 기본 도장으로 되돌린다. */
@@ -7514,8 +7785,9 @@
       '<div class="sk" style="width:100%;height:5px;margin-top:22px"></div></div>' +
       '<div class="panel"><table><tbody>' + rows + '</tbody></table></div>';
   }
-  /** 이름 조회. app_users 는 RLS 로 본인만 보이므로 사람 목록(뷰)을 함께 본다. */
-  function nameOf(u) { var x = USERS[u] || PEOPLE[u]; return (x && x.name) || u || '—'; }
+  /** 이름 조회. app_users 는 RLS 로 본인만 보이므로 사람 목록(뷰)을 함께 본다.
+   *  계정도 사람 목록 줄도 없으면(회원 탈퇴한 사람 — 결재 문서는 남는다, 2026-12-02) 활성 조직도 줄 이름 → 아이디. 계정이 있으면 지금과 글자까지 같다. */
+  function nameOf(u) { var x = USERS[u] || PEOPLE[u]; if (x) return x.name || u || '—'; var o = u ? orgOf(u) : null; return (o && o.name) || u || '—'; }
   function personOf(u) { return USERS[u] || PEOPLE[u] || {}; }
   /* ── 결재 줄(문서)의 사람(2026-12-01 법인차 제출자 — 설계 §7-10 · 7-17, web/filer.js) ──
      법인차(공용) 계정이 상신한 문서는 요약에 실제 제출자(snapshot.filer)가 굳어 있다 — 그 문서의 사람 = 「제출자 이름 · 법인차 이름」(ownerLabel) ·
@@ -14234,6 +14506,8 @@ window.EduGuard = {
   /** 닫기 버튼·가림막·Esc 가 부른다. 쳐 넣은 것이 있으면 버리기 전에 한 번 묻는다.
    *  (예전에는 가림막을 스치기만 해도 영수증 10줄 금액이 사라졌다.) */
   function askClose() {
+    // 회원 탈퇴를 보내는 중에는 닫지 못한다(답을 못 본 채 창을 잃는다, 2026-12-02)
+    if (LEAVE.sending) { toast(LEAVE_T.busy, false, { leave: true }); return; }
     // 서버로 올리는 중에는 닫지 못한다(절반만 올라간 채 목록을 잃는다). 파일을 읽는 중(PDF → 장)이면 닫을 수 있다 —
     // 읽기가 멈췄을 때 빠져나갈 길이 있어야 한다. 아래 panelDirty 가 되묻는다.
     if (EV_SENDING && $('evDrop')) { toast('영수증을 올리는 중이에요. 끝날 때까지 기다려 주세요.'); return; }
@@ -14247,6 +14521,7 @@ window.EduGuard = {
     var k = $('btnKeep'); if (k) k.focus();
   }
   function closePanel() {
+    $('pSheet').style.minHeight = '';   // 회원 탈퇴 막힘 창이 잡아 둔 시트 높이(leaveShow)
     CLOSE_ASK = null; APPR_BACK = null; SUBMIT.token = null; SUBMIT.send = null; RATE_ASK = null;
     DLG_PEND = false; DLG_SUM = false; DLG_IME = false; DLG_TYPED = false;    // 맡아 둔 결재 창 맞추기 · 조합 · 적기 시작 깃발도 버린다(2026-11-26 묶음 D Task 1 — dlgHold)
     // 창에서 연 의견 고치기 · 지울지 묻기도 창과 함께 버린다(창 밖 조각에는 그리지 않는다 — 남겨 두면 새 판 지킴(cmtPending)이 풀리지 않는다, Task 6)
@@ -14264,7 +14539,9 @@ window.EduGuard = {
     $('panel').classList.remove('open');
     $('panel').classList.remove('wide');
     // 안 돌려주면 포커스가 <body> 로 떨어져 키보드로 쓰던 자리를 잃는다.
-    if (PANEL_FROM && document.contains(PANEL_FROM)) { try { PANEL_FROM.focus(); } catch (e) {} }
+    // 창이 열린 사이 화면이 다시 그려져 연 단추가 문서에서 떨어졌으면 같은 id 의 새 단추로(2026-12-02 회원 탈퇴)
+    var back = PANEL_FROM && (document.contains(PANEL_FROM) ? PANEL_FROM : (PANEL_FROM.id ? $(PANEL_FROM.id) : null));
+    if (back) { try { back.focus(); } catch (e) {} }
     PANEL_FROM = null;
     apprFlush();                   // 창이 열린 동안 결재 건이 바뀌었으면 이제 결재함을 다시 그린다(2026-11-02)
     setTimeout(navKick, 0);        // 창이 열린 동안 조용히 받아 맡아 둔 것도(navRefresh — 닫고 난 뒤 그 자리에서 할 일이 먼저)
@@ -14719,6 +14996,8 @@ window.EduGuard = {
   window.addEventListener('hashchange', function () {
     // 뒤로·앞으로 가기. 우리가 방금 쓴 주소면 아무것도 하지 않는다.
     if (HASH_LOCK || !ME || location.hash === hashOf()) return;
+    // 회원 탈퇴를 보내는 중 · 끝나 넘어가는 중 — 주소만 제자리로(통행료 미저장과 같은 꼴, 2026-12-02)
+    if (LEAVE.sending || LEAVE.done) { writeHash(); toast(LEAVE_T.busy, false, { leave: true }); return; }
     var h = readHash();
     if (!h) return;
     // 뒤로 가기로 기간이 바뀌는 경우도 같은 보호를 한다(주소만 제자리로 돌려놓는다).
@@ -14739,9 +15018,9 @@ window.EduGuard = {
     navMove({ noAppr: !!APPR_BUSY });     // 뒤로·앞으로 가기로 옮겨 와도 조용히 새로 받기(2026-11-02 — 결재 건 받기가 도는 중이면 그것은 빼고, N8)
   });
 
-  // 새로고침·탭 닫기 — 쳐 놓은 것이 있으면 브라우저가 한 번 묻게 한다.
+  // 새로고침·탭 닫기 — 쳐 놓은 것이 있으면 브라우저가 한 번 묻게 한다. 회원 탈퇴를 보내는 중이어도(끝나 넘어갈 때 done 은 묻지 않는다).
   window.addEventListener('beforeunload', function (e) {
-    if (unsavedFills() || panelDirty()) { e.preventDefault(); e.returnValue = ''; }
+    if (unsavedFills() || panelDirty() || LEAVE.sending) { e.preventDefault(); e.returnValue = ''; }
   });
 
   /* ══════════════════ 이벤트 ══════════════════ */
@@ -15036,6 +15315,8 @@ window.EduGuard = {
     }
     if ((el = e.target.closest('#btnPrintPaper'))) { runPrint(el.dataset.who); return; }
     if (e.target.closest('#btnPwSave')) { savePassword(); return; }
+    if (e.target.closest('#btnLeaveOpen')) { leaveAsk(); return; }
+    if (e.target.closest('#btnLeaveGo')) { leaveGo(); return; }
     if (e.target.closest('#btnSignSave')) { if (SIGN_DRAFT) saveSign(SIGN_DRAFT); return; }
     if (e.target.closest('#btnSignCancel')) { SIGN_DRAFT = null; render(); return; }
     if (e.target.closest('#btnSignReset')) { saveSign(null); return; }
@@ -15559,6 +15840,30 @@ window.EduGuard = {
       var b = $('qBox'); if (b) { e.preventDefault(); b.focus(); b.select(); }
     }
   });
+  /* 회원 탈퇴 확인 창(2026-12-02) — 적으면 [탈퇴] 켜짐을 맞추고 칸 오류 글을 지운다 · 아이디 칸을 떠날 때 다르면 도움말 빨강 ·
+     Enter 는 아무 일도 하지 않는다(실수로 탈퇴되지 않게) · 닫을 때 되묻지 않는다(panelDirty 에 넣지 않음) */
+  document.addEventListener('input', function (e) {
+    var id = e.target && e.target.id;
+    if (id !== 'leaveId' && id !== 'leavePw') return;
+    if (id === 'leaveId') leaveIdMark(false);
+    leaveSync(); leaveSay('');
+  });
+  document.addEventListener('change', function (e) { if (e.target && e.target.id === 'leaveApp') { leaveSync(); leaveSay(''); } });
+  document.addEventListener('focusout', function (e) {
+    if (!e.target || e.target.id !== 'leaveId') return;
+    var v = String(e.target.value || '').trim();
+    leaveIdMark(v !== '' && v !== myName());
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target && (e.target.id === 'leaveId' || e.target.id === 'leavePw')) e.preventDefault();
+  });
+  /* 같은 브라우저의 다른 탭에서 내 계정이 탈퇴됐다(leaveDone 의 drv.left 알림 — 1분 안 · 지금 사람만) — 이 탭도 끝내고 포털 로그인 칸으로 */
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'drv.left' || !e.newValue || LEAVE.done) return;
+    var v = null; try { v = JSON.parse(e.newValue); } catch (er) { return; }
+    if (!v || !v.u || v.u !== myName() || !(Math.abs(Date.now() - (+v.t || 0)) < 60000)) return;
+    leaveDone(v.u, true);
+  });
   $('loginBtn').addEventListener('click', doLogin);
   /** 로그인은 업무 결재 포털(work.html)에서 한다(2026-10-06). next = 로그인 뒤 돌아올 운행일지 화면(#/…). */
   function toPortal(next) {
@@ -15566,17 +15871,24 @@ window.EduGuard = {
     location.replace('work.html' + (n ? '?next=' + encodeURIComponent(n) : ''));
   }
   function signOut(e) {
+    var click = !!(e && e.type === 'click');
+    // 회원 탈퇴를 보내는 중 · 끝나 넘어가는 중(2026-12-02) — 누른 것이면 알림만, 저절로 도는 것(로그인 만료)이면 탈퇴가 멈출 때까지 미룬다(leaveStop 이 이어 한다)
+    if (LEAVE.sending || LEAVE.done) { if (click) toast(LEAVE_T.busy, false, { leave: true }); else LEAVE.outLater = true; return; }
     // 보던 안전교육 영상의 마지막 위치를 토큰이 지워지기 전에 저장한다(2026-10-14 검증로봇).
     if (EDUW) { EDUW.gone = true; eduStop(); }
     // 서버의 갱신 토큰도 끊는다(2026-10-06). 응답을 기다리지 않는다.
     var at = ss(K_AT);
     if (at) { try { fetch(SB + '/auth/v1/logout?scope=local', { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + at }, keepalive: true }).catch(function () { }); } catch (e) { } }
+    // 직접 로그아웃이면 포털 첫 화면, 로그인이 만료된 것이면 다시 로그인한 뒤 보던 화면으로 돌아오게.
+    sessionEnd(click ? '' : location.hash);
+  }
+  /** 이 탭의 세션을 끝내고 포털로 — 로그아웃(signOut)과 회원 탈퇴 끝(leaveDone)이 같이 쓴다. */
+  function sessionEnd(next) {
     ss(K_AT, null); ss(K_RT, null); ss(K_ME, null);
     // 메뉴 갈래도 지운다(2026-10-08) — 같은 탭에서 다른 사람이 로그인하면 앞사람의 갈래(개인경비)로 열리지 않게.
     try { sessionStorage.removeItem('drv_navmode'); } catch (e2) { }
     tabMemClear();
-    // 직접 로그아웃이면 포털 첫 화면, 로그인이 만료된 것이면 다시 로그인한 뒤 보던 화면으로 돌아오게.
-    toPortal(e && e.type === 'click' ? '' : location.hash);
+    toPortal(next);
   }
   /** 이 탭에 남긴 사람에 딸린 화면 기억 — 펼친 결재 문서(apv.*) · 영수증 차례(drv.evsub.*)를 지운다(2026-10-21 매뉴얼 로봇:
    *  로그아웃한 뒤 같은 탭에서 다른 사람으로 들어오면 앞사람이 펼쳐 둔 문서가 펼친 채 남았다). 열쇠도 사람마다라 지우지 못해도 섞이지는 않는다.
@@ -16990,7 +17302,7 @@ window.EduGuard = {
   function verHold() {
     if (LOADING) return true;
     if (!LOADED) return loginTyped();
-    return !!(navHold() || unsavedFills() || panelDirty() || WRITE_N > 0 || !!EDUW ||
+    return !!(navHold() || unsavedFills() || panelDirty() || WRITE_N > 0 || !!EDUW || LEAVE.sending ||
       EXT.hold.some(function (fn) { try { return !!fn(); } catch (e) { return true; } }));
   }
   if (window.AtecLive && window.AtecLive.verStart) {
@@ -17003,7 +17315,8 @@ window.EduGuard = {
     });
   }
   // 로그인 전이면 업무 결재 포털로 보낸다(보던 주소는 로그인 뒤 돌아오게). ?direct=1 이면 예전 로그인 화면을 쓴다.
-  if (ss(K_AT) && me()) enter();
+  // 회원 탈퇴를 보내다 새로 고쳤으면(drv_leaving) 내 줄을 물어 이어 본다(2026-12-02)
+  if (ss(K_AT) && me()) { if (ss('drv_leaving')) leaveResume(); else enter(); }
   else if (!window.__VERIFY__ && !/[?&]direct=1/.test(location.search)) toPortal(location.hash);
   else document.body.classList.add('showlogin');
 })();

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="eb5d71175a">
+<meta charset="utf-8"><meta name="atec-ver" content="787daaf86e">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,11 +23,11 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=eb5d71175a"></script>
-<script src="base-merge.js?v=eb5d71175a"></script>
+<script src="cycle-rules.js?v=787daaf86e"></script>
+<script src="base-merge.js?v=787daaf86e"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=eb5d71175a"></script>
-<script src="admin-watch.js?v=eb5d71175a"></script>
+<script src="live.js?v=787daaf86e"></script>
+<script src="admin-watch.js?v=787daaf86e"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -927,6 +927,9 @@ footer .wrap{font-size:13px}
   // 앱 → 웹 프리패스(2026-10-20) — 머리 스크립트가 주소에서 지운 코드. 꺼내고 바로 지운다(한 번만 쓰고 어디에도 두지 않는다).
   var PASS = (function () { var p = window.__WK_PASS || null; try { delete window.__WK_PASS; } catch (e) { window.__WK_PASS = undefined; } return p; })();
   if (!NEXT && PASS && PASS.next) NEXT = PASS.next;
+  // 운행일지 화면에서 회원 탈퇴가 끝나 넘어왔다(driving-app.js leaveDone 이 남긴 시각, 5분 안) — 읽으면 바로 지운다(새로 고치면 한 줄이 없다, 2026-12-02)
+  var LEFT = (function () { var v = +ss('drv_left') || 0; ss('drv_left', null); return v > 0 && Date.now() - v < 300000; })();
+  var LEFT_MSG = '회원 탈퇴가 끝났어요. 그동안 이용해 주셔서 고마워요.';
   /* ── 관리자 「챙길 것」 칸(2026-12-02 · admin-watch.js · 서버 approval-act admin_watch) ──
      · 들어올 때(enter) 한 번만 그린다 — 탭 복귀 조용히 다시 읽기(liveWake) · 내 상태 줄(paintMine)은 칸을 건드리지 않는다(머리 오른쪽 「HH:MM 기준」).
      · 0px: 관리자가 들어올 때만 본문을 가리고(body.wkhold) 답 + 가입 신청 수를 받아 칸을 채운 뒤 푼다. WATCH_CAP 을 넘으면 칸 없이 먼저 보이고,
@@ -1022,6 +1025,14 @@ footer .wrap{font-size:13px}
     if (!ls(K_UID)) $('liUser').value = '';   // 「아이디 저장」을 안 했으면 다음 사람에게 아이디를 남기지 않는다
   }
   $('btnOut').addEventListener('click', function () { leave(); });
+  // 같은 브라우저의 운행일지 탭에서 지금 로그인한 계정이 탈퇴됐다(drv.left 알림) — 이 포털도 로그아웃하고 로그인 칸에 한 줄(2026-12-02)
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'drv.left' || !e.newValue) return;
+    var v = null, m = me(); try { v = JSON.parse(e.newValue); } catch (er) { return; }
+    if (!v || !v.u || !m || v.u !== m.username) return;
+    if (ls(K_UID) === v.u) ls(K_UID, null);   // 탈퇴한 아이디를 아이디 칸에 남기지 않는다
+    leave(); openModal('login'); msg('liMsg', LEFT_MSG, true);
+  });
 
   /* ── 시스템 카드의 내 상태 한 줄(2026-10-19 웹 사용성 1차) ──
      · 마감 D-day 는 아래 마감 일정 규칙(deadlines) 그대로 — 서버를 부르지 않는다.
@@ -1782,6 +1793,7 @@ footer .wrap{font-size:13px}
     setTimeout(done, 4000);             // 서버가 늦어도 4초 뒤에는 화면을 보인다
     if (PASS) { var pc = PASS.code; PASS = null; passIn(pc, done); return; }
     if (!at || !me()) {
+      if (LEFT) { openModal('login'); msg('liMsg', LEFT_MSG, true); return; }   // 회원 탈퇴 끝 — 로그인 칸에 한 줄
       // 운행일지에서 넘어왔으면 로그인 창을 바로 연다.
       if (NEXT) { openModal('login'); msg('liMsg', '로그인하면 보던 운행일지 화면으로 돌아가요.', true); }
       return;
