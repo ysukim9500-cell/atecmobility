@@ -1479,6 +1479,9 @@
     function doneRow(a) {
           var p = S.USERS[a.username] || {};
           var line = (a.steps || []).map(function (s) { return C.stepText(s); }).join(' → ');   // 이름 직책 (칸) — 진행 줄·상신 창과 같은 직책(2026-10-16 5차)
+          // 화면 글 — 「이름 직책 (칸)」 한 덩이(inline-block)는 칸에 들어가는 한 끊지 않고 → 앞뒤에서만 줄을 바꾼다(개인경비 · 법인카드 표와 같게, 2026-12-02 대표이사 전자 결재).
+          //   nowrap 이 아니라 칸보다 긴 덩이는 안에서 줄을 바꾼다 — 표 최소 폭이 늘지 않게(출력 딱지가 긴 줄 · prints 06e). title 은 위 line 그대로
+          var lineH = (a.steps || []).map(function (s) { return '<span style="display:inline-block;max-width:100%">' + esc(C.stepText(s)) + '</span>'; }).join(' → ');
           return '<tr' + FIN.row('driving', a.id, ownArg(a), (a.snapshot || {}).cost) + '><td><input type="checkbox" data-finsel="' + a.id + '"' + FIN.box('driving', a.id) +
             (FINSEL[a.id] ? ' checked' : '') + ' aria-label="' + esc(ownLabel(a)) + ' 고르기"></td>' +
             C.orgCell(ownArg(a), true) + '<td><span class="lead">' + esc(ownLabel(a)) + '</span></td>' +
@@ -1490,7 +1493,7 @@
             //   PDF·엑셀·정정 열기 단추는 그대로 보인다(매뉴얼이 이 세 단추로 설명한다) — 딱지는 drv-prints.js 가 두 덩어리로 줄을 바꾼다.
             '<td class="dim" style="white-space:nowrap"' + (a.closed_at ? ' title="결재 완료 ' + esc(whenText(a.closed_at)) + '">' + esc(finWhen(a.closed_at)) : '>—') + '</td>' +
             '<td class="n total" data-l="금액">' + n0((a.snapshot || {}).cost) + '</td>' +
-            '<td class="el dim" data-l="결재선" title="' + esc(line) + '"><span style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">' + esc(line) + '</span></td>' +
+            '<td class="el dim" data-l="결재선" title="' + esc(line) + '"><span style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">' + lineH + '</span></td>' +
             '<td class="n ract" style="white-space:nowrap"><button class="btn sm" data-fzpdf="' + a.id + '">PDF</button> ' +
             '<button class="btn sm" data-fzxlsx="' + a.id + '">엑셀</button> ' +
             // 정정 열기 · 관리자 반려 — 개인경비·법인카드 출력 화면과 같게(2026-10-14). 운행일지는 data-kind 없이(driving-app.js openApprAct 가 APPR 에서 찾는다).

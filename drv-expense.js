@@ -357,15 +357,19 @@
     var nn = noneOn(C.state().CYCKEY) === true;
     if (nn && C.noResubmit) st = { t: C.noResubmit(st.t), cls: st.cls };
     var canWithdraw = a && a.status === 'submitted' && !(a.steps || []).some(function (x) { return x.result; });
-    var btn = canWithdraw ? '<button class="btn sm" data-appr="withdraw" data-kind="expense" data-id="' + a.id + '">회수</button>' : '';
+    // 내 문서가 내 차례(사업부장 본인 칸 등)면 맨 앞에 「결재함에서 승인」(C.ownTurnBtn — 2026-12-01 대표이사 전자 결재, 앞 판 본체면 없음) — 그다음 회수.
+    //   두 단추는 한 덩이(.aturn — 폰에서 줄이 바뀌어도 같은 줄). 단추가 없으면 예전 그대로
+    var own = C.ownTurnBtn ? C.ownTurnBtn(a) : '', wd = canWithdraw ? '<button class="btn sm" data-appr="withdraw" data-kind="expense" data-id="' + a.id + '">회수</button>' : '';
+    var btn = own ? '<span class="aturn">' + own + wd + '</span>' : wd;
     if (a && (a.status === 'submitted' || a.status === 'approved')) wantSums([a.id]);
     return '<section class="sect" style="margin:0 0 16px"><div class="astrip">' +
       '<div class="ahd"><span class="akind x">개인경비</span><span class="st ' + st.cls + '">' + esc(st.t) + '</span><span style="flex:1"></span>' + btn + '</div>' +
       // 의견(2026-10-21) — 진행 줄 바로 아래 차례대로(담당 상신 의견 → 결재자 승인 의견). 펼친 문서 자리에는 다시 넣지 않는다(ops:false)
-      (a ? C.apprTrack(a) + (C.opinions ? C.opinions(a) : '') : '<div class="anote" style="margin-top:0">' + C.apprHint + ' 지난번 결재선도 불러올 수 있어요.</div>') +
+      (a ? C.apprTrack(a) + (C.opinions ? C.opinions(a) : '') : '<div class="anote" style="margin-top:0">' + (C.apprHintFor ? C.apprHintFor('expense') : C.apprHint) + ' 지난번 결재선도 불러올 수 있어요.</div>') +
       (a && (a.status === 'submitted' || a.status === 'approved') ? extra(a, true) + (C.apvSlot ? C.apvSlot('expense', a, { ops: false }) : '') : '') +
       (a && a.status === 'submitted' ? '<div class="anote">결재 중에는 이 기간의 경비를 고칠 수 없어요. ' +
-        (canWithdraw ? '고치려면 회수한 뒤 다시 상신하세요.' : '이미 승인한 결재자가 있어 회수할 수 없어요. 고치려면 지금 차례인 결재자에게 반려를 요청하세요.') + '</div>' : '') +
+        // 바로 앞 칸이 내 칸이면 스스로 승인 취소·반려(C.recallHint — 2026-12-01)
+        (canWithdraw ? '고치려면 회수한 뒤 다시 상신하세요.' : ((C.recallHint && C.recallHint(a)) || '이미 승인한 결재자가 있어 회수할 수 없어요. 고치려면 지금 차례인 결재자에게 반려를 요청하세요.')) + '</div>' : '') +
       // 반려·회수 뒤 — 어디서 다시 상신하는지(운행일지 띠와 같게, 2026-10-16 3차). 검증·상신 화면이 아니면 그리 가는 길도.
       (a && (a.status === 'rejected' || a.status === 'withdrawn') && !nn ? '<div class="anote afix">고친 뒤 ‘검증·상신’에서 다시 상신하세요.' +
         (C.state().VIEW !== 'x_verify' ? ' <button class="btn pri sm" data-v="x_verify">수정 후 다시 상신 →</button>' : '') + '</div>' : '') +
@@ -2064,7 +2068,9 @@
         return C.orgGroupRow(g, 9, '합계 <b>' + won(g.list.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0)) + '</b>', FIN.grp('expense', g)) + g.list.map(function (a) {
           var line = (a.steps || []).map(function (s) { return C.stepText(s); }).join(' → ');
           // 화면 글 — 「(대표이사 칸)」 괄호 안에서는 줄을 바꾸지 않는다(「(대표이사 / 칸)」으로 갈렸다, 2026-10-28 로봇). title 은 위 line 그대로
-          var lineH = (a.steps || []).map(function (s) { var w = C.stepText(s), i = w.lastIndexOf(' ('); return i < 0 ? esc(w) : esc(w.slice(0, i)) + ' <span style="white-space:nowrap">' + esc(w.slice(i + 1)) + '</span>'; }).join(' → ');   // 이름 직책 (칸) — 진행 줄·상신 창과 같은 직책(2026-10-16 5차)
+          //   「이름 직책 (칸)」 한 덩이(inline-block)는 칸에 들어가는 한 끊지 않고 → 앞뒤에서만 줄을 바꾼다(2026-12-02 대표이사 전자 결재 — 1280 에서 「… → 이름 / 직책 (칸)」으로 갈렸다).
+          //   nowrap 이 아니라 칸보다 긴 덩이는 안에서 줄을 바꾼다 — 표 최소 폭이 늘지 않게(출력 딱지가 긴 줄 · prints 06e)
+          var lineH = (a.steps || []).map(function (s) { var w = C.stepText(s), i = w.lastIndexOf(' ('); return '<span style="display:inline-block;max-width:100%">' + (i < 0 ? esc(w) : esc(w.slice(0, i)) + ' <span style="white-space:nowrap">' + esc(w.slice(i + 1)) + '</span>') + '</span>'; }).join(' → ');   // 이름 직책 (칸) — 진행 줄·상신 창과 같은 직책(2026-10-16 5차)
           return '<tr' + FIN.row('expense', a.id, ownArg(a), (a.snapshot || {}).cost) + '><td><input type="checkbox" data-xfinsel="' + a.id + '"' + FIN.box('expense', a.id) +
             (FINSEL[a.id] ? ' checked' : '') + ' aria-label="' + esc(ownLabel(a)) + ' 고르기"></td>' +
             C.orgCell(ownArg(a), true) + '<td><span class="lead">' + esc(ownLabel(a)) + '</span></td>' +
