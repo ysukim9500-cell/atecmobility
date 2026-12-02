@@ -118,7 +118,8 @@
   var ITEMS = {};          // 'me|2026-07' · 'all|2026-07' → { rows } | { err } | { wait }
   var CAPPR = null;        // 카드 결재 건 전부(RLS 가 거른 것). 행마다 _kind = 'card'
   //   (2026-11-03 추가 상신) 그 달 통째 잠금(card_cycle_locked)은 부르지 않는다 — 잠김은 줄마다(lineLocked, 결재 목록으로 안다)
-  var HIST = null, HIST_ASK = null;   // 구분 추천 재료 — 내가 전에 구분을 적은 줄(최근 순)
+  // 지난 기록(구분·사용목적 추천 재료) — 화면 주인(HIST_U)의 줄만(2026-12-01). 받는 중 = HIST_ASK(그 주인 HIST_ASK_U · 떠난 때 HIST_T0)
+  var HIST = null, HIST_U = '', HIST_ASK = null, HIST_ASK_U = '', HIST_T0 = 0, HIST_WAIT_MS = 8000;
   var MISSING = {};        // 마지막으로 올린 파일에 없던 줄 id → 1 (이번 화면에서만 표시)
   /** 전액 취소로 확인된 승인인가(2026-10-20 AU2 #5) — 올리기 창에서 「같이 지우기」를 끄고 올린 줄. 줄의 src.cancel 에 남겨
    *  새로 고침해도 표시가 남는다(예전 「파일에 없는 줄」은 그 화면에서만 보였다). 다음에 올린 파일에 그 승인이 다시 있으면 src 가 새로 써져 풀린다. */
@@ -225,14 +226,28 @@
   }
   /** 칸에 쓰는 중이면 다시 그리지 않는다(커서가 튄다). */
   function typing() { var a = document.activeElement; return !!(a && a.classList && a.classList.contains('cin')); }
-  function loadHist() {
-    if (HIST_ASK) return HIST_ASK;
-    HIST_ASK = C.fetchAll('/rest/v1/card_items?select=id,merchant,category,appr_date&username=eq.' + encodeURIComponent(me()) +
-      '&category=neq.&order=appr_date.desc,id.desc')
-      .then(function (rows) { HIST = rows || []; }, function () { HIST = []; })
-      .then(function () { HIST_ASK = null; if (C.state().VIEW === 'c_month' && !typing()) C.render(); });
-    return HIST_ASK;
+  // 지난 기록 받기(2026-12-01) — 그 사람의 모든 기간 줄. 구분 빈 줄도 받는다(category=neq. 거름은 뺐다 — 구분 추천은 빈 구분을, 사용목적 추천은 빈 사용목적을
+  //   웹이 건너뛴다. 차례는 예전 그대로). 결재자·관리자는 RLS 로 남의 줄도 읽을 수 있어 username=eq.주인 으로 받고, 받은 줄도 주인 것만 둔다.
+  function histUrl(u) {
+    return '/rest/v1/card_items?select=id,username,merchant,category,purpose,appr_date,appr_time&username=eq.' + encodeURIComponent(u) + '&order=appr_date.desc,id.desc';
   }
+  function histKnown(u) { return HIST !== null && HIST_U === u; }
+  /** 받는 중인데 HIST_WAIT_MS 가 지났다 — 표를 기록 없이 그린다(서버가 기록만 늦게 줄 때). performance.now — 페이지 시계(Date)를 감는 시험에 흔들리지 않게 */
+  function histLate() { return !!HIST_ASK && performance.now() - HIST_T0 >= HIST_WAIT_MS; }
+  function loadHist(u) {
+    u = u || me();
+    if (HIST_ASK && HIST_ASK_U === u) return HIST_ASK;
+    var ask = C.fetchAll(histUrl(u))
+      .then(function (rows) { if (HIST_ASK !== ask) return; HIST_U = u; HIST = (rows || []).filter(function (h) { return !!h && h.username === u; }); },
+        function () { if (HIST_ASK !== ask) return; HIST_U = u; HIST = []; })
+      .then(function () { if (HIST_ASK !== ask) return; HIST_ASK = null; HIST_ASK_U = ''; if (C.state().VIEW === 'c_month' && !typing()) C.render(); });
+    HIST_ASK = ask; HIST_ASK_U = u; HIST_T0 = performance.now();
+    // HIST_WAIT_MS 가 지나도 안 오면 카드 내역 표를 기록 없이 그린다(viewMonth histLate) — 그 뒤 기록이 오면 위에서 다시 그린다
+    setTimeout(function () { if (HIST_ASK === ask && C.state().VIEW === 'c_month' && !typing()) C.render(); }, HIST_WAIT_MS + 50);
+    return ask;
+  }
+  /** 미리 받기 — 카드 내역·검증 화면에 들어갈 때. 기다리지 않는다. */
+  function wantHist() { var u = me(); if (u && !histKnown(u) && !(HIST_ASK && HIST_ASK_U === u)) loadHist(u); }
   function dropItems(cyc) { delete ITEMS[itemKey(false, cyc)]; delete ITEMS[itemKey(true, cyc)]; }
   /** 조용히 다시 받기(2026-11-02 docs/nav-refresh/SPEC.md — 본체가 화면을 옮길 때·탭으로 돌아올 때 loadWith(true, { silent: true, signal, noAppr })).
    *  받는 동안 ITEMS·CAPPR 를 건드리지 않는다(뼈대 없이) — 다 받으면 { busy, commit } 을 돌려주고 넣을 때는 본체가 고른다.
@@ -285,6 +300,7 @@
     if (!S.ME) return null;
     if (opt && opt.silent) return loadQuiet(S, opt);
     if (!soft) { ITEMS = {}; HIST = null; }
+    if (S.VIEW === 'c_month' || S.VIEW === 'c_verify') wantHist();     // 지난 기록 미리 받기(2026-12-01) — 기다리지 않는다(다른 화면을 늦추지 않게)
     var ps = [loadAppr(), loadItems(S.CYCKEY, false, !soft)];
     if (isAdmin() && ADMIN_C.indexOf(S.VIEW) >= 0) ps.push(loadItems(S.CYCKEY, true, !soft));
     return Promise.all(ps);
@@ -520,10 +536,42 @@
   /** 구분 추천의 「전에 쓴 구분」 — 이번 달에 이미 적은 줄(최근 순) + 지난 줄. */
   function histFor(rows) {
     var seen = {}, out = [];
-    rows.filter(function (it) { return String(it.category || '').trim(); }).sort(byDate).reverse().concat(HIST || [])
+    rows.filter(function (it) { return String(it.category || '').trim(); }).sort(byDate).reverse().concat(histKnown(me()) ? HIST : [])
       .forEach(function (h) { if (!seen[h.id]) { seen[h.id] = 1; out.push(h); } });
     return out;
   }
+  /* ── 사용목적 추천(2026-12-01) — 같은 가맹점에 그 사람이 전에 쓴 사용목적을 칸 아래 점선 단추로(구분 칩과 같은 꼴). 그릴 때 한 번 정하고(줄마다 둘까지 ·
+     채울 줄 data-cpone), 그 뒤에는 보이기·숨기기만(.csoff — 자리 남김). 규칙은 card-rules.js purposeSuggest — 앞 판이면 사용목적 추천 없음 ── */
+  var PUR_WHY = ' · 같은 가맹점에 전에 적은 사용목적이에요. 누르면 사용목적 칸에 들어가요.';
+  /** 재료 — 주인 u 의 지금 기간 줄(화면 값이 이김 — 사용목적이 빈 줄도 「본 줄」) + 받아 둔 지난 기록(같은 주인일 때만). */
+  function purHistFor(rows, u) {
+    var seen = {}, out = [];
+    (rows || []).forEach(function (it) { if (!it || it.username !== u) return; seen[String(it.id)] = 1; if (String(it.purpose || '').trim()) out.push(it); });
+    if (histKnown(u)) HIST.forEach(function (h) { if (h && h.username === u && !seen[String(h.id)]) { seen[String(h.id)] = 1; out.push(h); } });
+    return out;
+  }
+  /** 그릴 줄마다 추천 — { by: { 줄 번호: { list, one } }, nOne: 채울 줄 수, nBox: 칩 줄 수 }. 열린 줄 · 사용목적이 빈 줄만. */
+  function purPlan(open, rows, u) {
+    var out = { by: {}, nOne: 0, nBox: 0 };
+    if (!R.purposeSuggest || !R.purposeIndex) return out;
+    var idx = R.purposeIndex(purHistFor(rows, u));
+    (open || []).forEach(function (it) {
+      if (String(it.purpose || '').trim()) return;
+      var ps = R.purposeSuggest(it, idx);
+      if (ps) { out.by[it.id] = ps; out.nBox++; if (ps.one) out.nOne++; }
+    });
+    return out;
+  }
+  // 글과 ✓ 사이는 &nbsp; — 칩이 flex 라 보통 빈칸은 ✓ 조각 맨 앞에서 지워져 글과 ✓ 가 붙었다(구분 칩 「중식대 ✓」 사이와 같은 폭)
+  function purChips(it, ps) {
+    return '<div class="cpsugs" data-cpbox="' + it.id + '"' + (ps.one ? ' data-cpone="1"' : '') + '>' + ps.list.map(function (p) {
+      return '<button type="button" class="csug cpsug" data-cpsug="' + it.id + '" data-pur="' + esc(p) + '" title="' + esc(p + PUR_WHY) + '" aria-label="' + esc('사용목적 추천 ' + p) + '">' +
+        '<span class="cpt">' + esc(p) + '</span>&nbsp;✓</button>';
+    }).join('') + '</div>';
+  }
+  function purBox(id) { return document.querySelector('[data-cpbox="' + id + '"]'); }
+  /** 그 줄 칩 줄을 지금 칸 값대로 — 글이 있으면 숨김(자리 남김), 비면 보임. */
+  function purSync(id) { var b = purBox(id), i = document.querySelector('.cin[data-cid="' + id + '"][data-f="purpose"]'); if (b && i) chipOff(b, !!i.value.trim()); }
 
   /* ══════════════════ 공통 조각 ══════════════════ */
   function stChip(a) {
@@ -687,18 +735,33 @@
     var hist = histFor(rows || list);
     return list.filter(function (it) { return !String(it.category || '').trim() && R.suggest(it, hist); }).length;
   }
-  function sugBtnHtml(n) { return '<button class="btn" id="btnCSugAll" data-csugall' + (n ? '' : ' hidden') + '>추천 구분 채우기 (' + n0(n) + ')</button>'; }
+  /** 단추 글 — 폭을 그릴 때 「가장 넓은 글」로 고정(2026-12-01 — 「(10)」→「(9)」에 단추가 좁아지면 좁은 화면에서 단추 줄이 바뀌어 표가 움직인다).
+   *  보이지 않는 가장 넓은 글(data-w · 숫자 자리는 cap 의 자릿수만큼 0)을 ::after 로 같은 칸에 겹쳐 폭을 잡고, 보이는 글은 그 가운데에 둔다 —
+   *  괄호는 숫자에 붙은 그대로(2026-12-02 리뷰: 숫자 자리만 넓혀 가운데 맞춤하면 열린 줄 10 이상 · 한 자리 숫자에서 「( 9 )」처럼 괄호 안이 벌어졌다).
+   *  cap = 숫자가 커질 수 있는 끝 — 구분 숫자는 구분을 지우면 그릴 때보다 커질 수 있어 열린 줄 수 · 사용목적 숫자는 그릴 때 칩 줄(data-cpone) 수를 넘지 않는다.
+   *  글(textContent)은 예전 그대로. 단추(.btn)가 flex(gap 7px)라 글은 한 조각(.clab)으로 감싼다. */
+  function cntLab(lab, n, cap) {
+    return '<span class="clab" data-w="' + esc(lab + ' (' + n0(Math.max(n, cap || 0)).replace(/\d/g, '0') + ')') + '"><span>' + lab + ' (<span class="cnum">' + n0(n) + '</span>)</span></span>';
+  }
+  function cntSet(b, n) { var s = b && b.querySelector('.cnum'); if (s) s.textContent = n0(n); }
+  function sugBtnHtml(n, cap) { return '<button class="btn" id="btnCSugAll" data-csugall' + (n ? '' : ' hidden') + '>' + cntLab('추천 구분 채우기', n, cap) + '</button>'; }
+  function purBtnHtml(n) {
+    return '<button class="btn" id="btnCPurAll" data-cpurall' + (n ? '' : ' hidden') + ' title="같은 가맹점에 전에 적은 사용목적이 하나뿐인 빈 칸만 채워요. 추천이 둘인 줄은 점선 버튼을 눌러 골라 주세요.">' +
+      cntLab('추천 사용목적 채우기', n) + '</button>';
+  }
   function viewMonth() {
     var S = C.state(), title = monthTitle();
     if (!S.LOADED) return C.head(title) + C.skeleton();
     if (C.isMulti()) return C.singleOnly(title, '법인카드');
     var rows = itemsFor(false);
     if (!rows || rows.err) return notReady(title, rows);
-    if (HIST === null && !HIST_ASK) loadHist();
+    // 지난 기록(구분·사용목적 추천 재료)이 오기 전에는 표를 그리지 않는다(2026-12-01 — 표를 먼저 그리면 기록이 온 뒤 칩이 생기며 줄이 커져 표가 움직였다).
+    //   HIST_WAIT_MS 안에 안 오면 기록 없이 그린다(그 뒤 오면 쓰는 중이 아닐 때 다시 그림 — 예전 그대로)
+    if (!histKnown(me()) && !histLate()) { wantHist(); return C.head(title) + C.skeleton(); }
     // 2026-11-03 추가 상신: 잠김은 줄마다(lineLocked) — 「올리기」를 숨기는 것은 그 달 통째 잠금(살아 있는 여러 카드 예전 문서)일 때만.
     //   건수·금액은 모든 줄 · 빈칸·추천은 열린 줄 · 「검증·상신으로」는 상신할 대상(카드)이 있을 때(SPEC §5-2)
     var cyc = S.CYCKEY, docs = myDocs(cyc), mlock = monthLocked(me(), cyc), open = openOf(rows), tg = targetsOf(cyc);
-    var T = R.totals(rows), hist = histFor(rows);
+    var T = R.totals(rows), hist = histFor(rows), pp = purPlan(open, rows, me());
     var nSug = open.length ? sugCount(open, rows) : 0;
     // 다 상신했다(줄이 모두 결재 중·결재 완료 문서에 듦 — 지금 할 일이 없다, 2026-11-03 회귀 N1 · 디자인 검사 M2): 요약 칸에 빨간 「ERP 엑셀 올리기」 줄을 두지 않는다
     //   (예전 판처럼 — 표가 내려가지 않게). 늦게 온 카드 내역을 올리는 단추는 표 아래 안내 줄에 보통 단추로(따로 상신 — SPEC §5-4).
@@ -717,7 +780,7 @@
       // 요약 칸(.cfx — 칸 자리·크기가 내용과 상관없이 같은 틀, 2026-11-25 factsInner)
       '<p class="verdict">' + won(T.cost) + '</p><div class="facts cfx" id="cFacts">' + factsInner(rows) + '</div>' +
       (mlock || quiet ? '' : '<div class="vact" style="margin-top:16px"><button class="btn pri" data-cup>' + ic('card', 14) + 'ERP 엑셀 올리기</button>' +
-        (open.length ? sugBtnHtml(nSug) : '') +
+        (open.length ? sugBtnHtml(nSug, open.length) + purBtnHtml(pp.nOne) : '') +
         (tg.length ? '<button class="btn" data-v="c_verify">검증·상신으로 ' + ic('chev', 13) + '</button>' : '') + '</div>') + '</div>';
     // 결재 중 안내는 위 결재 띠에 이미 있다 — 여기서는 결재가 끝났을 때만(2026-10-15, 같은 안내 두 번). 늦게 온 줄은 올릴 수 있으니 「올리거나」는
     //   올리기 단추가 없는 달(통째로 잠긴 여러 카드 예전 문서)에만
@@ -728,7 +791,7 @@
     var NM = C.noneUi ? C.noneUi('card', cyc, rows.length, liveStOf(docs)) : { on: false, can: false };
     // 저장 상태 줄 — 열린 줄이 있을 때 · 그 사이 잠겨 저장 못 한 칸이 남았을 때(「다시 저장」 — 회귀 N2)
     h += C.sect('내역', '<span id="cSectN">' + sectN(rows) + '</span>', '',
-      rows.length ? (open.length || Object.keys(FAILED).length ? saveLineHtml(rows) : '') + tableHtml(rows, hist)
+      rows.length ? (open.length || Object.keys(FAILED).length ? saveLineHtml(rows) : '') + tableHtml(rows, hist, pp)
         : '<div class="panel"><div class="blank"' + (NM.on ? ' data-nonemark' : '') + '><div class="ico">' + ic('card', 21) + '</div>' + (NM.on
           ? '<div class="t">' + C.noneTitle(cyc) + '</div><div class="d">' + esc(C.noneSaid) + '</div>' + C.noneBtn('card', cyc, true)
           : '<div class="t">이 기간에 올린 카드 내역이 없어요.</div>' +
@@ -741,20 +804,25 @@
             (NM.can ? C.noneBtn('card', cyc, false) : '')) +
           '</div></div>');
     // 줄이 없는 기간에는 빈칸 안내가 할 일이 아니다(2026-11-02 화면 로봇) · 고칠 수 있는 줄이 없어도(모두 상신한 문서에 듦) 할 일이 아니다
-    if (open.length) h += '<div class="anote"><b>구분·사용목적이 빈 줄이 있으면 상신할 수 없어요.</b> 구분 칸의 점선 버튼은 <b>추천</b>이라 ' +
-      '누르거나 <span style="white-space:nowrap">‘추천 구분 채우기’로</span> 확정하세요.</div>';
+    //   사용목적 추천 칩 줄이 하나라도 있으면 두 추천을 함께 말한다(2026-12-01 — 단추 이름 둘은 쉼표·토씨까지 한 덩이) · 없으면 예전 글 그대로
+    if (open.length) h += pp.nBox
+      ? '<div class="anote"><b>구분·사용목적이 빈 줄이 있으면 상신할 수 없어요.</b> 칸 아래 점선 버튼은 <b>추천</b>이에요. ' +
+        '누르거나 <span style="white-space:nowrap">‘추천 구분 채우기’,</span> <span style="white-space:nowrap">‘추천 사용목적 채우기’로</span> 확정하세요. ' +
+        '사용목적 추천은 같은 가맹점에 전에 적은 글이에요. 추천이 둘인 줄은 직접 골라 주세요. 채운 뒤에도 고칠 수 있어요.</div>'
+      : '<div class="anote"><b>구분·사용목적이 빈 줄이 있으면 상신할 수 없어요.</b> 구분 칸의 점선 버튼은 <b>추천</b>이라 ' +
+        '누르거나 <span style="white-space:nowrap">‘추천 구분 채우기’로</span> 확정하세요.</div>';
     // 다 상신한 달 — 늦게 온 카드 내역 올리기(보통 단추, 표 아래 — 위 요약 칸·표 자리는 예전 그대로, 디자인 검사 M2)
     if (quiet) h += '<div class="anote" id="cLateUp" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px">' +
       '<span style="flex:1 1 260px;min-width:0">늦게 온 카드 내역이 있으면 ERP 엑셀을 다시 올려 주세요. 상신한 줄은 그대로 두고 새 줄만 더해서 따로 상신해요.</span>' +
       '<button class="btn sm" data-cup>' + ic('card', 13) + 'ERP 엑셀 올리기</button></div>';
     return h;
   }
-  function tableHtml(rows, hist) {
+  function tableHtml(rows, hist, pp) {
     // 여러 줄 골라 지우기(2026-10-19) — 순번 칸 안에 고르기 칸. 잠긴 줄이면 막고 까닭을 단다.
     //   카드 묶음(2026-11-03 SPEC §5-2) — 카드가 둘 이상이거나 한 카드에 잠긴 줄·열린 줄이 섞이면 카드마다 머리 줄(tr.cgrp) 아래 그 카드 줄. 순번은 보이는 차례대로 이어 센다.
     var sel = rows.length > 0 && !!C.mselBox, G = cardGroups(rows), n = 0;
-    var body = G ? G.map(function (g) { return grpRow(g) + g.rows.map(function (it) { return rowHtml(it, n++, hist); }).join(''); }).join('')
-      : rows.map(function (it, i) { return rowHtml(it, i, hist); }).join('');
+    var body = G ? G.map(function (g) { return grpRow(g) + g.rows.map(function (it) { return rowHtml(it, n++, hist, pp); }).join(''); }).join('')
+      : rows.map(function (it, i) { return rowHtml(it, i, hist, pp); }).join('');
     // 칸 폭(2026-11-25 사용자 「옆으로 밀어야 해서 불편해요」) — PC 표(821px 이상)는 table-layout:fixed 로 상자 안에 맞춘다. 폭은 CSS 의 col 규칙(driving-v2.html 「C — 상자 안에 맞춤」).
     //   첫 줄이 카드 묶음 머리 줄(colspan 10)이어도 폭이 col 로 정해진다. 칸 수·차례는 그대로(폰·태블릿 카드는 nth-child 로 칸을 놓는다)
     var cols = '<colgroup><col class="k-no"><col class="k-dt"><col class="k-tm"><col class="k-mer"><col class="k-biz"><col class="k-amt">' +
@@ -814,10 +882,12 @@
       (g.docs.length ? '<span class="cgd">' + g.docs.map(docChip).join('') + '</span>' : '') +
       (g.nOpen ? '<span class="cgo">상신 전 ' + n0(g.nOpen) + '줄</span>' : '') + btns + '</div></td></tr>';
   }
-  function rowHtml(it, i, hist) {
+  function rowHtml(it, i, hist, pp) {
     // 잠긴 줄(2026-11-03 — 결재 중·결재 완료 문서에 든 줄): 칸 막음 · 삭제 없음 · 여러 줄 고르기 막음 · 추천 칩·식대 안내 없음(tr.clock)
     var locked = lineLocked(it);
     var sg = !locked && !String(it.category || '').trim() ? R.suggest(it, hist) : null;
+    // 사용목적 추천 칩(2026-12-01) — 그릴 때 정한 것(purPlan · 열린 줄 · 사용목적이 빈 줄). 없는 줄은 칸 모양이 예전과 같다
+    var ps = !locked && pp && pp.by[it.id] ? pp.by[it.id] : null;
     // 식대 13,000원 비고 안내(2026-11-02) — 잠긴 줄(결재 중·완료 문서)은 고칠 수 없으니 표시하지 않는다(빈칸 need 와 같게)
     var mh = locked ? '' : mealHint(it);
     var inp = function (f, ph) {
@@ -857,7 +927,7 @@
       //   통행료·하이패스 줄은 예시도 「예: 통행료」(「후불하이패스3건」 줄에 「예: 중식대」가 보였다 — 2026-11-03 교육 자료 로봇)
       '<td data-l="구분">' + inp('category', tollLine(it) ? '예: 통행료' : '예: 중식대') +
         (sg ? '<button type="button" class="csug" data-csug="' + it.id + '" data-cat="' + esc(sg.cat) + '" title="' + esc(sg.why) + ' — 누르면 확정">' + esc(sg.cat) + ' ✓</button>' : '') + '</td>' +
-      '<td data-l="사용목적">' + inp('purpose', '무엇에 썼는지') + ro('purpose') + '</td>' +
+      '<td data-l="사용목적">' + inp('purpose', '무엇에 썼는지') + (ps ? purChips(it, ps) : '') + ro('purpose') + '</td>' +
       '<td data-l="비고">' + inp('note', !locked && mealWants(it) ? MEAL_PH : '') + ro('note') +
         '<div class="cmeal" id="cmh' + it.id + '"' + (mh ? '>' + hintHtml(mh) : ' hidden>') + '</div></td>' +
       // 줄 저장 표시(.csave)는 칸 폭을 바꾸지 않는 고정 자리(2026-11-25 — 글이 「저장 중…」·「저장됨」으로 바뀔 때마다 끝 칸 폭이 바뀌어 표 전체가 옆으로 움직였다).
@@ -905,6 +975,7 @@
       chipOff(document.querySelector('[data-csug="' + id + '"]'), !!el.value.trim());
       paintSug();
     }
+    if (f === 'purpose') { purSync(id); paintPur(); }   // 사용목적 추천 칩 줄도 같은 규칙(적으면 숨김 · 지우면 다시, 자리는 남김 — 2026-12-01) · 채우기 숫자도
   }
   /* ── 저장 상태 줄 · 「다시 저장」(실패했을 때만) ── */
   function hhmm(ms) { var d = C.kd(ms); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()); }
@@ -961,7 +1032,11 @@
       var id = tr.getAttribute('data-crow'), it = findMine(id);
       if (!it) return;
       // 쓰는 중이라 한 줄로 남겨 둔 잠긴 줄(c1l, 아래)은 쓰는 중이 아닐 때 다시 칠하면 글 상자로(2026-11-30 검토 2)
-      if (!typing()) tr.classList.remove('c1l');
+      //   그때 남겨 둔 사용목적 추천 칩 자리(.csoff — 아래)도 거둔다 — 남기면 글 상자가 그 빈 자리 아래로 밀려 같은 줄 칸들과 어긋났다(2026-12-01)
+      if (!typing() && tr.classList.contains('c1l')) {
+        tr.classList.remove('c1l');
+        [].forEach.call(tr.querySelectorAll('[data-cpbox]'), function (b) { b.hidden = true; });
+      }
       var L = lineLocked(it);
       if (tr.classList.contains('clock') === L) return;
       out.any = true;
@@ -983,6 +1058,9 @@
       var cat = tr.querySelector('.cin[data-f="category"]');
       // 추천 칩 — 잠기면 자리째 뺀다(예전 그대로: 다른 탭·기기의 상신으로 줄 모양이 통째로 바뀌는 때) · 풀리면 구분 칸 값대로 보이기·자리만(chipOff)
       [].forEach.call(tr.querySelectorAll('[data-csug]'), function (b) { b.hidden = L; chipOff(b, !!(cat && cat.value.trim())); });
+      // 사용목적 추천 칩 줄 — 잠기면 숨김: 쓰는 중이면 자리는 남기고(.csoff — 위 c1l 과 같은 생각), 아니면 자리째(hidden). 풀리면 칸 값대로(2026-12-01)
+      var pur = tr.querySelector('.cin[data-f="purpose"]');
+      [].forEach.call(tr.querySelectorAll('[data-cpbox]'), function (b) { b.hidden = L && !typing(); chipOff(b, L || !!(pur && pur.value.trim())); });
       var box = tr.querySelector('input[data-msel]');
       // 잠기면 고른 것도 푼다 — mselSync 는 막힌 칸을 건너뛰어 체크·줄 색(msel-on)이 그대로 남았다(2026-11-30 검토 3)
       if (box) { box.disabled = L; if (L) { box.checked = false; tr.classList.remove('msel-on'); } }
@@ -1043,7 +1121,7 @@
       lockPaint();
       send.forEach(function (x) {
         var el = document.querySelector('.cin[data-cid="' + x.id + '"][data-f="' + x.f + '"]');
-        if (el && el !== document.activeElement) { el.value = x.v; if (x.f !== 'note') el.classList.toggle('need', !String(x.v).trim()); if (x.f !== 'purpose') paintMeal(x.id); }
+        if (el && el !== document.activeElement) { el.value = x.v; if (x.f !== 'note') el.classList.toggle('need', !String(x.v).trim()); if (x.f !== 'purpose') paintMeal(x.id); else purSync(x.id); }
         saveCell(x.id, x.f, x.v, x.cyc);
       });
       paintSave();
@@ -1093,7 +1171,8 @@
     var el = document.querySelector('.cin[data-cid="' + id + '"][data-f="' + f + '"]');
     C.toast(msg, true);
     if (SAVE_T[id + '|' + f] || (el && el === document.activeElement)) return;     // 더 새 값이 기다리거나 쓰는 중이면 되돌리지 않는다
-    if (el && prev !== undefined) { el.value = prev == null ? '' : prev; if (f !== 'note') el.classList.toggle('need', !el.value.trim()); if (f !== 'purpose') paintMeal(id); }
+    // 사용목적을 되돌리면 그 줄 추천 칩 줄도 칸 값대로(빈 칸으로 돌아갔는데 칩이 숨은 채로 남지 않게, 2026-12-01)
+    if (el && prev !== undefined) { el.value = prev == null ? '' : prev; if (f !== 'note') el.classList.toggle('need', !el.value.trim()); if (f !== 'purpose') paintMeal(id); else purSync(id); }
   }
   function rowIn(cyc, id) {
     var x = ITEMS[itemKey(false, cyc)];
@@ -1187,6 +1266,7 @@
     var f = $('cFacts'); if (f) f.innerHTML = factsInner(rows);
     var sn = $('cSectN'); if (sn) sn.innerHTML = sectN(rows);
     paintSug();
+    paintPur();
   }
   /** 「추천 구분 채우기 (N)」 숫자를 지금 칸 값으로 다시 센다 — 칩을 누르거나 구분을 적으면 바로 준다(2026-10-15).
    *  0 이 되면 숨기지 않고 막아 둔다(「(0)」, 2026-11-25) — 숨기면 좁은 화면에서 단추 줄이 한 줄 줄어 아래 표가 52px 올라갔다. 다음에 화면을 그릴 때 0 이면 예전처럼 없음.
@@ -1198,7 +1278,7 @@
       var el = document.querySelector('.cin[data-cid="' + it.id + '"][data-f="category"]');
       return !String(el ? el.value : (it.category || '')).trim() && R.suggest(it, hist);
     }).length;
-    b.textContent = '추천 구분 채우기 (' + n0(n) + ')';
+    cntSet(b, n);
     b.disabled = !n;
   }
   function pending() { return SAVING > 0 || Object.keys(SAVE_T).length > 0; }
@@ -1238,6 +1318,47 @@
         todo.forEach(function (x) { var it = findMine(x.id), k = x.id + '|category'; if (FAILED[k] && it && apprKnown() && lineLocked(it)) delete FAILED[k]; });
         if (cyc !== C.state().CYCKEY) return;
         if (!typing()) C.render(); else { lockPaint(); paintSug(); }
+      });
+    }, function () { FILLING = false; });
+  }
+  /** 「추천 사용목적 채우기」가 지금 채울 것 — 화면에 보이는 칩 줄(data-cpone) · 숨기지 않음 · 칸 열림·빈칸 · 줄 잠김 아님. 값 = 그 칩 글(보이는 그대로). */
+  function purTodo() {
+    var out = [];
+    [].forEach.call(document.querySelectorAll('.cpsugs[data-cpone]'), function (b) {
+      var id = b.getAttribute('data-cpbox'), it = findMine(id), i = document.querySelector('.cin[data-cid="' + id + '"][data-f="purpose"]'), c = b.querySelector('[data-cpsug]');
+      if (!it || !i || !c || b.hidden || i.disabled || i.value.trim() || lineLocked(it)) return;
+      out.push({ id: String(id), pur: c.getAttribute('data-pur') });
+    });
+    return out;
+  }
+  function paintPur() { var b = $('btnCPurAll'); if (!b || b.hidden) return; var n = purTodo().length; cntSet(b, n); b.disabled = !n; }
+  function fillPurpose() {
+    var cyc = C.state().CYCKEY;
+    if (FILLING || monthLocked(me(), cyc)) return;
+    var todo = purTodo().filter(function (x) { return !SAVE_T[x.id + '|purpose']; });     // 쓰는 중인 칸은 건드리지 않는다
+    if (!todo.length) { C.toast('채울 추천이 없어요.'); return; }
+    C.toast('추천 사용목적 ' + n0(todo.length) + '줄을 채우는 중…');
+    FILLING = true;
+    C.vx.pool(todo, 3, function (x) {
+      var inp = document.querySelector('.cin[data-cid="' + x.id + '"][data-f="purpose"]');
+      // 차례를 기다리는 사이 그 칸에 적기 시작했으면(글이 있거나 저장을 기다림) 그 줄은 건드리지 않는다 — 적은 글이 먼저 저장된 뒤
+      //   추천이 그 뒤에 저장돼 덮으면 칸에는 적은 글 · 서버에는 추천이 남았다(2026-12-01 card-purpose P7b).
+      //   커서만 있는 빈 칸은 화면도 채운다 — 사파리(맥 · 아이폰)는 단추를 눌러도 초점이 칸에 남아, 서버만 채우고 칸은 빈 채로 남았다
+      if (SAVE_T[x.id + '|purpose'] || (inp && inp.value.trim())) { x.skip = true; return Promise.resolve(); }
+      if (inp) { inp.value = x.pur; inp.classList.remove('need'); }
+      chipOff(purBox(x.id), true);
+      return saveCell(x.id, 'purpose', x.pur, cyc);
+    }).then(function () {
+      FILLING = false;
+      var sent = todo.filter(function (x) { return !x.skip; }), bad = sent.filter(function (x) { return FAILED[x.id + '|purpose']; }).length, ok = sent.length - bad;
+      // 다시 그리지 않는다 — 칩처럼 줄 높이는 다음에 그릴 때까지 그대로(2026-12-01 0px)
+      if (!bad) { C.toast(sent.length ? n0(sent.length) + '줄에 추천 사용목적을 채웠어요. 맞는지 한 번 보세요.' : '채울 추천이 없어요.'); paintPur(); return; }
+      C.toast((ok ? n0(ok) + '줄은 채웠지만 ' : '') + n0(bad) + '줄은 저장하지 못했어요. ‘저장 못 함’ 칸을 확인하고, 결재 중이면 회수한 뒤 다시 채워 주세요.', true);
+      dropItems(cyc);
+      Promise.all([loadAppr(), loadItems(cyc, false, true)]).then(function () { return settledFor(cyc); }).then(function () {
+        sent.forEach(function (x) { var it = findMine(x.id), k = x.id + '|purpose'; if (FAILED[k] && it && apprKnown() && lineLocked(it)) delete FAILED[k]; });
+        if (cyc !== C.state().CYCKEY) return;
+        if (!typing()) C.render(); else { lockPaint(); paintPur(); }
       });
     }, function () { FILLING = false; });
   }
@@ -1693,14 +1814,17 @@
    *  ★ 비고 칸은 C10 일 때만(2026-11-02 검토 M2 — 모든 항목이 비고로 가서 C07 「구분·내역이 맞지 않아 보임」을 고치러 가도 비고에 섰다). */
   function focusRow(id, code) {
     if (C.state().VIEW !== 'c_month') C.go('c_month');
-    setTimeout(function () {
+    // 카드 내역 표는 지난 기록이 온 뒤에 그린다(2026-12-01 viewMonth) — 그 줄이 생길 때까지 80ms 마다 찾는다(10초까지 · 카드 내역 화면일 때만)
+    var t0 = performance.now();
+    var tryRow = function () {
       var tr = document.querySelector('tr[data-crow="' + id + '"]');
-      if (!tr) return;
+      if (!tr) { if (C.state().VIEW === 'c_month' && performance.now() - t0 < 10000) setTimeout(tryRow, 80); return; }
       var el = (code === 'C10' && tr.querySelector('.cin[data-f="note"]')) || tr.querySelector('.cin.need') || tr.querySelector('.cin');
       try { tr.scrollIntoView({ block: 'center' }); } catch (e) { }
       tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash');
       if (el && !el.disabled) { try { el.focus({ preventScroll: true }); } catch (e) { } }
-    }, 80);
+    };
+    setTimeout(tryRow, 80);
   }
   /** 검증·상신의 「빈 칸으로 가기」 — 고른 대상 줄 가운데 첫 빈칸 줄(상신을 막는 것은 그 대상 줄뿐, 2026-11-03). */
   function firstBlankId() {
@@ -2656,6 +2780,15 @@
     }
     if (e.target.closest('[data-cup]')) { openUpload(); return; }
     if (e.target.closest('#btnCUpGo')) { runUpload(); return; }
+    // 사용목적 추천 칩(2026-12-01) — 그 글을 칸에 넣고 바로 저장(그 뒤에도 칸에서 고칠 수 있다). 칩 줄은 숨기되 자리는 남긴다(chipOff).
+    //   구분 칩([data-csug])과 따로 — 사용목적 칩에는 data-csug 가 없다
+    if ((el = e.target.closest('[data-cpsug]'))) {
+      var pid = el.dataset.cpsug, pi = document.querySelector('.cin[data-cid="' + pid + '"][data-f="purpose"]'), psk = pid + '|purpose';
+      // 칩 값이 이긴다 — 그 칸에서 기다리던 저장(지운 뒤 800ms)은 버린다(나중에 빈 값으로 덮지 않게, 2026-12-01)
+      if (pi && !pi.disabled) { if (SAVE_T[psk]) { clearTimeout(SAVE_T[psk].t); delete SAVE_T[psk]; } pi.value = el.dataset.pur; pi.classList.remove('need');
+        saveCell(pid, 'purpose', el.dataset.pur); chipOff(el.closest('.cpsugs'), true); paintPur(); }
+      return;
+    }
     if ((el = e.target.closest('[data-csug]'))) {
       var inp = document.querySelector('.cin[data-cid="' + el.dataset.csug + '"][data-f="category"]');
       // 칩은 빼지 않고 숨긴다(자리는 남음 — 아래 줄이 올라가지 않게, 2026-11-25 chipOff)
@@ -2663,6 +2796,7 @@
       return;
     }
     if (e.target.closest('[data-csugall]')) { fillSuggest(); return; }
+    if (e.target.closest('[data-cpurall]')) { fillPurpose(); return; }     // 「추천 사용목적 채우기」 — 추천이 하나뿐인 빈 칸만(2026-12-01)
     if (e.target.closest('[data-cretry]')) { retrySaves(); return; }
     if ((el = e.target.closest('[data-cdel]'))) { openDel(el.dataset.cdel); return; }
     if ((el = e.target.closest('#btnCDelGo'))) { if (!el.disabled) runDel(el.dataset.id); return; }
@@ -2859,6 +2993,7 @@
     load: loadWith,
     onGo: function (v, prev) {
       if (v === 'c_verify') CFRESH = {};          // 검증 화면에 들어올 때마다 ① 검증하기부터(운행일지·개인경비와 같게, 2026-10-20 V3 U9)
+      if (v === 'c_month' || v === 'c_verify') wantHist();   // 지난 기록 미리 받기(2026-12-01 — 카드 내역 표는 기록이 온 뒤 그린다 · 「빈 칸으로 가기」가 덜 기다리게)
       if (v === 'ca_list' && prev !== 'ca_close' && prev !== 'ca_people') CL = { cat: '', who: '', blank: false };
       if (ADMIN_C.indexOf(v) >= 0 && isAdmin()) loadItems(C.state().CYCKEY, true);
     },

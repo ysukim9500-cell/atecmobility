@@ -6,6 +6,8 @@
    · 구분 추천(웹만): ① 같은 가맹점에 본인이 전에 쓴 구분 ② 음식 업종은 승인 시각
      (05–10 조식대 · 10–15 중식대 · 15–17 다과비 · 17–05 석식대) ③ 주유·충전 → 주유비 ④ 주차 → 주차비 ⑤ 통신 → 통신비
      ⑥ 철도·항공·택시·고속 → 교통비 ⑦ 그 밖은 추천 없음. AI 는 쓰지 않는다. 추천은 확정 전까지 연하게(화면 몫).
+   · 사용목적 추천(웹만, 2026-12-01): 같은 가맹점(normMerchant)에 본인이 전에 쓴 사용목적 — 최근에 쓴 것부터 · 같은 글(빈칸 뺀 NFKC)은 한 번 ·
+     빈칸·C08 규칙(purposeVague)에 걸리는 글은 뺀다. 다른 글이 하나뿐이면 one. AI 안 씀 · 누르기 전에는 채우지 않는다(화면 몫).
    · 추가 상신(2026-11-02, docs/card-multi/SPEC.md): 한 사람·한 달에 문서 여럿(문서 하나 = 카드 한 장) — 이름(docName·docSuffix)·대상 목록(docTargets)·
      달 상태(monthState)·관리 「카드」 칸(cardList)이 서버 _shared/card-doc.ts 와 같은 판정(card-parity 시험).
    · 문자열 비교는 < > 로만(localeCompare 는 런타임마다 다를 수 있다), 천 단위 쉼표는 정규식으로(toLocaleString 금지).
@@ -538,6 +540,34 @@
     return null;
   }
 
+  /* ── 사용목적 추천(2026-12-01) — 웹만 ── */
+  var PURPOSE_MAX = 2;
+  /** 같은 글인지 견줄 열쇠 — NFKC 뒤 빈칸을 모두 뺀 글. */
+  function purposeKey(s) { var v = str(s); if (v.normalize) v = v.normalize('NFKC'); return v.replace(/\s+/g, ''); }
+  function byRecent(a, b) { return cmpS(b.appr_date, a.appr_date) || cmpS(b.appr_time, a.appr_time) || (Number(b.id) || 0) - (Number(a.id) || 0); }
+  /** history = 한 사람의 줄들 [{ id, merchant, category, purpose, appr_date, appr_time }](차례 상관없음) →
+   *  가맹점(normMerchant) → [{ text, key, ids }](최근에 쓴 것부터 · 같은 글은 한 번 — 글자는 가장 최근 것 · ids = 그 글을 쓴 줄 번호). */
+  function purposeIndex(history) {
+    var idx = Object.create(null);
+    (Array.isArray(history) ? history : []).filter(function (h) {
+      return !!h && !blank(h.purpose) && !purposeVague(h.purpose, h.category) && normMerchant(h.merchant) !== '';
+    }).sort(byRecent).forEach(function (h) {
+      var m = normMerchant(h.merchant), k = purposeKey(h.purpose), L = idx[m] || (idx[m] = []), e = null;
+      for (var i = 0; i < L.length; i++) if (L[i].key === k) { e = L[i]; break; }
+      if (e) e.ids.push(String(h.id)); else L.push({ text: str(h.purpose).trim(), key: k, ids: [String(h.id)] });
+    });
+    return idx;
+  }
+  /** 그 줄(it)의 사용목적 추천 — { list: [글…](최근에 쓴 것부터 max 개, 기본 2), one: 다른 글이 하나뿐인가 } · 없으면 null.
+   *  idx = purposeIndex(history) 또는 history 배열. 그 줄 자신만 쓴 글은 뺀다. */
+  function purposeSuggest(it, idx, max) {
+    if (Array.isArray(idx)) idx = purposeIndex(idx);
+    var m = normMerchant(it && it.merchant), self = String(it && it.id);
+    var L = m && idx && idx[m] ? idx[m].filter(function (e) { return !(e.ids.length === 1 && e.ids[0] === self); }) : [];
+    if (!L.length) return null;
+    return { list: L.slice(0, Math.max(1, Math.floor(Number(max)) || PURPOSE_MAX)).map(function (e) { return e.text; }), one: L.length === 1 };
+  }
+
   return {
     isCycle: isCycle, lastDay: lastDay, cycleRange: cycleRange, span: span, cycleLabel: cycleLabel,
     blankRows: blankRows, runVerify: runVerify, totals: totals,
@@ -546,6 +576,7 @@
     cardKey: cardKey, cardTail: cardTail, isLive: isLive, liveStatus: liveStatus, docSuffix: docSuffix, docName: docName,
     docPlan: docPlan, docTargets: docTargets, monthState: monthState, emptyDocIds: emptyDocIds, cardList: cardList,
     MEAL_LIMIT: MEAL_LIMIT, isMealLine: isMealLine, mealNoteOk: mealNoteOk, needsMealNote: needsMealNote,
-    suggest: suggest, mealOf: mealOf, normMerchant: normMerchant
+    suggest: suggest, mealOf: mealOf, normMerchant: normMerchant,
+    purposeSuggest: purposeSuggest, purposeIndex: purposeIndex, purposeKey: purposeKey
   };
 });

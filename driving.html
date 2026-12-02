@@ -14,7 +14,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="f49a3c23ee">
+<meta charset="utf-8"><meta name="atec-ver" content="100612acb1">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -185,6 +185,18 @@ body.nodrv #nav > a:not([data-v="inbox"]):not(.xnav):not(.cnav),body.nodrv #nav 
 .csug:hover,.csug:focus-visible{border-color:var(--red);color:var(--red)}
 /* 구분을 적거나 칩을 누르면 칩은 숨기되 자리는 남긴다(2026-11-25 — 칩을 빼면 그 줄이 27px(폰 카드 38px) 줄어 아래 줄이 모두 올라갔다. drv-card.js chipOff) */
 .csug.csoff{visibility:hidden}
+/* 사용목적 추천 칩 줄(2026-12-01 — drv-card.js purChips) — 구분 칩과 같은 점선 단추를 입력칸 아래에 둘까지. 한 줄에 안 들어가면 둘째 칩은 아랫줄(두 줄까지) ·
+   칩 하나가 칸보다 길 때만 칩 안 글이 「…」(전체 글은 title) · 「 ✓」는 늘 보임. 사용목적을 적거나 칩을 누르면 줄째 숨기되 자리는 남긴다(.csoff — 구분 칩과 같은 규칙).
+   칩 안은 줄을 바꾸지 않는다(nowrap) — 폰·태블릿에서 긴 글이 「…」로 줄 때 ✓ 앞 빈칸(&nbsp;)에서 줄이 바뀌어 글과 ✓ 가 붙었다(PC 는 아래 .ctab .csug 가 이미 nowrap) */
+.cpsugs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:4px;min-width:0;max-width:100%}
+.cpsugs.csoff{visibility:hidden}
+.cpsugs .csug{margin-top:0;flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
+.cpsugs .cpt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 「추천 구분 채우기 (N)」·「추천 사용목적 채우기 (N)」 글 자리(2026-12-01 — drv-card.js cntLab) — 보이지 않는 가장 넓은 글(data-w)을 같은 칸에 겹쳐 폭을 잡는다 ·
+   숫자가 (10) → (9) 로 줄어도 단추 폭이 그대로(좁은 화면에서 단추 줄이 바뀌어 표가 움직이지 않게) · 괄호는 숫자에 붙은 그대로(보이는 글을 통째로 가운데에) */
+.vact .clab{display:inline-grid;justify-items:center;font-variant-numeric:tabular-nums}
+.vact .clab>span,.vact .clab::after{grid-area:1/1}
+.vact .clab::after{content:attr(data-w);visibility:hidden}
 /* 줄 저장 표시(2026-11-25) — 「삭제」 왼쪽 16px 고정 자리. 예전엔 글(「저장 중…」·「저장됨」)이 바뀔 때마다 끝 칸 폭이 바뀌어 표 전체가 옆으로 움직였다(사용자 「왔다갔다」).
    글(저장 중… · 저장됨 · 저장 못 함)은 화면 읽기·시험용으로 안에 두고 자리 밖으로 밀어 숨긴다. 보이는 것은 data-s 표시(drv-card.js mark):
    saving = 회색 점 셋(보낸 지 600ms 지나야 — 빠른 저장은 안 보임) · ok = 초록 ✓(1.5초 뒤 흐려짐, 자리는 남음) · bad = 빨간 !(풀릴 때까지, title 「저장 못 함」).
@@ -3770,6 +3782,7 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
   .ctab td.el{max-width:none}
   /* 추천 칩이 칸보다 길면(여섯 글자 넘는 구분) 칸 안에서 「…」 — 칩이 옆 칸을 덮지 않게(모양·높이는 그대로) */
   .ctab .csug{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:22px}
+  .ctab .cpsugs .csug{display:flex}   /* 사용목적 칩 — 글(.cpt)만 「…」 · ✓ 는 칸 안 그대로 */
 }
 @media screen and (min-width:821px) and (max-width:1439px){
   .ctab thead th,.ctab tbody td,.ctab tfoot td{padding-left:12px;padding-right:12px}
@@ -4115,32 +4128,32 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=f49a3c23ee"></script>
-<script src="base-merge.js?v=f49a3c23ee"></script>
+<script src="cycle-rules.js?v=100612acb1"></script>
+<script src="base-merge.js?v=100612acb1"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=f49a3c23ee"></script>
-<script src="hipass.js?v=f49a3c23ee"></script>
-<script src="xlsx.js?v=f49a3c23ee"></script>
-<script src="money-rule.js?v=f49a3c23ee"></script>
+<script src="filer.js?v=100612acb1"></script>
+<script src="hipass.js?v=100612acb1"></script>
+<script src="xlsx.js?v=100612acb1"></script>
+<script src="money-rule.js?v=100612acb1"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=f49a3c23ee"></script>
+<script src="toll-suggest.js?v=100612acb1"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=f49a3c23ee"></script>
-<script src="drv-verify.js?v=f49a3c23ee"></script>
-<script src="drv-prints.js?v=f49a3c23ee"></script>
-<script src="drv-org.js?v=f49a3c23ee"></script>
-<script src="drv-expense.js?v=f49a3c23ee"></script>
+<script src="sheetpdf.js?v=100612acb1"></script>
+<script src="drv-verify.js?v=100612acb1"></script>
+<script src="drv-prints.js?v=100612acb1"></script>
+<script src="drv-org.js?v=100612acb1"></script>
+<script src="drv-expense.js?v=100612acb1"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=f49a3c23ee"></script>
-<script src="card-erp.js?v=f49a3c23ee"></script>
-<script src="card-sheet.js?v=f49a3c23ee"></script>
-<script src="drv-card.js?v=f49a3c23ee"></script>
+<script src="card-rules.js?v=100612acb1"></script>
+<script src="card-erp.js?v=100612acb1"></script>
+<script src="card-sheet.js?v=100612acb1"></script>
+<script src="drv-card.js?v=100612acb1"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=f49a3c23ee"></script>
+<script src="drv-cycles.js?v=100612acb1"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=f49a3c23ee"></script>
+<script src="live.js?v=100612acb1"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=f49a3c23ee"></script>
-<script src="driving-app.js?v=f49a3c23ee"></script>
+<script src="comments.js?v=100612acb1"></script>
+<script src="driving-app.js?v=100612acb1"></script>
 </body>
 </html>
