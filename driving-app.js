@@ -488,6 +488,9 @@
     FINQ = {};                     // 결재 완료 출력 이름 찾기 — 화면을 옮기면 비운다(2026-10-23)
     SF.hero = ''; SF.q = '';       // 관리 안전운전 직원별 — 다음에 들어올 때 위 요약이 다시 나타나게(sfHeroCls) · 찾는 말은 비운다(기간을 바꾸는 것은 화면 이동이 아니라 남는다, 2026-12-01)
     CMT_EDIT = null; CMT_DELQ = null;   // 의견 고치기 칸 · 지울지 묻기는 화면을 옮기면 그만둔다(적던 새 의견 CMT_DRAFT 는 남긴다, 2026-11-26 묶음 D)
+    if (v !== 'inbox') IB_SW = { mode: '', keep: {} };   // 결재함 A안 다른 갈래 줄 — 결재함을 나가면 처음부터(2026-12-02)
+    // 결재함 A안 문서 칸 — 결재함을 나가면 닫는다(앞으로 가는 중이라 뒤로 가지 않는다 — 남은 우리 칸은 돌아올 때 되살린다)
+    if (prev === 'inbox' && v !== 'inbox') { INBOX_SEL = ''; IB_HIST = false; ibSync(); }
     EXT.onGo.forEach(function (f) { try { f(v, prev); } catch (e) { } });
     // 통행료 정확도 — 들어올 때마다 서버에서 새로 읽는다(그 사이 하이패스가 올라왔을 수 있다, 2026-11-12). 늦게 온 옛 답은 seq 가 버린다.
     if (v === 'tollacc' && prev !== 'tollacc' && TACC_ST) { TACC_ST.rows = undefined; TACC_ST.err = ''; TACC_ST.busy = false; TACC_ST.seq++; }
@@ -4655,12 +4658,12 @@
     if (CMT_EDIT && !cmtRow(CMT_EDIT.id)) CMT_EDIT = null;
     if (CMT_DELQ && !cmtRow(CMT_DELQ.id)) CMT_DELQ = null;
   }
-  /** 받은 목록을 넣는다 — { flip: 처음 읽혔다(옛 그림 → 새 그림), ch: 줄이 바뀌었다 }. */
+  /** 받은 목록을 넣는다 — { flip: 처음 읽혔다(옛 그림 → 새 그림), ch: 줄이 바뀌었다, called: 나를 부른 문서 모음이 바뀌었다(결재함 그 밖의 건에 줄이 생기거나 빠진다) }. */
   function cmtSet(list) {
-    var s0 = cmtSig(), ok0 = CMT_OK;
+    var s0 = cmtSig(), ok0 = CMT_OK, me = myName(), cd = function () { return Object.keys(cmtCalledDocs(me)).sort().join('|'); }, c0 = cd();
     CMT = (list || []).slice(); CMT_OK = true; CMT_GEN++;
     cmtTidy();
-    return { flip: !ok0, ch: cmtSig() !== s0 };
+    return { flip: !ok0, ch: cmtSig() !== s0, called: cd() !== c0 };
   }
   /** 내 동작의 답(줄 하나) — 넣거나 바꾼다(새 배열 — 조용히 받기의 받은 글 서명은 무효가 된다). */
   function cmtUpsert(row) {
@@ -4670,9 +4673,10 @@
   }
   function cmtDrop(id) { CMT = CMT.filter(function (r) { return Number(r.id) !== Number(id); }); CMT_GEN++; cmtTidy(); }
   /** 받은 목록을 넣은 뒤 — 처음 읽혔으면(옛 그림이 그려져 있다) 화면을 조용히 다시 그리고, 줄만 바뀌었으면 조각만. */
+  //   나를 부른 문서 모음이 바뀌었으면(결재함 그 밖의 건에 줄이 생기거나 빠진다) 결재함은 처음 읽힌 때처럼 다시 그린다(2026-12-02 결재함 A안)
   function cmtShow(cs) {
     if (!cs) return;
-    if (cs.flip) {
+    if (cs.flip || (cs.called && VIEW === 'inbox')) {
       if (VIEW === 'inbox') { APPR_DIRTY = true; apprShow(); } else { LIVE_PAINT = true; liveFlush(); }
       paintPills();
     } else if (cs.ch) { cmtPaint(); paintPills(); }
@@ -4861,7 +4865,10 @@
       if (el.getAttribute('data-cmtsig') !== sig) {
         var ol = el.querySelector(':scope > .aopl'), fa = document.activeElement, fb = null;
         if (ol && fa && ol.contains(fa)) CMT_BTN_ATTRS.forEach(function (n) { if (!fb && fa.hasAttribute(n)) fb = { n: n, v: fa.getAttribute(n) }; });
-        if (ol) ol.innerHTML = list;
+        // 결재함 문서 칸 안이면 적는 칸이 화면에서 그대로(내 의견 줄이 그 위에 끼면 .ibdb 를 그만큼 내린다 — ibKeepTop). 다른 화면은 그대로
+        var ibb = el.closest('#ibDoc .ibdb'), nw = ibb && el.querySelector(':scope > .cmt-new');
+        if (ol && nw) ibKeepTop(ibb, nw, function () { ol.innerHTML = list; });
+        else if (ol) ol.innerHTML = list;
         el.setAttribute('data-cmtsig', sig);
         // 그 줄 단추에 있던 키보드 초점 — 새 목록의 같은 단추로(그 줄이 없어졌으면 조각으로 — 초점이 맨 위로 떨어지지 않게)
         if (fb) { var nb = ol.querySelector('[' + fb.n + '="' + fb.v + '"]'); try { (nb || el).focus({ preventScroll: true }); } catch (e) { } }
@@ -5363,7 +5370,7 @@
     if (!t.isConnected || document.activeElement !== t) { cmtPopClose(); return; }
     var r = t.getBoundingClientRect(), vv = window.visualViewport;
     var vx = vv ? vv.offsetLeft : 0, vy = vv ? vv.offsetTop : 0, vw = vv ? vv.width : window.innerWidth, vh = vv ? vv.height : window.innerHeight;
-    var cb = t.closest('#pBody'), cr = cb ? cb.getBoundingClientRect() : null;          // 창 칸은 창 본문(스크롤 상자)에 보이는 동안만
+    var cb = t.closest('#pBody,.ibdb'), cr = cb ? cb.getBoundingClientRect() : null;    // 창 칸 · 결재함 문서 칸 칸은 그 스크롤 상자에 보이는 동안만
     if (r.bottom <= Math.max(vy, cr ? cr.top : vy) || r.top >= Math.min(vy + vh, cr ? cr.bottom : vy + vh)) { cmtPopClose(); return; }
     var gap = 4, edge = 8, min = POP_ROW + POP_PAD * 2 + 2;
     var w = Math.max(0, Math.min(r.width, POP_MAXW, vw - edge * 2));
@@ -5442,6 +5449,16 @@
    *  그 줄 위로 올라오게 화면을 올린다 — 가려진 만큼만(그 줄과 겹친 높이 + 틈 8px, 칸이 화면 아래로 멀리 있어도 크게 뛰지 않는다) · 초점이 가는 순간 한 번.
    *  코드가 준 초점은 움직이지 않는다(등록하는 동안 내려 보다가 답이 와도 화면이 뛰지 않게). 크롬은 화면 안 칸에 초점을 줄 때 scroll-margin 을 보지 않는다. */
   function cmtBarClear(t) {
+    // 결재함 A안 문서 칸 안 — 적는 줄이 본문(.ibdb)의 보이는 아래 끝에 걸려 있으면 그만큼만 .ibdb 를 한 번 올린다(부드럽게 넘기지 않음).
+    //   하드웨어 자판 · 마우스 폭처럼 화면 자판이 뷰를 맞춰 주지 않을 때 칸이 반쯤 가린 채 남아 적는 동안 브라우저가 커서 쪽으로 끄는 것을 막는다(고침 1과 같은 뜻)
+    var db = t.closest && t.closest('#ibDoc .ibdb');
+    if (db) {
+      if (!cmtUserFocus(t)) return;
+      var wr = (t.closest('.cmt-box') || t).getBoundingClientRect(), dr = db.getBoundingClientRect();
+      var vt = dr.top + db.clientTop, vb = Math.min(vt + db.clientHeight, window.innerHeight), over = wr.bottom + 8 - vb;
+      if (over > 0 && wr.top < vb) db.scrollTop += Math.min(over, Math.max(0, wr.top - vt));
+      return;
+    }
     var c = t.closest && t.closest('.acard.turn'), bar = c && c.querySelector('.amact');
     if (!bar || !bar.getClientRects().length || getComputedStyle(bar).position !== 'sticky' || !cmtUserFocus(t)) return;
     var row = t.closest('.cmt-box') || t, rb = row.getBoundingClientRect(), br = bar.getBoundingClientRect(), gap = 8;
@@ -6339,7 +6356,7 @@
     var say = function (fresh) {
       var a1 = fresh ? apprFind(+payload.id, (payload && payload.kind) || '') : null, c1 = a1 && a1.snapshot ? a1.snapshot.cost : null;
       var amt = c0 != null && c1 != null ? (Number(c0) !== Number(c1) ? '(전 금액 ' + won(c0) + ' · 새 금액 ' + won(c1) + ')' : '(금액은 그대로 ' + won(c1) + ')') : '';
-      toast('그 사이 문서가 바뀌었어요' + amt + (fresh ? '. 결재함을 새로 불러왔으니 카드를 다시 열어 확인한 뒤 결재해 주세요.' : '. 결재함을 다시 불러올게요.') +
+      toast('그 사이 문서가 바뀌었어요' + amt + (fresh ? '. 결재함을 새로 불러왔으니 문서를 다시 열어 확인한 뒤 결재해 주세요.' : '. 결재함을 다시 불러올게요.') +
         (why ? ' 적던 사유는 다시 열면 그대로 있어요.' : ''), true);
     };
     (kd ? Promise.resolve(kd.reload ? kd.reload() : null)
@@ -6494,18 +6511,33 @@
   function apprRepaint() {
     if (apprAwait()) return;
     var inner = $('inner'), hd = document.querySelector('header.top'), hb = hd ? Math.max(0, hd.getBoundingClientRect().bottom) : 0;
-    var top = null, cards = window.scrollY > 40 ? inner.querySelectorAll('.acard[data-akey]') : [];
-    for (var i = 0; i < cards.length; i++) { var r0 = cards[i].getBoundingClientRect(); if (r0.bottom > hb) { top = { k: cards[i].getAttribute('data-akey'), y: r0.top }; break; } }
+    // 결재함 A안 — 줄(tr.ibrow) · 쪽 맨 위면 .ibwrap 을 붙잡는다(다른 갈래 줄이 위에 생겨도 보던 목록 · 문서 칸이 그 자리에 — 쪽이 그만큼 내려간다) · 0.5px
+    var A = ibOn(), CARD = A ? 'tr.ibrow[data-akey]' : '.acard[data-akey]';
+    var top = null, cards = window.scrollY > 40 ? inner.querySelectorAll(CARD) : [], cand = [];
+    var grp = function (el) { var t = A && el.closest('.ibl'); return t ? (t.classList.contains('ibl-turn') ? 't' : 'r') : ''; };
+    // A안은 맨 위에 보이는 줄 셋까지 — 그 줄이 다른 묶음으로 옮겨 가면(회수했던 문서를 다시 상신 → 그 밖의 건에서 내 차례로) 따라가지 않고 다음 줄을 붙잡는다
+    for (var i = 0; i < cards.length && cand.length < (A ? 3 : 1); i++) { var r0 = cards[i].getBoundingClientRect(); if (r0.height && r0.bottom > hb) cand.push({ k: cards[i].getAttribute('data-akey'), y: r0.top, g: grp(cards[i]) }); }
+    top = cand[0] || null;
+    var wrap0 = A && !top ? inner.querySelector('.ibwrap') : null;
+    if (wrap0) top = { w: 1, y: wrap0.getBoundingClientRect().top };
     var ae = document.activeElement, fc = null;
     if (ae && ae !== document.body && inner.contains(ae)) {
-      var an = ['data-appr', 'data-apvtog', 'data-adet', 'data-fixgo', 'data-inboxf', 'data-ibcyc', 'data-inboxmode', 'data-cmtsend', 'data-cmtedit', 'data-cmtdel'].filter(function (n) { return ae.hasAttribute(n); })[0];
-      var ac = ae.closest('.acard');
-      if (an) fc = { k: ac ? ac.getAttribute('data-akey') : '', n: an, v: ae.getAttribute(an) };
+      var an = ['data-appr', 'data-apvtog', 'data-adet', 'data-fixgo', 'data-inboxf', 'data-ibcyc', 'data-inboxmode', 'data-cmtsend', 'data-cmtedit', 'data-cmtdel',
+        'data-ibopen', 'data-ibclose', 'data-prhist', 'data-ibreset'].filter(function (n) { return ae.hasAttribute(n); })[0];
+      var ac = ae.closest(A ? 'tr.ibrow' : '.acard');
+      // 줄 밖(문서 칸) 단추는 #inner 에서 찾는다 — 먼저 ibAdopt 가 돌려준다(다시 끼운 같은 노드 · 바뀐 아래 줄의 같은 단추). 그래도 초점을 잃었을 때만
+      if (an) fc = { k: ac ? ac.getAttribute('data-akey') : '', n: an, v: ae.getAttribute(an), doc: !!(A && ae.closest('#ibDoc')) };
     }
     render();
-    var c = top && inner.querySelector('.acard[data-akey="' + top.k + '"]');
-    if (c) { var d = c.getBoundingClientRect().top - top.y; if (Math.abs(d) > 1) window.scrollBy(0, d); }
-    var root = fc && (fc.k ? inner.querySelector('.acard[data-akey="' + fc.k + '"]') : inner);
+    var c = top && top.w ? inner.querySelector('.ibwrap') : null;
+    for (var j = 0; !c && j < cand.length; j++) {
+      var cj = inner.querySelector(CARD.replace('[data-akey]', '[data-akey="' + cand[j].k + '"]'));
+      if (cj && (!A || grp(cj) === cand[j].g)) { c = cj; top = cand[j]; }
+    }
+    if (c) { var d = c.getBoundingClientRect().top - top.y; if (Math.abs(d) > (A ? 0.5 : 1)) window.scrollBy(0, d); }
+    var af = document.activeElement;
+    if (fc && fc.doc && af && af !== document.body) fc = null;
+    var root = fc && (fc.k ? inner.querySelector(CARD.replace('[data-akey]', '[data-akey="' + fc.k + '"]')) : inner);
     var el = root && Array.prototype.filter.call(root.querySelectorAll('[' + fc.n + '="' + fc.v + '"]'), function (b) { return b.offsetParent !== null; })[0];
     if (el) { try { el.focus({ preventScroll: true }); } catch (e) { } }
   }
@@ -6591,7 +6623,8 @@
       var changed = apprSig() !== sig0;
       if (changed) apprShow();
       // 의견만 바뀌었으면 의견 조각만(문서 그림 열쇠 apvKey · apprSig 는 그대로 — PDF 미리보기 · 열린 결재 창은 다시 그리지 않는다) · 종 · 처음 읽힌 것이면 화면을 조용히 다시 그린다
-      if (cs) { if (cs.flip) cmtShow(cs); else if (cs.ch) { cmtPaint(); if (!changed) paintPills(); } }
+      //   나를 부른 문서 모음이 바뀌었으면(그 밖의 건 줄이 생기거나 빠짐) 결재함을 다시 그린다 — 위에서 이미 다시 그렸으면(changed) 그 그림이 지금 의견을 본다
+      if (cs) { if (cs.flip || (cs.called && !changed)) cmtShow(cs); else if (cs.ch) { cmtPaint(); if (!changed) paintPills(); } }
       // 표시가 바뀌었으면 — 메뉴 단계 깜빡임은 바로, 화면은 결재함이 아니면 조용히 다시 그린다(liveFlush = navRepaint — 스크롤·펼친 접기·초점 그대로,
       //   저절로 하는 일 없음). 쓰는 중이면(navHold — 칸 초점·한글 조합·창·적어 둔 글 N5·누르는 중 …) 맡아 두고 손을 떼면 그린다(LIVE_PAINT, 2026-11-25)
       if (noneCh) { if (!changed) paintPills(); if (VIEW !== 'inbox') { LIVE_PAINT = true; liveFlush(); } }
@@ -7217,8 +7250,1037 @@
     if (!checked) apprCheckOpen(act, id, kind);
   }
 
+  /* ── 결재함 A안(2026-12-02 inbox1201 계획 — 한 표 + 오른쪽 문서 칸) — 순수 계산 · 손잡이 ──
+     DOM 을 만지지 않는다. 칸 수는 수로 적지 않는다 — 네모 · 결재선 줄은 넘겨받은 칸 이름(boxLabels(a, true))과 steps[].box,
+     손 서명 칸은 종이 결재란(docBoxes)에서만 정한다(대표이사 · 사업부별 결재란 갈래가 규칙을 바꾸면 손대지 않아도 따라간다).
+     모듈 조각(검증 딱지 · 출력 딱지 · 단추 줄)은 HTML 글 그대로 잘라 옮긴다 — 풀어서 다시 이으면 이미 esc 된 글이 풀린다. */
+  /** A안을 그리는가 — 기본은 A안. 옛 결재함은 한 판 동안 스위치로만(ibOld). */
+  function ibOn() { return !ibOld(); }
+  /** 옛 결재함 스위치 — 주소에 ?inbox=old 또는 localStorage 'drv.inbox' === 'old'. 저장소를 못 읽으면(사생활 창 · 막힌 저장소) 스위치 없음으로 본다. */
+  function ibOld() {
+    if (/[?&]inbox=old(&|$)/.test(location.search)) return true;
+    try { return window.localStorage.getItem('drv.inbox') === 'old'; } catch (e) { return false; }
+  }
+  /** 칸마다 그릴 수 있는 결재선인가 — 모든 단계에 칸 이름이 있고, 그 이름이 칸 이름(담당 빼고) 안에 있고, 한 칸에 둘이 없다. */
+  function ibPerBox(a, labels) {
+    var seen = {}, rest = (labels || []).slice(1);
+    return ((a && a.steps) || []).every(function (s) {
+      if (!s.box || rest.indexOf(s.box) < 0 || seen[s.box]) return false;
+      seen[s.box] = 1; return true;
+    });
+  }
+  function ibSteps(a) { return ((a && a.steps) || []).slice().sort(function (x, y) { return x.seq - y.seq; }); }
+  /** 손 서명 칸 — 종이 결재란(docBoxes)에 빈칸으로 있는데 결재선 단계가 없는 칸(사업부장이 올린 문서의 대표이사 칸 등). 옛 결재선 꼴이면 []. */
+  function ibHand(a, labels) {
+    if (!a || !ibPerBox(a, labels)) return [];
+    var D = docBoxes(a, '', null, undefined, true), has = {};
+    (a.steps || []).forEach(function (s) { has[s.box] = 1; });
+    return (labels || []).slice(1).filter(function (b) { return D[b] && !has[b]; });
+  }
+  function ibStepSt(a, s) {
+    if (s.result === 'approved') return 'ok';
+    if (s.result === 'rejected') return 'bad';
+    return a.status === 'submitted' && s.seq === a.cur_seq ? 'now' : 'wait';
+  }
+  /** 결재 진행 네모 — 칸마다(담당 포함) { box, st, step, mine }. 옛 결재선 꼴이면 담당 + 결재선 차례(빗금 · 점선 없음). */
+  function ibBoxes(a, labels, me) {
+    a = a || {};
+    var head = { box: (labels && labels[0]) || '담당', st: a.status === 'withdrawn' || reopenInfo(a) ? 'fix' : 'ok', step: null, mine: false };
+    var mk = function (box, s) { var st = ibStepSt(a, s); return { box: box, st: st, step: s, mine: st === 'now' && s.approver === me }; };
+    if (!ibPerBox(a, labels)) return [head].concat(ibSteps(a).map(function (s) { return mk(s.box || '', s); }));
+    var hand = ibHand(a, labels);
+    return [head].concat((labels || []).slice(1).map(function (b) {
+      var s = (a.steps || []).filter(function (x) { return x.box === b; })[0];
+      return s ? mk(b, s) : { box: b, st: hand.indexOf(b) >= 0 ? 'hand' : 'skip', step: null, mine: false };
+    }));
+  }
+  function ibCur(a) { return ((a && a.steps) || []).filter(function (s) { return s.seq === a.cur_seq; })[0] || null; }
+  function ibRej(a) { return ((a && a.steps) || []).filter(function (s) { return s.result === 'rejected'; })[0] || null; }
+  /** 상태 칸 — 점 색(cls)과 짧은 이름. */
+  function ibState(a, me) {
+    a = a || {};
+    if (a.status === 'approved') return { k: 'done', t: '결재 완료', cls: 'ok' };
+    if (a.status === 'rejected' && reopenInfo(a)) return { k: 'fix', t: '정정 중', cls: 'warn' };
+    if (a.status === 'rejected') return { k: 'rej', t: '반려', cls: 'bad' };
+    if (a.status === 'withdrawn') return { k: 'wd', t: '회수', cls: '' };
+    if (a.status === 'submitted') {
+      var cur = ibCur(a);
+      return cur && cur.approver === me ? { k: 'turn', t: '내 차례', cls: 'bad' } : { k: 'going', t: '결재 중', cls: 'warn' };
+    }
+    return { k: '', t: apprStatusText(a).t, cls: '' };
+  }
+  /** 차례 글(결재 진행 칸 둘째 줄) — 이름은 한 번. */
+  function ibTurnText(a, me) {
+    a = a || {};
+    if (a.status === 'submitted') { var cur = ibCur(a); return cur ? stepWho(cur) + (cur.approver === me ? ' (나)' : '') : '결재 중'; }
+    if (a.status === 'approved') {
+      var ts = a.closed_at ? Date.parse(a.closed_at) : NaN;
+      if (!isFinite(ts)) ibSteps(a).forEach(function (s) { var t = s.acted_at ? Date.parse(s.acted_at) : NaN; if (isFinite(t)) ts = t; });
+      return '모두 승인' + (isFinite(ts) ? ' · ' + md(ts) : '');
+    }
+    if (a.status === 'rejected' && reopenInfo(a)) return ownerName(a) + ' 고치는 중';
+    if (a.status === 'rejected') {
+      var r = ibRej(a);
+      if (!r) return '반려';
+      if (r.forced_by) return '관리자 반려';
+      return stepWho(r) + (r.recalled ? ' 승인 취소' : ' 반려');
+    }
+    if (a.status === 'withdrawn') {
+      var w = a.closed_at ? Date.parse(a.closed_at) : NaN;
+      return isFinite(w) ? md(w) + ' 회수' : (a.username === me ? '회수했어요' : '회수됨');
+    }
+    return apprStatusText(a).t;
+  }
+  /** 결재선 줄(문서 칸) — 칸마다 { box, st, name, note, mine }. */
+  function ibLine(a, labels, me) {
+    a = a || {};
+    var at = function (s) { var t = s && s.acted_at ? Date.parse(s.acted_at) : NaN; return isFinite(t) ? noteTime(t) + ' ' : ''; };
+    var going = a.status === 'submitted';
+    return ibBoxes(a, labels, me).map(function (b, i) {
+      var s = b.step, name = '', note = '';
+      if (i === 0) {
+        name = ownerLabel(a);
+        var sub = a.submitted_at ? Date.parse(a.submitted_at) : NaN;
+        note = isFinite(sub) ? noteTime(sub) + ' 상신' : '';
+      } else if (s) {
+        name = s.result === 'rejected' && s.forced_by ? '관리자 ' + nameOf(s.forced_by) : stepWho(s);
+        if (b.st === 'ok') note = at(s) + '승인';
+        else if (b.st === 'bad') note = at(s) + (s.forced_by ? '관리자 반려' : s.recalled ? '승인 취소 뒤 반려' : '반려');
+        else if (b.st === 'now') note = going ? (b.mine ? '내 차례' : '결재 차례') : '';
+        else note = going ? '차례 전' : '';
+      } else note = b.st === 'hand' ? '손 서명 칸' : '결재선 없음';
+      return { box: b.box, st: b.st, name: name, note: note, mine: b.mine };
+    });
+  }
+  /** 읽어 주는 글(네모는 aria-hidden) — 담당 칸은 세지 않는다. */
+  function ibSr(a, labels, me) {
+    a = a || {};
+    if (a.status === 'rejected' && reopenInfo(a)) return '정정 중인 문서예요';
+    if (a.status === 'withdrawn') return a.username === me ? '회수한 문서예요' : '회수된 문서예요';
+    var bx = ibBoxes(a, labels, me).slice(1).filter(function (b) { return b.step; });
+    var n = bx.length, k = bx.filter(function (b) { return b.st === 'ok'; }).length, t;
+    if (!n) return ibState(a, me).t;
+    var head = '결재선 ' + n0(n) + '칸 ';
+    if (k === n) t = head + '모두 승인';
+    else {
+      t = head + '가운데 ' + n0(k) + '칸 승인';
+      var bad = bx.filter(function (b) { return b.st === 'bad'; })[0], now = bx.filter(function (b) { return b.st === 'now'; })[0];
+      if (bad) t += ', ' + (bad.box ? bad.box + ' 칸에서 반려' : '반려');
+      else if (now) t += ', 지금 ' + (now.box ? now.box + ' 칸 ' : '') + stepWho(now.step) + ' 차례';
+    }
+    var hand = ibHand(a, labels);
+    return t + (hand.length ? ', ' + hand.join(' · ') + ' 칸은 종이에 서명해요' : '');
+  }
+  /** 모듈이 준 조각(kd.extra · EXT.apprExtra)을 HTML 글 그대로 가른다 — apprCard 와 같은 규칙으로 판정 상자 · 단추 줄. */
+  function ibExt(html) {
+    var ext = String(html || ''), ai = ext.indexOf('<div class="aext"');
+    var brief = ai > 0 ? ext.slice(0, ai) : ai < 0 ? ext : '', tail = ai >= 0 ? ext.slice(ai) : '';
+    if (brief && brief.indexOf('<div class="abrief') !== 0) { tail = brief + tail; brief = ''; }
+    var cm = /<button class="vchip"[^>]*>[\s\S]*?<\/button>/.exec(tail), chip = cm ? cm[0] : '';
+    var pm = /<button type="button" class="prb[ "][^>]*>[\s\S]*?<\/button>/.exec(tail), prb = pm ? pm[0] : '';
+    var pieces = [], re = /<span class="st (bad|warn|ok|dim)">([\s\S]*?)<\/span>/g, m;
+    while (chip && (m = re.exec(chip))) pieces.push({ lvl: m[1] === 'dim' ? 'info' : m[1], html: m[2] });
+    var om = /<span class="dim"[^>]*>([\s\S]*?)<\/span>/.exec(tail);
+    var inner = tail.replace(/^<div class="aext"[^>]*>/, ''), ci = inner.lastIndexOf('</div>');
+    if (tail && ci >= 0) inner = inner.slice(0, ci) + inner.slice(ci + 6);
+    var rest = inner;
+    if (chip) rest = rest.replace(chip, '');
+    if (prb) rest = rest.replace(prb, '');
+    rest = rest.replace(/<span style="flex:1"><\/span>/g, '');
+    return {
+      brief: brief, chip: chip, chipTag: chip ? /^<button[^>]*>/.exec(chip)[0] : '', pieces: pieces,
+      prb: prb, prbTag: prb ? /^<button[^>]*>/.exec(prb)[0] : '', rest: rest,
+      lvl: pieces.length ? pieces[0].lvl : '', lvlText: pieces.length ? pieces[0].html : '',
+      load: /<div class="abrief[^>]*>[\s\S]*?검증 결과를 불러오는 중/.test(brief),
+      old: om ? om[1].replace(/<[^>]*>/g, '') : ''
+    };
+  }
+  /** 표 딱지 — 모듈 검증 딱지의 여는 태그(누름 · title 그대로) + 가장 무거운 조각 하나 + 「외 N」 + 숨은 전체 글. */
+  function ibChip(E) {
+    E = E || {};
+    if (E.chip && (E.pieces || []).length) {
+      var p = E.pieces[0], cls = p.lvl === 'info' ? 'dim' : p.lvl;
+      return E.chipTag + '<span class="vsumc ibvs"><span class="st ' + cls + '">' + p.html + '</span>' +
+        (E.pieces.length > 1 ? '<span class="ibvx">외 ' + n0(E.pieces.length - 1) + '</span>' : '') +
+        '<span class="sr">검증 ' + E.pieces.map(function (x) { return x.html; }).join(' · ') + '</span></span></button>';
+    }
+    if (E.chip) return E.chip;            // 조각 없는 딱지(모듈 꼴이 바뀜) — 누름은 남긴다
+    if (E.old) return '<span class="ibvold" title="' + String(E.old).replace(/"/g, '&quot;') + '">—</span>';
+    return '';
+  }
+  /** 금액 칸 둘째 줄 — 운행일지 「업무 N건」(옛 문서 「운행 N건」) · 개인경비 「영수증 N건」 · 법인카드 「내역 N건」. 수가 없으면 요약 글에서 금액을 뺀 앞 글. */
+  function ibCnt(a, kind, sumLine) {
+    var s = (a && a.snapshot) || {}, v = function (x) { return x != null && x !== '' && isFinite(Number(x)); };
+    if (!kind && v(s.biz_trips)) return '업무 ' + n0(s.biz_trips) + '건';
+    if (!kind && v(s.trips)) return '운행 ' + n0(s.trips) + '건';
+    if (kind === 'expense' && v(s.n)) return '영수증 ' + n0(s.n) + '건';
+    if (kind === 'card' && v(s.n)) return '내역 ' + n0(s.n) + '건';
+    var p = String(sumLine || '').split(' · ');
+    return p.slice(0, -1).join(' · ');
+  }
+  /** 기간 칸 — t 짧은 이름(지금 보는 해와 다르면 해까지) · long 긴 이름(title) · sub 둘째 줄(날짜 범위 / 법인카드 꼬리). */
+  function ibPer(a) {
+    a = a || {};
+    var k = kindOf(a), kd = kindDef(k), p = parseCyc(a.cycle);
+    var t = p && CYC && p.y === CYC.y ? keyShort(a.cycle) : keyName(a.cycle);
+    var long = kd && typeof kd.cycLabel === 'function' ? kd.cycLabel(a) : keyName(a.cycle) + ' (' + keySpan('driving', a.cycle) + ')';
+    var sub = '';
+    if (kd && typeof kd.docShort === 'function') sub = String(kd.docShort(a) || '').split(' · ').slice(1).join(' · ').replace(/^카드 끝 /, '');
+    if (!sub) sub = keySpan(k || 'driving', a.cycle);
+    return { t: t, long: long, sub: sub };
+  }
+  /** 온 화면 문서 칸 자판 맞춤 — 글을 적는 중이고 자판이 화면을 120px 넘게 가리면 보이는 화면에 맞춘다(아래 줄 숨김). 아니면 null(되돌림). */
+  function ibVvFit(o) {
+    o = o || {};
+    if (!o.typing || !(o.innerH - o.vvH > 120)) return null;
+    var top = Math.max(o.vvTop, o.bar);
+    return { top: top, height: o.vvTop + o.vvH - top, foot: false };
+  }
+
+  /* ── 결재함 A안 — 목록 PC(표 · 거르기 줄 · 빈 줄 · 다른 갈래 줄 · 출력 짧은 딱지 · 받기 전 뼈대) ──
+     판단(갈래 나누기 · 거르기 · 80건/20건 · 검증 요약 묻기 · 내 차례 차례)은 옛 viewInbox 그대로 옮긴다. 줄 높이 · 칸 폭은 ibCss 의 수치로만 —
+     자료로 폭이 바뀌는 조각이 없어서(칩 숫자 고정 폭 · 「조건 초기화」 자리 늘 · 빈 줄 한 줄 자리) 자료가 바뀌어도 거르기 줄 · 아래 줄이 안 움직인다. */
+  /** 다른 갈래 줄 — 결재함에 머무는 동안 한 번 그린 갈래는 지우지 않는다(그 갈래 건이 0 이 돼도). 갈래를 바꾸거나 결재함을 나가면 처음부터. */
+  var IB_SW = { mode: '', keep: {} };
+  /** 확장 이음매 C — 출력 기록 모듈(C.prints)은 C 가 만들어진 뒤에 붙으므로 그릴 때 늦게 읽는다. */
+  var IB_C = null;
+  function ibSwLines(SP) {
+    if (IB_SW.mode !== SP.mode) IB_SW = { mode: SP.mode, keep: {} };
+    SP.other.forEach(function (o) { IB_SW.keep[o.mode] = 1; });
+    return ['d', 'x', 'c'].filter(function (m) { return m !== SP.mode && IB_SW.keep[m] && MODE_NAME[m]; }).map(function (m) {
+      var o = SP.other.filter(function (x) { return x.mode === m; })[0] || { mode: m, turn: 0 }, oName = MODE_NAME[m];
+      return '<button type="button" class="ibswitch' + (o.turn ? ' hot' : '') + '" data-inboxmode="' + m + '">' +
+        ic(MODE_ICO[m], 15) + '<span>' + (o.turn
+          ? oName + ' 결재 <b>' + n0(o.turn) + '건</b>은 ' + oName + ' 결재함에서'
+          : oName + ' 결재 문서는 ' + oName + ' 결재함에서') + '</span>' + ic('chev', 14) + '</button>';
+    }).join('');
+  }
+  /** 거르기 줄 — 칩 다섯(0건은 disabled · 「전체」는 늘 켬) · 기간 둘 · 이름 · 상신일 · 「조건 초기화」(늘 자리, 안 걸렀으면 숨김). o.sk = 받기 전 뼈대(칸 모두 disabled · 숫자 빈칸). */
+  function ibToolbar(base, st, o) {
+    o = o || {};
+    var sk = !!o.sk, dis = sk ? ' disabled' : '';
+    var cnt = function (k) { return base.filter(function (a) { return a.status === k; }).length; };
+    // 고른 칸만 굵어져도 폭이 같게 — 굵은 글 폭을 숨은 줄로 잡아 둔다(조건 초기화 · 다음 칸이 1px 도 안 밀리게)
+    var sg = function (t) { return '<span class="ibsg" data-t="' + esc(t) + '">' + esc(t) + '</span>'; };
+    var chips = '<div class="seg ibchips">' +
+      [['all', '전체', base.length], ['submitted', '결재 중', cnt('submitted')], ['approved', '완료', cnt('approved')],
+        ['rejected', '반려', cnt('rejected')], ['withdrawn', '회수', cnt('withdrawn')]].map(function (c) {
+        var on = st === c[0], off = sk || (c[0] !== 'all' && !c[2]);
+        return '<button type="button" class="' + (on ? 'on' : '') + '" aria-pressed="' + (on ? 'true' : 'false') + '" data-inboxf="' + c[0] + '"' + (off ? ' disabled' : '') + '>' + sg(c[1]) +
+          ' <span class="c">' + (sk ? '' : n0(c[2])) + '</span></button>';
+      }).join('') + '</div>';
+    var filtered = !sk && !!(INBOX_ALLCYC || INBOX_Q || INBOX_D1 || INBOX_D2);
+    return '<div class="ibtb" role="group" aria-label="그 밖의 건 걸러 보기"><span class="ibtbl">그 밖의 건</span>' + chips +
+      '<div class="bar ibflt">' +
+        '<div class="seg" role="group" aria-label="기간">' +
+          '<button type="button" class="' + (!INBOX_ALLCYC ? 'on' : '') + '" aria-pressed="' + (!INBOX_ALLCYC) + '" data-ibcyc="0"' + dis + '>' + sg(cycleName(CYC)) + '</button>' +
+          '<button type="button" class="' + (INBOX_ALLCYC ? 'on' : '') + '" aria-pressed="' + (!!INBOX_ALLCYC) + '" data-ibcyc="1"' + dis + '>' + sg('전체 기간') + '</button></div>' +
+        '<label class="field">' + ic('search', 14) +
+          '<input id="ibQ" data-fk="ibQ" aria-label="상신자 이름" placeholder="상신자 이름" value="' + esc(INBOX_Q) + '"' + dis + '></label>' +
+        '<label class="field ibdate"><span class="dim">상신일</span>' +
+          '<input type="date" id="ibD1" aria-label="상신일 시작" value="' + esc(INBOX_D1) + '"' + dis + '>' +
+          '<span class="dim">~</span><input type="date" id="ibD2" aria-label="상신일 끝" value="' + esc(INBOX_D2) + '"' + dis + '></label>' +
+        '<button type="button" class="btn sm ibrs' + (filtered ? '' : ' off') + '" data-ibreset' + (filtered ? '' : ' tabindex="-1" aria-hidden="true"') + dis + '>' +
+          ic('close', 12) + '조건 초기화</button>' +
+      '</div></div>';
+  }
+  var IB_COLS = '<colgroup><col class="c-who"><col class="c-per"><col class="c-amt"><col class="c-prog"><col class="c-st"><col class="c-vf"></colgroup>';
+  /** 표 하나(내 차례 상자 · 그 밖의 건 상자) — 묶음마다 tbody. head 거짓이면 머리 줄은 화면에서만 숨김(읽어 주기에는 남김). */
+  function ibTable(groups, o) {
+    o = o || {};
+    var th = function (cls, t) { return '<th scope="col" class="' + cls + '">' + t + '</th>'; };
+    var h = '<div class="ibl ' + (o.cls || '') + (o.box ? ' ' + o.box : '') + '"><table class="ibt">' + IB_COLS +
+      '<thead' + (o.head ? '' : ' class="ibsrh"') + '><tr>' + th('ibc-who', '상신자') + th('ibc-per', o.kind === 'card' ? '기간 · 카드' : '기간') +
+      th('ibc-amt n', '금액') + th('ibc-prog', '결재 진행') + th('ibc-st', '상태') + th('ibc-vf', '검증') + '</tr></thead>';
+    (groups || []).forEach(function (g) {
+      var turn = g.key === 'turn' || g.key === 'ndturn';
+      h += '<tbody' + (turn ? ' class="ibturn"' : '') + ' data-ibg="' + g.key + '"' + (g.busy ? ' aria-busy="true"' : '') + '>' +
+        '<tr class="ibg' + (g.note ? ' note' : '') + '" data-ibg="' + g.key + '"><th colspan="6" scope="rowgroup">' +
+          '<span class="ibgt">' + esc(g.title) + '</span><span class="cnt">' + esc(g.cnt || '') + '</span>' +
+          '<span class="ibgs">' + esc(g.sub || '') + '</span>' + (g.note ? '<span class="ibgn">' + esc(g.note) + '</span>' : '') + '</th></tr>' +
+        (g.rows ? g.rows : '<tr class="ibempty"><td colspan="6">' + (g.empty || '') + '</td></tr>') +
+        (g.foot ? '<tr class="ibfh"><td colspan="6"><span>' + esc(g.foot) + '</span></td></tr>' : '') +
+        '</tbody>';
+    });
+    return h + '</table></div>';
+  }
+  /** 빈 줄 글(이미 esc 한 조각) — 첫 줄 · 둘째 줄. */
+  function ibEmpty(t, d) { return '<span class="t">' + esc(t) + '</span>' + (d ? '<span class="d">' + esc(d) + '</span>' : ''); }
+  /** 문서 줄 하나 — DOM 약속(inbox1201 plan)대로. 값은 모두 esc, 모듈 조각(검증 딱지 · 출력 딱지)은 HTML 글 그대로. */
+  function ibRow(a, o) {
+    o = o || {};
+    var kind = kindOf(a), kd = kindDef(kind), me = myName(), akey = (kind || 'd') + ':' + a.id;
+    var E = ibExt(kd ? (kd.extra ? kd.extra(a) : '') : (EXT.apprExtra ? EXT.apprExtra(a) : ''));
+    var labels = boxLabels(a, true), S = ibState(a, me), P = ibPer(a), sn = a.snapshot || {};
+    // 문서 주인 — 법인차 문서는 이름 = 제출자, 법인차 이름은 따로(PC 「 · 법인차 이름」이 먼저 줄어듦 · 폰 「법인차」 딱지)
+    var nm = ownerName(a), lab = ownerLabel(a), car = '';
+    if (window.Filer && window.Filer.of(a) && String(lab).indexOf(nm + ' · ') === 0) car = String(lab).slice(nm.length + 3);
+    var p = ownerPath(a) || {}, dept = p.unit || p.team || p.div || '', deptT = [p.team, p.unit].filter(Boolean).join(' · ');
+    var ibm = kind === 'card' ? ic('card', 12) + '<span class="sr">카드 끝 </span>' + esc(P.sub) : a.cycle !== CYCKEY() ? esc(P.t) : esc(dept);
+    // 「의견 N」 — 의견 표를 읽었으면 data-cmtn(0줄이면 숨김 — 남이 쓰면 cmtPaint 가 숫자 · 숨김만 바꾼다), 옛 서버면 상신 · 결재 의견이 있을 때만(apvSlot 규칙)
+    var cm = cmtOn(), ckey = (kind || 'd') + ':' + a.id, nOps = cm ? cmtRowsKey(ckey).length : apprOpinions(a).length, tip = '줄을 누르면 의견이 보여요';
+    var ops = cm ? '<span class="apvopn" data-cmtn="' + esc(ckey) + '"' + (nOps ? '' : ' hidden') + ' title="' + tip + '">의견 ' + n0(nOps) + '</span>'
+      : nOps ? '<span class="apvopn" title="' + tip + '">의견 ' + n0(nOps) + '</span>' : '';
+    var sq = ibBoxes(a, labels, me).map(function (b) { return '<i class="sq ' + b.st + '"></i>'; }).join('');
+    var vm = E.pieces.length ? '<span class="ibvm ' + E.lvl + '">' + E.pieces[0].html + (E.pieces.length > 1 ? ' 외 ' + n0(E.pieces.length - 1) : '') + '</span>' : '<span class="ibvm"></span>';
+    var cnt = ibCnt(a, kind, kd && kd.sumLine ? kd.sumLine(a) : '');
+    return '<tr class="ibrow' + (o.turn ? ' turn' : '') + (o.lead ? ' lead' : '') + (o.on ? ' on' : '') + '" data-akey="' + esc(akey) + '" data-kind="' + esc(kind) + '">' +
+      '<td class="ibc-who"><button type="button" class="ibopen" data-ibopen="' + esc(akey) + '" aria-controls="ibDoc" aria-expanded="' + (o.on ? 'true' : 'false') + '" title="' + esc(lab) + '" aria-label="' + esc(lab) + '">' +
+        '<b class="ibnm">' + esc(nm) + '</b>' + (car ? '<span class="ibcar"> · ' + esc(car) + '</span><span class="ibtag">법인차</span>' : '') + '</button>' +
+        '<span class="ib2"><span class="ibdept"' + (deptT ? ' title="' + esc(deptT) + '"' : '') + '>' + esc(dept) + '</span><span class="ibm">' + ibm + '</span>' +
+        '<span class="ibcm">' + ops + '</span></span></td>' +
+      '<td class="ibc-per" title="' + esc(P.long) + '"><span class="ib1 ibper"><span>' + esc(P.t) + '</span></span><span class="ib2 ibpers">' + esc(P.sub) + '</span></td>' +
+      '<td class="ibc-amt n"><b class="ib1 ibamt">' + (sn.cost == null ? '—' : esc(won(sn.cost))) + '</b><span class="ib2 ibcnt"' +
+        (!kind && sn.trips != null ? ' title="' + esc(snapTrips(sn)) + '"' : '') + '>' + esc(cnt) + '</span></td>' +
+      '<td class="ibc-prog"><span class="ib1 ibsq" aria-hidden="true">' + sq + '</span><span class="sr">' + esc(ibSr(a, labels, me)) + '</span>' +
+        '<span class="ib2 ibwho2">' + esc(ibTurnText(a, me)) + '</span></td>' +
+      '<td class="ibc-st"><span class="ib1 st ibst' + (S.cls ? ' ' + S.cls : '') + '"><span>' + esc(S.t) + '</span></span>' +
+        '<span class="ib2 ibst2">' + ibPrint(kind || 'driving', a, E) + '</span>' + vm + '</td>' +
+      '<td class="ibc-vf">' + ibChip(E) + '</td></tr>';
+  }
+  /** 상태 칸 둘째 줄 — 결재 완료가 아니면 「12.10 상신」. 결재 완료면 출력 짧은 딱지(모듈 딱지 여는 태그 그대로 + 짧은 글) ·
+   *  출력 요약을 받는 중이면 빈 글(자리는 그대로 — 「완료」로 그렸다가 바뀌지 않게) · 못 보면(실패 · 딱지 숨김) 「12.11 완료」. */
+  function ibPrint(kindName, a, E) {
+    var at = function (iso) { var t = iso ? Date.parse(iso) : NaN; return isFinite(t) ? md(t) : ''; };
+    if (!a || a.status !== 'approved') { var s0 = at(a && a.submitted_at); return s0 ? esc(s0 + ' 상신') : ''; }
+    var PR = IB_C && IB_C.prints, s = PR && PR.stat ? PR.stat(kindName, a.id) : null;
+    // 받는 중(undefined)과 못 받음을 가른다 — 요약을 못 받으면 모듈이 1분 동안 「출력 안 한 것만」 단추까지 숨긴다(onlyBtn 이 빈 글)
+    if (s === undefined && PR.onlyBtn && !PR.onlyBtn(kindName)) s = null;
+    if (s === undefined) return '';
+    if (s && typeof s === 'object' && E && E.prbTag) {
+      return E.prbTag.replace('class="prb', 'class="ibpr prb') + (s.n ? '출력 ' + n0(s.n) + '회 · ' + esc(at(s.last_at)) : '미출력') + '</button>';
+    }
+    var c = at(a.closed_at);
+    return c ? esc(c + ' 완료') : '';
+  }
+  /** 뼈대 줄 n 개 — 읽어 주는 글은 첫 줄에(tbody 에 aria-busy — navHold 가 그대로 맡아 둔다). */
+  function ibSkel(n) {
+    var h = '';
+    for (var i = 0; i < n; i++) {
+      h += '<tr class="ibsk"><td>' + (i ? '' : '<span class="sr" role="status">검증 결과를 받는 중…</span>') +
+        '<span class="sk" style="width:' + (52 + (i * 17) % 30) + '%"></span><span class="sk s2" style="width:38%"></span></td>' +
+        '<td><span class="sk" style="width:70%"></span><span class="sk s2" style="width:56%"></span></td>' +
+        '<td><span class="sk" style="width:80%;margin-left:auto"></span><span class="sk s2" style="width:48%;margin-left:auto"></span></td>' +
+        '<td><span class="sk" style="width:62%"></span><span class="sk s2" style="width:54%"></span></td>' +
+        '<td><span class="sk" style="width:46%"></span><span class="sk s2" style="width:40%"></span></td>' +
+        '<td><span class="sk" style="width:58%"></span></td></tr>';
+    }
+    return h;
+  }
+  /** 받기 전(LOADED 아님) — 머리 + (거르기 줄을 그릴 사람이면 같은 마크업 · 칸 disabled) + 목록 상자(머리 줄 + 뼈대 줄 6). 한 번도 못 받은 첫 진입은 거르기 줄 없이. */
+  function ibSkelView() {
+    var SP = null;
+    try { SP = inboxSplit(); } catch (e) { SP = null; }
+    var mode = SP ? SP.mode : 'd', title = SP && SP.split ? MODE_NAME[SP.mode] + ' 결재함' : '결재함';
+    var bar = !!SP && allAppr().length > 0 && (SP.others.length > 0 || isApproverMe());
+    // 고른 문서가 있으면 옛 문서 칸 노드를 그대로 다시 끼운다(afterPaint — 다시 받는 동안 문서 칸이 사라지지 않게). 여기서는 그 자리만
+    var old = INBOX_SEL ? $('ibDoc') : null;
+    IB_HOLD = old && old.getAttribute('data-dkey') ? old : null;
+    return head(title, '&nbsp;') +
+      '<div class="ibwrap' + (IB_HOLD ? ' has-doc' : '') + '" data-ibmode="' + esc(mode) + '" style="--ibper:' + (mode === 'c' ? 140 : 112) + 'px">' +
+      (bar ? ibToolbar([], INBOX_F, { sk: true }) : '') +
+      '<div class="ibl ibl-sk"><table class="ibt">' + IB_COLS + '<thead><tr><th scope="col" class="ibc-who">상신자</th><th scope="col" class="ibc-per">' +
+        (mode === 'c' ? '기간 · 카드' : '기간') + '</th><th scope="col" class="ibc-amt n">금액</th><th scope="col" class="ibc-prog">결재 진행</th>' +
+        '<th scope="col" class="ibc-st">상태</th><th scope="col" class="ibc-vf">검증</th></tr></thead>' +
+        '<tbody aria-busy="true">' + ibSkel(6) + '</tbody></table></div>' +
+      (IB_HOLD ? '<section class="ibdoc" id="ibDoc" data-hold aria-label="고른 문서"></section>' : '') + '</div>';
+  }
+  /** 결재함(A안) — 판단은 옛 viewInbox 그대로, 그림만 표. */
+  function viewInboxA() {
+    ibCss();
+    if (!LOADED) return ibSkelView();
+    var SP = inboxSplit(), mine = SP.mine, others = SP.others;
+    var st = INBOX_F, cyk = CYCKEY(), q = INBOX_Q.replace(/\s+/g, '');
+    var dayOf = function (a) { var t = Date.parse(a.submitted_at || ''); return isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ''; };
+    var base = others.filter(function (a) {
+      if (!INBOX_ALLCYC && a.cycle !== cyk && (kindOf(a) || 'd') + ':' + a.id !== INBOX_JUST) return false;
+      if (q && String(ownerLabel(a) || '').replace(/\s+/g, '').indexOf(q) < 0) return false;
+      var d = dayOf(a);
+      if (INBOX_D1 && (!d || d < INBOX_D1)) return false;
+      if (INBOX_D2 && (!d || d > INBOX_D2)) return false;
+      return true;
+    });
+    // 고른 상태 칩이 0건이 되면 「전체」로 푼다(옛 결재함과 같은 규칙 — 그 칩은 이제 disabled 라 다시 못 고른다)
+    if (st !== 'all' && !base.some(function (a) { return a.status === st; })) st = INBOX_F = 'all';
+    var shown = base.filter(function (a) { return st === 'all' || a.status === st; });
+    var CAP = 80;
+    var vis = mine.concat(shown.slice(0, CAP), SP.ndMine, SP.ndOthers.slice(0, 20));
+    if (EXT.wantSummaries) EXT.wantSummaries(vis.filter(function (a) { return !kindOf(a); }).map(function (a) { return a.id; }));
+    Object.keys(EXT.kinds).forEach(function (k) {
+      var kd = EXT.kinds[k];
+      if (kd.wantSummaries) kd.wantSummaries(vis.filter(function (a) { return kindOf(a) === k; }).map(function (a) { return a.id; }));
+    });
+    var nTurn = mine.length + SP.ndMine.length;
+    var waitOut = function (l) { return APPR_AWAIT ? l.filter(function (a) { return !apprLoading(a); }) : l; };
+    INBOX_ORDER = [];
+    [mine, SP.ndMine].forEach(function (l) { turnOrder(waitOut(l)).forEach(function (k) { if (INBOX_ORDER.indexOf(k) < 0) INBOX_ORDER.push(k); }); });
+    var h = head(SP.split ? MODE_NAME[SP.mode] + ' 결재함' : '결재함', nTurn ? '내 차례 ' + nTurn + '건' : '내 차례인 건이 없어요');
+    h += ibSwLines(SP);
+    var kindN = SP.mode === 'c' ? 'card' : SP.mode === 'x' ? 'expense' : '';
+    var akey = function (a) { return (kindOf(a) || 'd') + ':' + a.id; };
+    var selK = INBOX_SEL && ibFind(INBOX_SEL) ? INBOX_SEL : '';          // 고른 문서(문서 칸) — 그 줄 .on
+    // 내 차례 묶음 — 확인 필요 → 이상 없음(turnOrder 차례). 검증 요약을 받는 중이면(조용히 다시 그리는 중이 아니면) 문서 수만큼 뼈대 줄
+    var turnGroup = function (list, key, title, note) {
+      var l = waitOut(list), busy = l.some(function (a) { return apprLoading(a); });
+      var g = { key: key, title: title, cnt: n0(list.length) + '건', sub: '', note: note || '', rows: '', busy: busy };
+      if (busy) { g.rows = ibSkel(list.length); return g; }
+      var ok = 0, byKey = {};
+      l.forEach(function (a) { byKey[akey(a)] = a; if (apprLevel(a) === 'ok') ok++; });
+      if (key === 'turn') g.sub = '확인 필요 ' + n0(l.length - ok) + ' · 이상 없음 ' + n0(ok);
+      g.rows = turnOrder(l).map(function (k) { return byKey[k] ? ibRow(byKey[k], { turn: true, lead: INBOX_ORDER[0] === k, on: selK === k }) : ''; }).join('');
+      if (!g.rows) g.empty = ibEmpty('결재할 문서가 없어요.', '다른 분 차례이거나 아직 상신 전이에요.');
+      return g;
+    };
+    var tg = [], rg = [];
+    if (mine.length || isApproverMe()) tg.push(turnGroup(mine, 'turn', '내 차례'));
+    if (SP.ndMine.length) tg.push(turnGroup(SP.ndMine, 'ndturn', '운행일지 결재 — 내 차례', '운행일지를 쓰지 않아도, 결재선에 든 운행일지는 여기서 결재해요.'));
+    var bar = others.length > 0 || isApproverMe();
+    if (bar) {
+      rg.push({ key: 'rest', title: '그 밖의 건', cnt: n0(shown.length) + '건', sub: '',
+        rows: shown.slice(0, CAP).map(function (a) { return ibRow(a, { on: selK === akey(a) }); }).join(''),
+        empty: ibEmpty('해당하는 건이 없어요.', !INBOX_ALLCYC ? '다른 달 문서는 ‘전체 기간’을 눌러 보세요.' : ''),
+        foot: shown.length > CAP ? '최근 ' + CAP + '건만 보여요. 상태로 좁혀 보세요(전체 ' + n0(shown.length) + '건).' : '' });
+    }
+    if (SP.ndOthers.length) {
+      rg.push({ key: 'ndrest', title: '운행일지 결재 기록', cnt: n0(SP.ndOthers.length) + '건', sub: '',
+        rows: SP.ndOthers.slice(0, 20).map(function (a) { return ibRow(a, { on: selK === akey(a) }); }).join(''), foot: SP.ndOthers.length > 20 ? '최근 20건만 보여요.' : '' });
+    }
+    if (!tg.length && !rg.length && !bar) return h;          // 결재선에 든 적 없고 문서도 없는 사람 — 머리 글만(지금처럼)
+    var both = tg.length && rg.length;
+    h += '<div class="ibwrap' + (selK ? ' has-doc' : '') + '" data-ibmode="' + esc(SP.mode) + '" style="--ibper:' + (SP.mode === 'c' ? 140 : 112) + 'px">' +
+      (bar ? ibToolbar(base, st) : '') +
+      (tg.length ? ibTable(tg, { cls: 'ibl-turn', box: both ? 'ibl-top' : '', head: true, kind: kindN }) : '') +
+      (rg.length ? ibTable(rg, { cls: 'ibl-rest', box: both ? 'ibl-bot' : '', head: !tg.length, kind: kindN }) : '') +
+      ibDocWrap() + '</div>';
+    return h;
+  }
+
+  /* ── 결재함 A안 — 문서 칸(PC: 1280~1799 는 표 오른쪽 세 칸 위에 겹쳐, 1800 이상은 표 옆 칸) ──
+     여닫기는 화면 전체를 다시 그리지 않는다(문서 칸만 바꿔 끼우고 줄에 표시 — ibPaintSel). 결재는 지금 확인 창 그대로(문서 칸 단추 = 보통 data-appr 단추).
+     문서 칸은 표 높이에 영향을 주지 않는다 — #ibDoc 은 격자 둘째 칸 · 둘째~셋째 줄에 걸치고, 안 .ibdin 이 absolute(inset 0)라 칸 높이에 셈되지 않는다.
+     그 안 .ibdbox 가 sticky 로 화면에 붙고 높이는 ibFit 이 화면에 맞춘다. 누름 층: #ibDoc · .ibdin 은 누름을 지나 보내고 .ibdbox 만 받는다. */
+  /** 고른 문서(종류:번호) — '' = 없음. */
+  var INBOX_SEL = '';
+  /** 받기 전 뼈대로 다시 그릴 때 그대로 다시 끼울 옛 문서 칸 노드(ibSkelView 가 잡고 afterPaint 가 끼운다). */
+  var IB_HOLD = null;
+  function ibKeyOf(a) { return (kindOf(a) || 'd') + ':' + a.id; }
+  /** 열쇠 → 결재 줄. 지금 결재함에 나오는 문서(거르기 · 80건 자르기 전)일 때만, 아니면 null. */
+  function ibFind(key) {
+    if (!key) return null;
+    var SP = null;
+    try { SP = inboxSplit(); } catch (e) { return null; }
+    return SP.mine.concat(SP.others, SP.ndMine, SP.ndOthers).filter(function (a) { return ibKeyOf(a) === key; })[0] || null;
+  }
+  /** 문서 칸 안 — 머리 · 본문 · 아래 줄 · 보여 주는 자료의 해시(sig) · 받는 중(load). 값은 모두 esc, 모듈 조각은 HTML 글 그대로. 단추 조건은 apprCard 와 같다. */
+  function ibDocHtml(a) {
+    var kind = kindOf(a), kd = kindDef(kind), me = myName(), akey = ibKeyOf(a);
+    var ext = kd ? (kd.extra ? kd.extra(a) : '') : (EXT.apprExtra ? EXT.apprExtra(a) : '');
+    var E = ibExt(ext), labels = boxLabels(a, true), S = ibState(a, me), P = ibPer(a), st = apprStatusText(a), sn = a.snapshot || {};
+    var kattr = kind ? ' data-kind="' + esc(kind) + '"' : '';
+    var canAct = inbox().indexOf(a) >= 0, recall = canRecall(a), reopen = canReopen(a);
+    var canFix = a.username === me && (a.status === 'rejected' || a.status === 'withdrawn');
+    if (canFix && kd && typeof kd.canFix === 'function') canFix = !!kd.canFix(a);
+    else if (canFix) { var latest = kd ? (kd.mine ? kd.mine(a.cycle) : null) : apprOf(me, a.cycle); canFix = !latest || latest.id === a.id; }
+    var canWithdraw = a.username === me && a.status === 'submitted' && !(a.steps || []).some(function (x) { return x.result; });
+    var lab = ownerLabel(a), p = ownerPath(a) || {}, dept = p.unit || p.team || p.div || '';
+    var line = ibLine(a, labels, me), turn = ibTurnText(a, me);
+    var head = '<div class="ibdh"><button type="button" class="ibback" data-ibclose aria-label="결재함 목록으로 돌아가기">← 결재함</button>' +
+      '<h2 class="ibdtitle" id="ibDocT" tabindex="-1" title="' + esc(lab) + '">' + esc(lab) + '</h2>' +
+      '<button type="button" class="ibx" data-ibclose aria-label="문서 닫기" title="문서 닫기">' + ic('close', 16) + '</button></div>';
+    // 숫자 셋 — 청구 금액 · 건수(운행일지 업무 운행 · 옛 문서 운행 · 개인경비 영수증 · 법인카드 카드 내역) · 상신
+    var v = function (x) { return x != null && x !== '' && isFinite(Number(x)); }, cnt = ['건수', '—'], cntT = '';
+    if (!kind && v(sn.biz_trips)) { cnt = ['업무 운행', n0(sn.biz_trips) + '건']; cntT = snapTrips(sn); }
+    else if (!kind && v(sn.trips)) { cnt = ['운행', n0(sn.trips) + '건']; cntT = snapTrips(sn); }
+    else if (kind === 'expense' && v(sn.n)) cnt = ['영수증', n0(sn.n) + '건'];
+    else if (kind === 'card' && v(sn.n)) cnt = ['카드 내역', n0(sn.n) + '건'];
+    var subT = a.submitted_at ? Date.parse(a.submitted_at) : NaN;
+    var dd = function (k, val, t) { return '<div><dt>' + esc(k) + '</dt><dd' + (t ? ' title="' + esc(t) + '"' : '') + '>' + esc(val) + '</dd></div>'; };
+    var lis = line.map(function (l) {
+      return '<li class="' + l.st + (l.mine ? ' mine' : '') + '"><i class="sq ' + l.st + '" aria-hidden="true"></i><span class="ibbox">' + esc(l.box) + '</span>' +
+        '<span class="ibnm" title="' + esc(l.name) + '">' + esc(l.name) + '</span><span class="ibnote">' + esc(l.note) + '</span></li>';
+    }).join('');
+    var body = '<div class="ibdmeta">' + dnJoin([dept].concat(dnParts(P.long)).filter(Boolean).map(esc)) + '</div>' +
+      // 상태 긴 글 — 반려 사유의 부른 이름은 파란 굵게(옛 카드 딱지 · 자세히와 같은 apprStatusHtml — 2026-12-01 의견 멘션 칩 · 그 밖에는 esc 글 그대로)
+      '<div class="ibdst' + (st.cls ? ' ' + esc(st.cls) : '') + '">' + apprStatusHtml(a, st.t) + '</div>' +
+      '<dl class="ibdsum">' + dd('청구 금액', sn.cost == null ? '—' : won(sn.cost)) + dd(cnt[0], cnt[1], cntT) + dd('상신', isFinite(subT) ? md(subT) : '—') + '</dl>' +
+      '<h3 class="ibsub">결재선</h3><ol class="ibline" aria-label="결재선">' + lis + '</ol>';
+    var load = !!E.load;
+    if (load) {
+      // 받는 동안 — 딱지 · 단추 · 판정 상자 · 의견 · 문서 보기 자리는 높이 고정 뼈대 한 덩이(받으면 한 번에 온다 — 위 조각 · 아래 줄은 안 움직인다)
+      body += '<div class="ibdsk" aria-busy="true"><span class="sr" role="status">검증 결과를 받는 중…</span>' +
+        '<span class="sk" style="width:46%"></span><span class="sk" style="width:100%;height:96px"></span><span class="sk" style="width:72%"></span></div>';
+    } else {
+      var rid = 'ibrc-' + akey.replace(':', '-'), tip = '다음 결재자가 결재하기 전이라 승인을 취소할 수 있어요.';
+      var acts = E.rest +
+        (recall ? '<button class="btn sm" data-appr="recall_reject" data-id="' + a.id + '"' + kattr + ' title="' + tip + '" aria-describedby="' + esc(rid) + '">승인 취소·반려</button>' +
+          '<span class="sr" id="' + esc(rid) + '">' + tip + '</span>' : '') +
+        (canFix ? '<button class="btn pri sm" data-fixgo="' + esc(kd ? (kd.mode || 'x') + '_month' : 'close') + '" data-fixcyc="' + esc(a.cycle) + '">수정 후 다시 상신 →</button>' : '') +
+        (reopen ? '<button class="btn sm" data-appr="reopen" data-id="' + a.id + '"' + kattr + '>정정 열기</button>' : '') +
+        (canWithdraw ? '<button class="btn sm" data-appr="withdraw" data-id="' + a.id + '"' + kattr + '>회수</button>' : '');
+      body += '<div class="ibdchips">' + E.chip + E.prb + '</div>' + (acts ? '<div class="ibdacts">' + acts + '</div>' : '') +
+        (E.brief ? '<h3 class="ibsub">검증 결과</h3>' + E.brief : '') + opinionsHtml(a) + apvIfPdf(kind, a, ext, { ops: false });
+    }
+    var foot = '';
+    if (canAct) {
+      var nk = inboxNextOf(akey), np = nk ? nk.split(':') : null, nb = np ? apprFind(+np[1], np[0] === 'd' ? '' : np[0]) : null;
+      var nt = nb ? '승인·반려하면 다음 문서(' + ownerLabel(nb) + ')가 바로 열려요' : '내 차례 마지막 문서예요', dis = load ? ' disabled' : '';
+      foot = '<div class="ibdf"><span class="ibnext" title="' + esc(nt) + '">' + esc(nt) + '</span>' +
+        '<button type="button" class="btn" data-appr="reject" data-id="' + a.id + '"' + kattr + dis + '>반려</button>' +
+        '<button type="button" class="btn' + (INBOX_ORDER[0] === akey ? ' pri' : '') + '" data-appr="approve" data-id="' + a.id + '"' + kattr + dis + '>승인</button></div>';
+    }
+    // 보여 주는 자료(의견 줄 · 문서 보기 펼침 · 아래 줄은 빼고 — 그 자리에서 바뀐다)
+    var sig = fnvText([akey, apvKey(kind, a), S.k, turn, line.map(function (l) { return l.st + '/' + l.name + '/' + l.note; }).join(','), st.t, ext,
+      [canAct, recall, reopen, canWithdraw, canFix, cmtOn()].map(Number).join('')].join('|'));
+    return { head: head, body: body, foot: foot, sig: String(sig), load: load };
+  }
+  /** 문서 칸 한 덩이 — 고른 문서가 없거나 못 찾으면 안내(1800 이상만 보인다). */
+  function ibDocWrap() {
+    var a = INBOX_SEL ? ibFind(INBOX_SEL) : null;
+    if (!a) return '<section class="ibdoc empty" id="ibDoc" aria-label="고른 문서"><div class="ibdin"><div class="ibdbox"><div class="ibdempty">' +
+      '<span class="t">문서를 골라 주세요</span><span class="d">왼쪽 목록에서 문서를 누르면 결재선, 검증 결과, 의견이 여기에 보여요.</span></div></div></div></section>';
+    var D = ibDocHtml(a);
+    return '<section class="ibdoc" id="ibDoc" data-dkey="' + esc(INBOX_SEL) + '" data-dsig="' + esc(D.sig) + '" aria-label="고른 문서"><div class="ibdin"><div class="ibdbox">' +
+      D.head + '<div class="ibdb" data-keep="ibdoc">' + D.body + '</div>' + D.foot + '</div></div></section>';
+  }
+  /** 줄 표시(.on · aria-expanded) · .has-doc · 문서 칸 바꿔 끼우기 · 미리보기 자리 · 높이 맞춤. 화면 전체는 다시 그리지 않는다. */
+  function ibPaintSel() {
+    var wrap = document.querySelector('#inner .ibwrap');
+    if (!wrap) return;
+    var a = INBOX_SEL ? ibFind(INBOX_SEL) : null, k = a ? INBOX_SEL : '';
+    Array.prototype.forEach.call(wrap.querySelectorAll('tr.ibrow'), function (tr) {
+      var on = tr.getAttribute('data-akey') === k, b = tr.querySelector('.ibopen');
+      if (tr.classList.contains('on') !== on) tr.classList.toggle('on', on);
+      if (b && b.getAttribute('aria-expanded') !== String(on)) b.setAttribute('aria-expanded', String(on));
+    });
+    wrap.classList.toggle('has-doc', !!a);
+    var old = $('ibDoc'), t = document.createElement('div');
+    t.innerHTML = ibDocWrap();
+    if (old) old.parentNode.replaceChild(t.firstChild, old); else wrap.appendChild(t.firstChild);
+    apvMount();
+    ibFit();
+    ibSync();
+  }
+  /** 줄을 열다 — how 'key'(Enter · Space)면 초점을 문서 칸 제목으로(마우스면 줄에 그대로). 화면 전체를 다시 그리지 않는다.
+   *  온 화면(1279 이하)이면 방문 기록에 우리 칸을 넣고(ibPush) 초점은 늘 문서 칸 제목으로. */
+  function ibOpen(key, how) {
+    INBOX_SEL = key || '';
+    ibPaintSel();
+    var a = ibFind(INBOX_SEL), kd = a ? kindDef(kindOf(a)) : null, want = a ? (kd ? kd.wantSummaries : EXT.wantSummaries) : null;
+    if (typeof want === 'function') { try { want([a.id]); } catch (e) { } }          // 그 문서 검증 요약(받았으면 모듈이 그냥 넘긴다)
+    var sheet = !!a && ibSheet();
+    if (sheet) ibPush(INBOX_SEL);
+    if (how === 'key' || sheet) { var t = $('ibDocT'); if (t) { try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } } }
+  }
+  /** 닫다 — 초점은 그 줄 단추로. 뒤로 가기(popstate)가 부른 것이 아니면 우리 칸부터 뺀다(ibBack). */
+  function ibClose(fromPop) {
+    var k = INBOX_SEL;
+    if (fromPop !== true) ibBack();
+    INBOX_SEL = '';
+    ibPaintSel();
+    ibSync();
+    var b = k ? document.querySelector('#inner tr.ibrow[data-akey="' + k + '"] .ibopen') : null;
+    if (b) { try { b.focus({ preventScroll: true }); } catch (e) { b.focus(); } }
+  }
+  /** 온 화면 문서 칸인가(1279 이하 — ibCss 가 fixed 로 둔다). */
+  function ibSheet() { var b = document.querySelector('#ibDoc .ibdbox'); return !!b && getComputedStyle(b).position === 'fixed'; }
+
+  /* ── 새로 받기(Task 6) — 결재함을 다시 그려도 보던 문서 칸은 그대로 · 다음 문서 · 알림으로 연 문서 · 고른 문서가 빠지면 닫기 ──
+     render 는 #inner 를 통째로 바꾼다. 바꾸기 전에 잡아 둔 옛 문서 칸을, 새 것이 같은 문서 · 같은 내용(data-dsig)이면 그 자리에 다시 끼운다 —
+     펼친 문서 보기 · 그림 · 적던 의견 · 초점이 그대로다(스크롤은 keepRestore 가 .ibdb data-keep 으로 되돌린다). 아래 줄(다음 문서 안내 · 빨간 승인)은 sig 밖이라 따로 바꾼다. */
+  /** 다음 문서 · 알림으로 문서 칸이 바뀐 때 — 그 뒤 600ms 는 아래 줄 결재 단추 누름을 막는다(누르던 자리에 다른 문서가 와 안 본 문서가 결재되지 않게).
+   *  IB_PD_AT 마지막 누름 시작 · IB_SWPEND 바뀌기를 기다림(바뀐 문서가 실제로 그려질 때 시각을 다시 잰다) · IB_TOP0 다른 문서가 열렸다(그린 뒤 .ibdb 맨 위로). */
+  var IB_SWITCH_AT = 0, IB_PD_AT = 0, IB_SWPEND = false, IB_TOP0 = false;
+  function ibAdopt(old, ae) {
+    IB_TOP0 = false;
+    var nw = $('ibDoc');
+    if (!nw) return;
+    var ok0 = old ? old.getAttribute('data-dkey') || '' : '', nk = nw.getAttribute('data-dkey') || '', hold = nw.hasAttribute('data-hold');
+    if (ok0 && (hold || (nk === ok0 && nw.getAttribute('data-dsig') === old.getAttribute('data-dsig')))) {
+      var f0 = old.querySelector('.ibdf'), f1 = hold ? null : nw.querySelector('.ibdf'), box = old.querySelector('.ibdbox');
+      nw.parentNode.replaceChild(old, nw);
+      old.removeAttribute('data-hold');
+      if (!hold && (f0 || f1)) {
+        var hid = !!f0 && f0.hidden, same = false;
+        if (f0 && f1) { f0.hidden = false; same = f0.outerHTML === f1.outerHTML; f0.hidden = hid; }
+        if (!same) {
+          // 아래 줄 단추에 초점이 있었으면 새 줄의 같은 단추로
+          var fa = f0 && ae && f0.contains(ae) && ae.getAttribute ? ae.getAttribute('data-appr') : null;
+          if (f1) { f1.hidden = hid; if (f0) f0.parentNode.replaceChild(f1, f0); else if (box) box.appendChild(f1); } else if (f0) f0.parentNode.removeChild(f0);
+          if (fa) { ae = null; var nb = f1 && f1.querySelector('[data-appr="' + fa + '"]'); if (nb) { try { nb.focus({ preventScroll: true }); } catch (e) { } } }
+        }
+      }
+      if (ae && ae.isConnected && document.activeElement !== ae) { try { ae.focus({ preventScroll: true }); } catch (e) { } }
+    } else {
+      if (ok0 && nk === ok0) { var a = ibFind(nk); if (a) ibAnnounce('보던 문서가 바뀌었어요. ' + apprStatusText(a).t); }
+      if (nk && nk !== ok0) {
+        IB_TOP0 = true;
+        if (IB_SWPEND && nk === INBOX_SEL) { IB_SWITCH_AT = Date.now(); IB_SWPEND = false; }
+      }
+    }
+    ibSync();
+  }
+  /** 고른 문서가 결재함에서 빠졌으면(회수 뒤 지움 · 나를 부른 의견이 지워짐 등) 문서 칸을 닫고 알린다 — 받는 중 · 적재 실패 화면에서는 보지 않는다(잠깐 빈 목록을 「빠졌다」로 보지 않게). */
+  function ibDrop() {
+    if (VIEW !== 'inbox' || !LOADED || LOADING || LOAD_ERR || !INBOX_SEL || ibFind(INBOX_SEL)) return;
+    ibBack();
+    INBOX_SEL = ''; IB_SWPEND = false;
+    toast('보던 문서가 결재함에서 빠져서 닫았어요.');
+  }
+  /** 화면 읽기 알림(눈에 안 보임) — body 끝 #ibLive(role=status). 같은 글도 다시 읽히게 비웠다가 다음 틱에 넣는다. */
+  function ibAnnounce(t) {
+    var el = $('ibLive');
+    if (!el) { el = document.createElement('div'); el.id = 'ibLive'; el.className = 'sr'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.textContent = '';
+    setTimeout(function () { el.textContent = t; }, 0);
+  }
+  // 아래 줄 결재 단추 누름 막기 — 다음 문서 · 알림으로 문서 칸이 바뀐 뒤 600ms 안, 또는 바뀌기 전에 누르기 시작한 것(손을 바뀐 뒤에 뗌).
+  //   자판(Enter · Space — detail 0)은 600ms 만 본다(누르기 시작 시각이 없어 바뀐 뒤 내내 막히지 않게). 모양은 바뀌지 않는다
+  document.addEventListener('pointerdown', function () { IB_PD_AT = Date.now(); }, true);
+  document.addEventListener('click', function (e) {
+    if (!IB_SWITCH_AT || !e.target || !e.target.closest || !e.target.closest('#ibDoc .ibdf [data-appr]')) return;
+    var now = Date.now();
+    if (now - IB_SWITCH_AT < 600 || (e.detail > 0 && IB_PD_AT < IB_SWITCH_AT)) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
+  /* ── 온 화면 문서 칸(1279 이하) — 뒤 막기 · 방문 기록 · 자판 ──
+     방문 기록 칸 { ibdoc: 1, k: '종류:번호', n: IB_NONCE } — 온 화면으로 열 때 한 칸 넣고(같은 주소라 hashchange 없음), 닫을 때 지금 칸이 우리 칸일 때만 back() 으로 뺀다.
+     모든 history 호출은 try/catch(웹킷은 짧은 시간에 많으면 SecurityError) — 실패하면 IB_HIST 를 바꾸지 않는다. */
+  /** 이 페이지를 읽을 때 한 번 만든 글 — 새로 고치기 전 · 다른 판 페이지가 남긴 칸을 가른다. */
+  var IB_NONCE = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  /** 읽을 때의 방문 기록 상태 — enter() 가 곧 null 로 지우므로 먼저 잡아 둔다(새로 고침 · 탭 되살리기 뒤 그 문서를 다시 연다). */
+  var IB_BOOT = null;
+  try { IB_BOOT = history.state && history.state.ibdoc === 1 && history.state.k ? { k: String(history.state.k) } : null; } catch (e) { IB_BOOT = null; }
+  /** 우리 칸이 기록에 있다고 보는가 · 우리가 뺀 popstate 를 기다리는 중 · 그 기다림 시계 · 빼는 동안 맡긴 넣기 · 결재함이 그려질 때 되살릴 열쇠 · 자판 맞춤 값 */
+  var IB_HIST = false, IB_BACKING = false, IB_BACK_T = 0, IB_PEND = '', IB_RESTORE = '', IB_VV = null;
+  function ibOurs(st) { return !!st && st.ibdoc === 1 && st.n === IB_NONCE; }
+  function ibHs() { try { return history.state; } catch (e) { return null; } }
+  /** 우리 칸을 넣는다(온 화면일 때만) — 지금 칸이 우리 칸이면 고쳐 쓴다(다음 문서 · 종). 빼는 중이면 끝난 뒤에. */
+  function ibPush(key) {
+    if (!key || !ibSheet()) return;
+    if (IB_BACKING) { IB_PEND = key; return; }
+    var st = { ibdoc: 1, k: key, n: IB_NONCE };
+    try {
+      if (ibOurs(ibHs())) history.replaceState(st, ''); else history.pushState(st, '');
+      IB_HIST = true;
+    } catch (e) { }
+  }
+  /** 우리 칸을 뺀다 — 지금 칸이 그 문서의 우리 칸이면 back()(800ms 안에 popstate 가 안 오면 풀고 맡긴 넣기를 한다), 아니면 그 자리에서 state 만 지운다. */
+  function ibBack() {
+    var st = ibHs();
+    if (ibOurs(st) && st.k === INBOX_SEL) {
+      IB_HIST = false; IB_BACKING = true;
+      clearTimeout(IB_BACK_T);
+      IB_BACK_T = setTimeout(function () {
+        if (!IB_BACKING) return;
+        IB_BACKING = false;
+        var p = IB_PEND; IB_PEND = '';
+        if (p && p === INBOX_SEL) ibPush(p);
+      }, 800);
+      try { history.back(); } catch (e) { IB_BACKING = false; clearTimeout(IB_BACK_T); }
+      return;
+    }
+    if (st && st.ibdoc) { try { history.replaceState(null, ''); IB_HIST = false; } catch (e) { } }
+  }
+  /** 뒤의 것 막기 — 온 화면이 열린 동안 머리띠 · 메뉴 · 문서 칸 밖 #inner 를 inert + aria-hidden(inert 가 없는 iOS 15.4 이하도 화면 읽기는 막힌다).
+   *  우리가 건 것만(data-ibinert) 푼다. <html> 에 ibsheet. */
+  function ibSync() {
+    var on = VIEW === 'inbox' && !!INBOX_SEL && ibSheet();
+    var de = document.documentElement, want = [];
+    if (de.classList.contains('ibsheet') !== on) de.classList.toggle('ibsheet', on);
+    if (on) {
+      var doc = $('ibDoc'), inner = $('inner');
+      want.push(document.querySelector('#app header.top'), $('nav'));
+      // 문서 칸에서 #inner 까지 올라가며 그 칸마다 다른 자식(.ibwrap 의 다른 자식 · #inner 의 다른 자식 — 다른 갈래 줄 포함)
+      for (var el = doc; el && el !== inner && el.parentNode && inner && inner.contains(el); el = el.parentNode) {
+        Array.prototype.forEach.call(el.parentNode.children, function (c) { if (c !== el) want.push(c); });
+      }
+    }
+    want = want.filter(Boolean);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ibinert]'), function (e) {
+      if (want.indexOf(e) >= 0) return;
+      e.removeAttribute('inert'); e.removeAttribute('aria-hidden'); e.removeAttribute('data-ibinert');
+    });
+    want.forEach(function (e) {
+      if (e.hasAttribute('data-ibinert')) return;
+      e.setAttribute('inert', ''); e.setAttribute('aria-hidden', 'true'); e.setAttribute('data-ibinert', '');
+    });
+  }
+  /** 자판 맞춤 — 문서 칸 안 글 칸에 초점이 있고 자판이 화면을 가리면(ibVvFit) .ibdbox 를 보이는 화면에 맞추고 아래 줄을 숨긴다. 아니면 되돌린다.
+   *  o = { vvTop, vvH } (진짜는 visualViewport, 시험은 C.ib.vv 가 가짜 값으로). 적는 칸 · 글자 수 · [등록]이 보이게 하는 스크롤은 .ibdb 안에서만. */
+  function ibVvApply(o) {
+    var box = document.querySelector('#ibDoc .ibdbox');
+    if (!box) { IB_VV = null; return; }
+    // 옆 칸(1280 이상 sticky)이면 높이는 ibFit 몫 — 건드리지 않는다(자판 맞춤을 걸어 둔 채 넓어졌으면 그것만 걷는다)
+    if (!ibSheet()) { if (IB_VV) { IB_VV = null; box.style.top = ''; var f1 = box.querySelector('.ibdf'); if (f1) f1.hidden = false; ibFit(); } return; }
+    var ae = cmtTextFocus(), doc = $('ibDoc');
+    var typing = !!ae && !!doc && doc.contains(ae) && VIEW === 'inbox';
+    var bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--verbar-h')) || 0;
+    var r = typing ? ibVvFit({ vvTop: +o.vvTop || 0, vvH: +o.vvH || 0, innerH: window.innerHeight, bar: bar, typing: true }) : null;
+    IB_VV = r ? { t: Math.round(r.top * 100) / 100 + 'px', h: Math.round(r.height * 100) / 100 + 'px' } : null;
+    var t = IB_VV ? IB_VV.t : '', h = IB_VV ? IB_VV.h : '', f = box.querySelector('.ibdf');
+    if (box.style.top !== t) box.style.top = t;
+    if (box.style.height !== h) box.style.height = h;
+    if (f && f.hidden !== !!r) f.hidden = !!r;
+    if (!r) return;
+    var db = box.querySelector('.ibdb'), fr = ae.closest('[data-cmt]') || ae.parentNode;
+    if (!db || !fr) return;
+    var top = ae.getBoundingClientRect().top, bot = ae.getBoundingClientRect().bottom;
+    Array.prototype.forEach.call(fr.querySelectorAll('.cmt-n,[data-cmtsend]'), function (x) { var xr = x.getBoundingClientRect(); if (xr.height) bot = Math.max(bot, xr.bottom); });
+    var dr = db.getBoundingClientRect();
+    if (bot > dr.bottom - 8 && top - (bot - dr.bottom + 8) >= dr.top) db.scrollTop += bot - dr.bottom + 8;
+    else if (top < dr.top || bot > dr.bottom) db.scrollTop += top - dr.top - 8;
+  }
+  function ibVv() { var vv = window.visualViewport; if (vv) ibVvApply({ vvTop: vv.offsetTop, vvH: vv.height }); else ibVvApply({ vvTop: 0, vvH: window.innerHeight }); }
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', ibVv); window.visualViewport.addEventListener('scroll', ibVv); }
+  // 초점이 들고 날 때 — focusout 동안은 아직 옛 칸이 활성이라 한 박자 뒤에
+  document.addEventListener('focusin', function () { if (INBOX_SEL) ibVv(); });
+  document.addEventListener('focusout', function () { if (INBOX_SEL || IB_VV) setTimeout(ibVv, 0); });
+  /** 결재함이 다시 그려진 뒤 — 되살릴 열쇠(뒤로 · 앞으로 가기로 우리 칸에 옴)가 있으면 그 문서를 연다. 못 찾으면 그 칸 state 를 지운다. */
+  function ibRestore() {
+    var rk = IB_RESTORE; IB_RESTORE = '';
+    if (!rk) return false;
+    if (ibFind(rk)) { INBOX_SEL = rk; return true; }
+    try { history.replaceState(null, ''); } catch (e) { }
+    IB_HIST = false;
+    return false;
+  }
+  window.addEventListener('popstate', function (e) {
+    var st = e.state;
+    // ① 우리가 뺀 것 — 끝(빼는 동안 맡긴 넣기를 한다)
+    if (IB_BACKING) {
+      IB_BACKING = false; clearTimeout(IB_BACK_T);
+      var p = IB_PEND; IB_PEND = '';
+      if (p && p === INBOX_SEL) ibPush(p);
+      return;
+    }
+    // ② writeHash 가 주소를 바꾸는 중(조각 이동 popstate) — 닫기가 아니다
+    if (HASH_LOCK) { IB_HIST = ibOurs(ibHs()); return; }
+    // ③ 새로 고치기 전 · 다른 판 페이지가 남긴 칸 — 평범한 칸으로
+    if (st && st.ibdoc && !ibOurs(st)) { try { history.replaceState(null, ''); } catch (er) { } st = null; }
+    // ④ 온 화면 문서 칸이 열린 채 우리 칸을 떠남 — 옆 창이 열려 있으면 창부터(적은 것이 있으면 지금처럼 묻는다) · 칸을 다시 넣는다, 아니면 문서 칸만 닫는다
+    if (IB_HIST && INBOX_SEL && ibSheet() && !ibOurs(st)) {
+      if ($('panel').classList.contains('open')) { IB_HIST = false; askClose(); ibPush(INBOX_SEL); return; }
+      IB_HIST = false; ibClose(true);
+      return;
+    }
+    // ⑤ 우리 칸에 다시 옴(앞으로 · 뒤로 — 「수정 후 다시 상신 →」으로 갔다가 돌아옴) — 결재함이 그려질 때 되살린다(지금 결재함이면 바로)
+    if (ibOurs(st)) {
+      IB_RESTORE = String(st.k || ''); IB_HIST = true;
+      if (VIEW === 'inbox' && LOADED && ibOn() && document.querySelector('#inner .ibwrap')) {
+        if (ibRestore()) { ibPaintSel(); var t = $('ibDocT'); if (t && ibSheet()) { try { t.focus({ preventScroll: true }); } catch (er) { } } }
+      }
+    }
+  });
+  /** 창 크기 바뀜 — 열린 문서 칸이 온 화면이 됐고 지금 칸이 우리 칸이 아니면 넣고, 옆 칸이 되면 우리 칸을 바로 뺀다(넓은 화면에는 문서 칸 기록이 없다). */
+  window.addEventListener('resize', function () {
+    if (VIEW !== 'inbox' || !INBOX_SEL || !$('ibDoc')) { if (document.querySelector('[data-ibinert]') || document.documentElement.classList.contains('ibsheet')) ibSync(); return; }
+    var sh = ibSheet(), st = ibHs();
+    if (sh && !ibOurs(st)) ibPush(INBOX_SEL);
+    else if (!sh && ibOurs(st)) ibBack();
+    ibSync();
+    ibFit();
+  });
+  /** 문서 칸 높이 — sticky 일 때만 화면에 맞춘다(위 끝 T = 상자 위 끝과 머리띠 아래 + 12 가운데 큰 것, 아래 끝 = 화면 − 12 와 .ibdin 아래 끝 가운데 작은 것).
+   *  최소 320 은 짧은 목록(.ibdin 아래 끝)에만 건다 — 화면 아래 끝은 늘 지킨다(1366×640 · 1280×720 에서 쪽 맨 위일 때도 [승인]이 화면 안. 내리면 위로 붙으며 길어진다). */
+  function ibFit() {
+    var box = document.querySelector('#ibDoc .ibdbox');
+    if (!box) return;
+    var v = '', pos = getComputedStyle(box).position;
+    if (pos === 'fixed') v = IB_VV ? IB_VV.h : '';          // 온 화면 — 자판 맞춤 높이만(없으면 위 · 아래 끝 그대로)
+    else if (IB_VV || box.style.top) { IB_VV = null; box.style.top = ''; var f0 = box.querySelector('.ibdf'); if (f0) f0.hidden = false; }   // 넓어져 옆 칸이 되면 자판 맞춤을 걷는다
+    if (pos === 'sticky') {
+      var hd = document.querySelector('#app header.top'), hb = hd ? hd.getBoundingClientRect().bottom : 0;
+      var r = box.getBoundingClientRect(), din = box.parentNode.getBoundingClientRect(), T = Math.max(r.top, hb + 12);
+      var room = window.innerHeight - T - 12;
+      v = Math.round(Math.max(120, Math.min(room, Math.max(320, din.bottom - T))) * 100) / 100 + 'px';
+    }
+    if (box.style.height !== v) box.style.height = v;
+  }
+  var IB_RAF = 0;
+  function ibFitSoon() { if (IB_RAF) return; IB_RAF = requestAnimationFrame(function () { IB_RAF = 0; ibFit(); }); }
+  window.addEventListener('scroll', ibFitSoon, { passive: true });
+  window.addEventListener('resize', ibFitSoon);
+  // 새 판 띠(<html> 의 class · style — has-verbar · --verbar-h)가 생기고 걷힐 때도
+  try { new MutationObserver(ibFitSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] }); } catch (e) { }
+  /** el 의 화면 위 끝을 재고 fn() 뒤 움직인 만큼 box 를 스크롤한다(문서 칸 안 의견 줄이 적는 칸 위에 껴도 적는 칸이 화면에서 그대로 — 사파리는 스크롤을 붙잡지 않는다). */
+  function ibKeepTop(box, el, fn) {
+    var y0 = el && el.isConnected ? el.getBoundingClientRect().top : null;
+    fn();
+    if (y0 == null || !el.isConnected) return;
+    var d = el.getBoundingClientRect().top - y0;
+    if (Math.abs(d) > 0.5) box.scrollTop += d;
+  }
+  /** A안 모양 — <style id="ibCss"> 를 한 번(filerCss 꼴). 전체 표 규칙(thead th · tbody td · 디자인 v2 덮개 · 1280 이하 12px)을
+   *  .ibt thead tr th · .ibt tbody tr td 로 모두 덮는다. 줄 높이는 height 와 px 줄 간격으로 고정(글자 크기는 단계 안).
+   *  1279 이하는 맨 아래 덩이 — 같은 마크업을 두 줄 카드(70px)로(CSS 만). */
+  function ibCss() {
+    if ($('ibCss')) return;
+    var s = document.createElement('style');
+    s.id = 'ibCss';
+    s.textContent = [
+      // 거르기 줄 — 자료로 폭이 바뀌는 조각이 없다(칩 숫자 고정 폭 · 「조건 초기화」 자리 늘)
+      '.ibtb{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 12px}',
+      '.ibtb .ibtbl{flex:none;font-size:13px;line-height:20px;font-weight:600;color:var(--ink-500)}',
+      '.ibtb .ibchips{flex:none}',
+      '@media (min-width:601px){.ibtb .ibchips{flex-wrap:nowrap}}',    // 600 이하는 3 + 2 격자(아래 1279 이하 덩이)
+      '.ibtb .ibchips button .c{display:inline-block;min-width:3ch;text-align:left;font-variant-numeric:tabular-nums}',
+      '.ibtb .ibchips button:disabled,.ibtb .ibchips button:disabled:hover{color:var(--ink-400);cursor:default}',
+      '.ibtb .bar.ibflt{margin:0;flex:0 1 auto}',
+      '.ibtb .ibflt > label.field{flex:none}',
+      '.ibtb .ibrs.off{visibility:hidden}',
+      '.ibtb .ibsg{display:inline-grid}.ibtb .ibsg::after{content:attr(data-t);height:0;overflow:hidden;visibility:hidden;font-weight:500}',
+      // 목록 상자 — 테두리 1px · 두 상자는 한 상자처럼 붙는다(사이 0)
+      '.ibl{border:1px solid var(--ink-200);border-radius:var(--r);background:var(--surface);overflow:hidden;margin:0 0 16px}',
+      '.ibl.ibl-top{border-bottom:0;border-radius:var(--r) var(--r) 0 0;margin-bottom:0}',
+      '.ibl.ibl-bot{border-radius:0 0 var(--r) var(--r)}',
+      '.ibt{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:13px}',
+      '.ibt col.c-per{width:var(--ibper,112px)}.ibt col.c-amt{width:132px}.ibt col.c-prog{width:176px}.ibt col.c-st{width:152px}.ibt col.c-vf{width:155px}',
+      // 머리 줄 40
+      '.ibt thead tr th{position:static;z-index:auto;height:40px;box-sizing:border-box;padding:0 10px;border:0;border-bottom:1px solid var(--ink-200);background:var(--sunken);',
+      'font-size:13px;line-height:18px;font-weight:600;color:var(--ink-600);letter-spacing:0;text-align:left;vertical-align:middle;white-space:nowrap}',
+      '.ibt thead tr th:first-child{padding-left:16px}.ibt thead tr th:last-child{padding-right:16px}.ibt thead tr th.n{text-align:right}',
+      // 아래 표 머리 줄 — 화면에서만 숨김(읽어 주기에는 남김)
+      '.ibt thead.ibsrh tr th{height:0;padding-top:0;padding-bottom:0;border:0;line-height:0px;color:transparent;overflow:hidden}',
+      // 문서 줄 56 — 칸 안쪽 위 9px 에 첫 줄(20) · 둘째 줄(18). 첫 줄은 15px 줄 띠라 글자 크기가 달라도 기준선이 같다
+      '.ibt tbody tr td{position:static;height:auto;box-sizing:border-box;padding:9px 10px 0;border:0;border-bottom:1px solid var(--ink-100);background:none;',
+      'font-size:15px;line-height:20px;font-weight:400;color:var(--ink-800);text-align:left;vertical-align:top;white-space:nowrap}',
+      '.ibt tbody tr td:first-child{padding-left:16px}.ibt tbody tr td:last-child{padding-right:16px}.ibt tbody tr td.n{text-align:right}',
+      '.ibt tbody:last-child > tr:last-child > *{border-bottom:0}',
+      '.ibt tr.ibrow,.ibt tr.ibsk,.ibt tr.ibempty{height:56px}',
+      '.ibt .ib1{display:block;height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:20px}',
+      '.ibt .ib2{display:block;height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--ink-600)}',
+      // 상신자 — 이름(15/700, 최소 4em) · 법인차 이름(먼저 줄어듦) / 소속 + 「의견 N」(3.5em 고정)
+      '.ibt .ibopen{display:flex;align-items:baseline;width:100%;max-width:100%;height:20px;margin:0;padding:0;border:0;background:none;font:inherit;font-size:15px;line-height:20px;color:var(--ink-900);text-align:left;cursor:pointer;overflow:hidden}',
+      // 이름은 법인차 이름이 다 줄어든 뒤에야 줄어든다(줄임 비 1 : 100000) — min-width 를 4em 으로 두면 짧은 이름 뒤에 빈칸이 생겼다
+      '.ibt .ibopen .ibnm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}',
+      '.ibt .ibopen .ibcar{flex:0 100000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:16px;color:var(--ink-600)}',
+      '.ibt .ibtag,.ibt .ibm,.ibt .ibvm{display:none}',
+      '.ibt .ibc-who .ib2{display:flex;align-items:baseline;gap:8px}',
+      '.ibt .ibdept{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}',
+      '.ibcm{flex:none;width:3.5em;text-align:right}',
+      '.ibt .apvopn{border:0;padding:0;background:none;font-size:12px;line-height:18px;color:var(--ink-500)}',
+      '.ibt .apvopn[hidden]{display:inline-block!important;visibility:hidden}',
+      // 기간 · 금액
+      '.ibt .ibper > span{font-size:14px;line-height:16px}',
+      '.ibt .ibamt{font-weight:700;color:var(--ink-900);font-variant-numeric:tabular-nums}',
+      // 결재 진행 네모 — 10px · 사이 3px · 아래 끝이 첫 줄 기준선
+      '.ibt .ibsq{font-size:15px}',
+      '.ibt i.sq,#ibDoc i.sq{display:inline-block;width:10px;height:10px;margin-right:3px;box-sizing:border-box;border-radius:2px;vertical-align:baseline;background:var(--ink-100)}',
+      '.ibt i.sq.ok,#ibDoc i.sq.ok{background:var(--ok)}.ibt i.sq.now,#ibDoc i.sq.now{background:var(--red)}.ibt i.sq.bad,#ibDoc i.sq.bad{background:var(--red-700,#9F1239)}.ibt i.sq.fix,#ibDoc i.sq.fix{background:var(--warn)}',
+      '.ibt i.sq.wait,#ibDoc i.sq.wait{background:var(--surface);border:1.5px solid var(--ink-400)}',
+      '.ibt i.sq.hand,#ibDoc i.sq.hand{background:var(--surface);border:1.5px dashed var(--ink-400)}',
+      '.ibt i.sq.skip,#ibDoc i.sq.skip{background:repeating-linear-gradient(135deg,var(--ink-200) 0 1.5px,transparent 1.5px 4px);border:1px solid var(--ink-200)}',
+      // 상태 — 점 + 글(13/600) · 둘째 줄 상신 · 출력 짧은 딱지
+      '.ibt .ib1.st{display:block;gap:0;font-size:15px;font-weight:400}',
+      '.ibt .ib1.st::before{display:inline-block;vertical-align:middle;margin:0 6px 0 0}',
+      '.ibt .ib1.st > span{font-size:13px;line-height:16px;font-weight:600}',
+      '.ibt .ibpr.prb{display:inline;min-height:0;max-width:100%;padding:0;border:0;background:none;font:inherit;font-size:13px;line-height:18px;cursor:pointer}',
+      '.ibt .ibpr.prb:hover{text-decoration:underline}',
+      // 검증 — 표 딱지 한 줄(조각 하나 + 「외 N」) · 아래위 바깥 여백을 줄여 첫 줄 띠를 키우지 않는다(기준선 그대로)
+      '.ibt td.ibc-vf{font-size:15px;line-height:20px}',
+      '.ibt .vchip{display:inline-flex;align-items:baseline;max-width:100%;min-height:0;margin:-4px 0;padding:3px 8px;white-space:nowrap;font-size:13px;line-height:16px;vertical-align:baseline}',
+      '.ibt .vlab{display:none}',
+      '.ibt .vchip .vsumc{display:inline-flex;align-items:baseline;gap:5px;flex-wrap:nowrap;min-width:0}',
+      // 조각(.st)은 글 줄로 — flex 면 점(::before)이 첫 칸이라 딱지 기준선이 점 아래 끝으로 잡혀 1.5px 내려갔다
+      '.ibt .vchip .st{display:inline-block;font-size:13px;line-height:16px}',
+      '.ibt .vchip .st::before{display:inline-block;vertical-align:middle;margin:0 5px 0 0}',
+      '.ibt .ibvx{font-size:12px;line-height:16px;font-weight:400;color:var(--ink-500)}',
+      '.ibt .ibvold{font-size:13px;line-height:16px;color:var(--ink-500)}',
+      // 묶음 줄 36(안내가 붙으면 높이 auto) · 빈 줄 · 안내 줄
+      '.ibt tr.ibg th{position:static;height:36px;box-sizing:border-box;padding:0 16px;border:0;border-bottom:1px solid var(--ink-100);background:var(--sunken);',
+      'font-size:13px;line-height:18px;font-weight:400;color:var(--ink-600);text-align:left;vertical-align:middle;white-space:nowrap}',
+      '.ibt tr.ibg th > *{display:inline-block;vertical-align:top;max-width:100%;overflow:hidden;text-overflow:ellipsis}',
+      '.ibt tr.ibg .ibgt{font-weight:700;color:var(--ink-800)}',
+      '.ibt tr.ibg .cnt{margin-left:6px;font-weight:700;color:var(--ink-800)}',
+      '.ibt tr.ibg .ibgs{margin-left:10px;color:var(--ink-500)}',
+      '.ibt tr.ibg.note th{height:auto;padding:8px 16px;white-space:normal}',
+      '.ibt tr.ibg .ibgn{display:block;white-space:normal;color:var(--ink-600)}',
+      '.ibt tr.ibempty td{white-space:nowrap}',
+      '.ibt tr.ibempty .t{display:block;height:20px;overflow:hidden;text-overflow:ellipsis;font-size:14px;line-height:20px;font-weight:600;color:var(--ink-700)}',
+      '.ibt tr.ibempty .d{display:block;height:18px;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:18px;color:var(--ink-500)}',
+      '.ibt tr.ibfh td{height:40px;padding:0 16px;vertical-align:middle;font-size:13px;line-height:18px;color:var(--ink-600)}',
+      '.ibt tr.ibfh td > *{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:top}',
+      '.ibt tr.ibsk td .sk{display:block;height:12px;margin:4px 0 0;border-radius:4px}',
+      '.ibt tr.ibsk td .sk.s2{height:10px;margin-top:10px}',
+      // 초점 — 칸(td)은 자르지 않고 줄 안 단추 초점은 안쪽으로
+      '.ibt :focus-visible{outline-offset:-2px}',
+      /* 문서 칸(Task 4) — 모양은 모든 폭 같고, 자리는 아래 1280 이상 덩이가 정한다(1279 이하는 목록 아래 흐름 — 온 화면은 Task 5).
+         줄 높이는 height · px 줄 간격으로 고정 · 늦게 오는 딱지는 .ibdchips 고정 자리 · 받는 동안 뼈대는 높이 고정 */
+      '.ibwrap > #ibDoc{min-width:0}',
+      '.ibdoc.empty{display:none}',
+      '#ibDoc .ibdbox{box-sizing:border-box;display:flex;flex-direction:column;min-width:0;border:1px solid var(--ink-200);border-radius:var(--r);background:var(--surface);box-shadow:0 8px 24px rgba(15,23,42,.10)}',
+      '#ibDoc .ibdh{flex:none;display:flex;align-items:center;gap:8px;height:52px;box-sizing:border-box;padding:0 8px 0 16px;border-bottom:1px solid var(--ink-100)}',
+      '#ibDoc .ibdtitle{flex:1 1 auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px;line-height:22px;font-weight:700;color:var(--ink-900)}',
+      '#ibDoc .ibback{display:none}',
+      '#ibDoc .ibx{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;margin:0;padding:0;border:0;border-radius:8px;background:none;color:var(--ink-600);cursor:pointer}',
+      '#ibDoc .ibx:hover{background:var(--sunken);color:var(--ink-900)}',
+      '#ibDoc .ibdb{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 16px 16px}',
+      '#ibDoc .ibdmeta{font-size:13px;line-height:18px;color:var(--ink-600)}',
+      '#ibDoc .ibdst{margin-top:6px;font-size:14px;line-height:20px;font-weight:600;color:var(--ink-800);word-break:keep-all;overflow-wrap:anywhere}',
+      '#ibDoc .ibdst.ok{color:var(--ok)}#ibDoc .ibdst.warn{color:var(--warn)}#ibDoc .ibdst.bad{color:var(--red-700,#9F1239)}',
+      '#ibDoc dl.ibdsum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 0;border:1px solid var(--ink-100);border-radius:8px}',
+      '#ibDoc dl.ibdsum > div{min-width:0;padding:8px 12px;border-left:1px solid var(--ink-100)}#ibDoc dl.ibdsum > div:first-child{border-left:0}',
+      '#ibDoc dl.ibdsum dt{font-size:12px;line-height:18px;color:var(--ink-500)}',
+      '#ibDoc dl.ibdsum dd{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:20px;font-weight:700;color:var(--ink-900);font-variant-numeric:tabular-nums}',
+      '#ibDoc .ibsub{margin:16px 0 6px;font-size:13px;line-height:18px;font-weight:700;color:var(--ink-700)}',
+      // 결재선 줄 — 다섯 줄이 같은 열을 쓴다(subgrid — 넷째 열 왼쪽 끝이 줄마다 같다. subgrid 를 모르는 브라우저는 줄마다 같은 4열)
+      '#ibDoc ol.ibline{display:grid;grid-template-columns:10px 84px minmax(0,1fr) auto;column-gap:8px;margin:0;padding:0;list-style:none}',
+      '#ibDoc ol.ibline > li{display:grid;grid-column:1 / -1;grid-template-columns:10px 84px minmax(0,1fr) auto;grid-template-columns:subgrid;column-gap:8px;align-items:baseline;',
+      'padding:4px 0;border-bottom:1px solid var(--ink-100);font-size:13px;line-height:20px;color:var(--ink-800)}',
+      '#ibDoc ol.ibline > li:last-child{border-bottom:0}',
+      '#ibDoc ol.ibline i.sq{margin:0}',
+      '#ibDoc ol.ibline .ibbox{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-500)}',
+      '#ibDoc ol.ibline .ibnm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#ibDoc ol.ibline .ibnote{white-space:nowrap;text-align:right;color:var(--ink-600)}',
+      '#ibDoc ol.ibline li.now .ibnote{color:var(--red);font-weight:600}#ibDoc ol.ibline li.bad .ibnote{color:var(--red-700,#9F1239)}',
+      '#ibDoc ol.ibline li.skip .ibnm,#ibDoc ol.ibline li.hand .ibnm{color:var(--ink-500)}',
+      // 딱지 줄(늦게 오는 딱지 자리 — PC 32 · 900 이하 38 · 600 이하 44) · 단추 줄(한 줄 오른쪽 맞춤 · 넘치면 다음 줄도 오른쪽 끝)
+      '#ibDoc .ibdchips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:32px;margin-top:14px}',
+      '@media (max-width:900px){#ibDoc .ibdchips{min-height:38px}}@media (max-width:600px){#ibDoc .ibdchips{min-height:44px}}',
+      '#ibDoc .ibdacts{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin-top:8px}',
+      '#ibDoc .ibdacts > *{flex:none}#ibDoc .ibdacts > .dim{flex:1 1 100%;text-align:right}',
+      '#ibDoc .ibdsk{display:flex;flex-direction:column;gap:12px;height:240px;box-sizing:border-box;margin-top:14px;overflow:hidden}',
+      '#ibDoc .ibdsk .sk{display:block;flex:none;height:14px}',
+      '#ibDoc .abrief{margin-top:0}',
+      // 문서 칸 안 판정 숫자는 두 칸씩(지금 #panel .abgrid 와 같게 — 네 칸이면 좁은 칸에서 글자가 겹친다)
+      '#ibDoc .abgrid{grid-template-columns:repeat(2,minmax(0,1fr))}#ibDoc .abf:nth-child(3){border-left:0}#ibDoc .abf:nth-child(n+3){border-top:1px solid var(--ink-100)}#ibDoc .abf b{white-space:normal}',
+      '#ibDoc .apvpages{max-width:100%}',
+      // 아래 줄(내 차례만) — 안내(한 줄 …) + [반려][승인]
+      '#ibDoc .ibdf{flex:none;display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--ink-100)}',
+      '#ibDoc .ibnext{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--ink-600)}',
+      '#ibDoc .ibdf .btn{flex:none}',
+      '#ibDoc .ibdempty{display:flex;flex-direction:column;gap:6px;padding:40px 24px;text-align:center}',
+      '#ibDoc .ibdempty .t{font-size:15px;line-height:20px;font-weight:700;color:var(--ink-800)}',
+      '#ibDoc .ibdempty .d{font-size:13px;line-height:18px;color:var(--ink-500);word-break:keep-all}',
+      /* 1280 이상 — 격자 두 칸(나머지 | 484). 거르기 줄은 1줄 가로 전체 · 두 표는 2 · 3줄. 1280~1799 는 표가 두 칸 모두 쓰고 문서 칸이 그 위 둘째 칸(덮기),
+         1800 이상은 표가 첫 칸만(사이 24). 문서 칸 높이는 표에 셈되지 않는다(.ibdin absolute) — 짧은 목록에서 문서 칸이 길어도 아래가 안 밀린다 */
+      // 알림 · 다음 문서로 온 줄 — 안쪽 빨간 테두리가 1.8초에 빠진다(자리 · 크기 그대로). 동작 줄이기면 테두리만 잠깐(흐려지지 않고)
+      '.ibt tr.ibrow.flash{animation:ibflash 1.8s ease-out}',
+      '@keyframes ibflash{0%,35%{box-shadow:inset 0 0 0 2px var(--red)}100%{box-shadow:inset 0 0 0 2px transparent}}',
+      '@media (prefers-reduced-motion:reduce){.ibt tr.ibrow.flash{animation:ibflash 1.8s step-end}}',
+      '@media (min-width:1280px){',
+      '.ibwrap{display:grid;grid-template-columns:minmax(0,1fr) 484px}',
+      '.ibwrap > .ibtb{grid-column:1 / -1;grid-row:1}',
+      '.ibwrap > .ibl-turn,.ibwrap > .ibl-sk{grid-column:1 / -1;grid-row:2}',
+      '.ibwrap > .ibl-rest{grid-column:1 / -1;grid-row:3}',
+      '.ibwrap > #ibDoc{grid-column:2;grid-row:2 / 4;position:relative;z-index:3;pointer-events:none}',
+      '#ibDoc .ibdin{position:absolute;inset:0;pointer-events:none}',
+      '#ibDoc .ibdbox{pointer-events:auto;position:sticky;top:calc(var(--head) + 12px)}',
+      'html.has-verbar #ibDoc .ibdbox{top:calc(var(--head) + var(--verbar-h,0px) + 12px)}',
+      '.ibt tbody tr.ibrow:hover > td{background:var(--sunken)}',
+      '.ibt tbody tr.ibrow.on > td{background:var(--red-50)}',
+      '}',
+      '@media (min-width:1800px){.inner.ibwide{max-width:1636px}.ibwrap{column-gap:24px}',
+      '.ibwrap > .ibl-turn,.ibwrap > .ibl-sk,.ibwrap > .ibl-rest{grid-column:1}.ibwrap > .ibdoc.empty{display:block}}',
+      // 1280~1799 — 문서 칸(Task 4 가 .has-doc)이 덮은 세 칸의 단추는 숨김(자리는 그대로) · 묶음 줄 · 안내 줄 글은 오른쪽 484px 앞에서 끝남
+      '@media (min-width:1280px) and (max-width:1799px){.ibwrap.has-doc .ibc-prog>*,.ibwrap.has-doc .ibc-st>*,.ibwrap.has-doc .ibc-vf>*{visibility:hidden}',
+      '.ibt tr.ibg th > *,.ibt tr.ibfh td > *{max-width:calc(100% - 484px)}}',
+      /* 1279 이하 — 같은 마크업을 두 줄 카드로(CSS 만).
+         쌓기: 보이는 차례는 내 차례 → 거르기 줄 → 그 밖의 건(DOM 은 거르기 줄 먼저 그대로 — 자판 차례 · 읽어 주기 차례도 그대로).
+         모든 자식에 order(나중에 붙는 자식은 5 · 문서 칸 9) — 하나만 order 를 주면 나머지 0 이 먼저 와 차례가 틀어진다.
+         카드: 격자 22px + 20px(사이 4 · 위아래 12 = 70) × 「이름 칸 · 사이 칸 · 금액 칸」 셋 — 첫 줄 이름 칸은 앞 둘을, 둘째 줄 상태 칸은 뒤 둘을 쓴다.
+         금액 칸(min-content — 금액은 줄 바꿈이 없어 금액 폭 그대로)은 늘지 않고, 둘째 줄 상태(검증 글 72 + 상태)가 금액보다 넓으면 남는 폭은
+         사이 칸(max-content)이 받는다 — 그래서 첫 줄 이름 칸은 「카드 폭 − 금액」 그대로
+         (사이 칸을 auto 로 두면 크롬이 남는 폭을 금액 칸에 몰아 주어 이름 칸이 다시 줄었다)
+         (두 칸 격자면 상태 폭이 금액 칸이 돼 360 에서 이름 칸이 136px — 법인카드 꼬리 · 법인차 딱지가 잘렸다). */
+      '@media (max-width:1279px){',
+      '.ibwrap{display:flex;flex-direction:column;gap:16px}',
+      '.ibwrap > *{order:5}.ibwrap > .ibl-turn{order:1}.ibwrap > .ibtb{order:2}.ibwrap > .ibl-rest{order:3}.ibwrap > #ibDoc{order:9}',
+      '.ibwrap > .ibtb{margin:0}',
+      // 두 상자는 따로(사이에 거르기 줄) — 붙이던 PC 테두리 · 둥근 모서리를 되돌린다
+      '.ibl,.ibl.ibl-top,.ibl.ibl-bot{margin:0;border:1px solid var(--ink-200);border-radius:var(--r)}',
+      '.ibt,.ibt tbody{display:block}',
+      '.ibt colgroup,.ibt thead{display:none}',
+      // 묶음 줄 36(안내가 붙으면 줄 바꿈 · 높이 auto) — 덧붙인 글(.ibgs)이 먼저 줄어든다
+      '.ibt tr.ibg{display:flex;align-items:center;min-height:36px}',
+      '.ibt tr.ibg th{display:flex;align-items:baseline;flex:1 1 auto;min-width:0;height:auto;min-height:36px;padding:8px 16px 9px}',
+      '.ibt tr.ibg th > *{flex:none}',
+      '.ibt tr.ibg th > .ibgs{flex:0 1 auto;min-width:0}',
+      '.ibt tr.ibg.note th{flex-wrap:wrap;padding:8px 16px}',
+      '.ibt tr.ibg.note th > .ibgt{flex:0 1 auto;white-space:normal}',
+      '.ibt tr.ibg.note th > .ibgn{flex:1 1 100%}',
+      // 빈 줄 = 카드 한 장 자리(0 ↔ 1 이 같은 높이) · 안내 줄은 줄 바꿈
+      '.ibt tr.ibempty,.ibt tr.ibfh{display:block;height:auto}',
+      '.ibt tbody tr.ibempty > td{display:block;height:70px;padding:16px 16px 0}',
+      '.ibt tbody tr.ibfh > td{display:block;height:auto;min-height:40px;padding:11px 16px;white-space:normal}',
+      '.ibt tbody tr.ibfh > td > *{display:inline;max-width:none;white-space:normal}',
+      // 카드 · 뼈대 카드 — 줄 선은 그림자(높이 70 안에서 1px 를 먹지 않게)
+      '.ibt tr.ibrow,.ibt tr.ibsk{display:grid;grid-template-columns:minmax(0,1fr) max-content min-content;grid-template-rows:22px 20px;',
+      'grid-template-areas:"who who amt" "prog st st";column-gap:8px;row-gap:4px;height:70px;box-sizing:border-box;padding:12px 16px;box-shadow:inset 0 -1px 0 var(--ink-100)}',
+      '.ibt tbody:last-child > tr.ibrow:last-child,.ibt tbody:last-child > tr.ibsk:last-child{box-shadow:none}',
+      '.ibt tr.ibrow{cursor:pointer}',
+      '.ibt tbody tr.ibrow > td,.ibt tbody tr.ibsk > td{display:block;height:auto;min-width:0;padding:0;border:0;overflow:hidden}',
+      '.ibt tr.ibrow > td.ibc-per,.ibt tr.ibrow > td.ibc-vf,.ibt tr.ibsk > td:nth-child(2),.ibt tr.ibsk > td:nth-child(6){display:none}',
+      // 첫 줄 왼쪽 — 이름(최소 4em) + 「법인차」 딱지(줄지 않음) + 흐린 글 .ibm(가장 먼저 줄어듦) + 「의견 N」(3.5em 자리)
+      '.ibt tr.ibrow > td.ibc-who{grid-area:who;display:flex;align-items:baseline;gap:6px}',
+      '.ibt tr.ibrow .ibopen{flex:0 1 auto;width:auto;min-width:4em;height:22px;line-height:22px}',
+      '.ibt tr.ibrow .ibopen .ibcar{display:none}',
+      '.ibt tr.ibrow .ibopen .ibtag{display:inline-block;flex:none;margin-left:6px;padding:0 5px;border-radius:4px;background:var(--ink-100);font-size:12px;line-height:18px;font-weight:600;color:var(--ink-600)}',
+      '.ibt tr.ibrow td.ibc-who .ib2{display:contents}',
+      '.ibt tr.ibrow .ibdept{display:none}',
+      '.ibt tr.ibrow .ibm{display:block;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--ink-500)}',
+      // 카드 그림은 글 줄 안에(전체 규칙이 svg 를 블록으로 두면 글이 둘째 줄로 내려가 첫 줄 기준선이 9px 어긋났다)
+      '.ibt tr.ibrow .ibm svg{display:inline-block;vertical-align:-1px;margin-right:3px}',
+      '.ibt tr.ibrow .ibcm{flex:none}',
+      // 첫 줄 오른쪽 — 금액(줄지 않음)
+      '.ibt tr.ibrow > td.ibc-amt{grid-area:amt;text-align:right}',
+      '.ibt tr.ibrow .ibamt{height:22px;line-height:22px;overflow:visible}',
+      '.ibt tr.ibrow .ibcnt{display:none}',
+      // 둘째 줄 왼쪽 — 네모(10px · 아래 끝이 기준선) + 차례 글(…)
+      '.ibt tr.ibrow > td.ibc-prog{grid-area:prog;display:flex;align-items:baseline;gap:6px}',
+      '.ibt tr.ibrow .ibsq{flex:none;height:20px;font-size:13px;line-height:20px;overflow:visible}',
+      '.ibt tr.ibrow .ibwho2{flex:1 1 auto;min-width:0;height:20px;line-height:20px}',
+      // 둘째 줄 오른쪽 — 검증 짧은 글(72px 자리 · 오른쪽 맞춤 · 받는 중이면 빈 자리) + 상태(맨 오른쪽)
+      '.ibt tr.ibrow > td.ibc-st{grid-area:st;display:flex;align-items:baseline;justify-content:flex-end;gap:8px}',
+      '.ibt tr.ibrow .ibvm{display:block;order:1;flex:none;width:72px;height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;line-height:20px;color:var(--ink-500)}',
+      '.ibt tr.ibrow .ibvm.bad{color:var(--red)}.ibt tr.ibrow .ibvm.warn{color:var(--warn)}',
+      // 빈 글 칸(요약을 받는 중 · 예전 문서)도 기준선이 있게 — 없으면 칸 아래 끝이 기준선이 돼 상태 글이 6px 내려갔다
+      '.ibt tr.ibrow .ibvm:empty::before,.ibt tr.ibrow .ibwho2:empty::before{content:"·";visibility:hidden}',
+      '.ibt tr.ibrow .ibst{order:2;flex:none;height:20px;font-size:13px;line-height:20px}',
+      '.ibt tr.ibrow .ibst2{display:none}',
+      // 뼈대 카드 — 칸 차례(상신자 · 기간 · 금액 · 결재 진행 · 상태 · 검증) 그대로 격자 자리에
+      '.ibt tr.ibsk > td:nth-child(1){grid-area:who}.ibt tr.ibsk > td:nth-child(3){grid-area:amt;width:72px}',
+      '.ibt tr.ibsk > td:nth-child(4){grid-area:prog}.ibt tr.ibsk > td:nth-child(5){grid-area:st;width:96px;justify-self:end}',
+      '.ibt tr.ibsk td .sk{margin-top:5px}.ibt tr.ibsk td .sk.s2{display:none}',
+      '}',
+      // 600 이하 — 칩 다섯은 3 + 2 격자(칸 폭이 숫자와 상관없이 같다)
+      '@media (max-width:600px){.ibtb .ibchips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));flex:1 1 100%}',
+      '.ibtb .ibchips button{min-width:0;padding-left:4px;padding-right:4px;justify-content:center;text-align:center}}',
+      /* 1279 이하 — 온 화면 문서 칸(Task 5). .ibdbox 를 화면에 붙이고(머리띠 50 위 · 옆 창 70 · @ 목록 80 · 알림 90 아래), 위 줄 56 · 가운데만 스크롤 · 아래 줄 고정.
+         조상(.ibwrap · #ibDoc · .ibdin)은 쌓임 맥락을 만들지 않는다(z-index auto · transform 없음 — 만들면 z 55 가 그 안에 갇혀 머리띠 밑으로 간다).
+         좌우 = max(16px, 노치) · 가운데 · 아래 줄 안쪽은 최대 720px 가운데(% 는 .ibdbox 폭 = 화면 폭 기준). #ibDoc 은 흐름에서 높이 0 — 칸 사이 16 을 되돌려 쪽 높이가 안 바뀐다 */
+      '@media (max-width:1279px){',
+      '.ibwrap,.ibwrap > #ibDoc,#ibDoc .ibdin{z-index:auto;transform:none}',
+      '.ibwrap > #ibDoc{margin-top:-16px}',
+      '#ibDoc .ibdin{position:static}',
+      '#ibDoc .ibdbox{position:fixed;left:0;right:0;bottom:0;top:var(--verbar-h,0px);z-index:55;background:var(--surface);border:0;border-radius:0;box-shadow:none;',
+      '--ibpl:max(16px, env(safe-area-inset-left), calc((100% - 720px) / 2));--ibpr:max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2))}',
+      '.ibdoc.empty .ibdbox{display:none}',
+      // 위 줄도 같은 세로줄 — 「← 결재함」 글자 왼쪽 끝 = 본문 왼쪽 끝(단추 안쪽 8px 만큼 덜 띄운다)
+      '#ibDoc .ibdh{height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) var(--ibpr) 0 calc(var(--ibpl) - 8px);gap:4px;touch-action:pinch-zoom}',
+      '#ibDoc .ibback{flex:none;display:inline-flex;align-items:center;height:44px;min-width:44px;margin:0;padding:0 8px;border:0;border-radius:8px;background:none;',
+      'font:inherit;font-size:15px;line-height:20px;font-weight:600;color:var(--ink-800);white-space:nowrap;cursor:pointer}',
+      '#ibDoc .ibback:active{background:var(--sunken)}',
+      '#ibDoc .ibx{display:none}',
+      '#ibDoc .ibdb{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom;padding:14px var(--ibpr) 24px var(--ibpl)}',
+      // 아래 줄 — 안내 글 한 줄(단추 윗줄) + [반려 1 : 승인 3] 48px
+      '#ibDoc .ibdf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);gap:6px 8px;padding:10px var(--ibpr) calc(12px + env(safe-area-inset-bottom)) var(--ibpl);touch-action:pinch-zoom}',
+      '#ibDoc .ibdf .ibnext{grid-column:1 / -1;height:18px}',
+      '#ibDoc .ibdf .btn{width:100%;height:48px;min-height:48px;padding:0 8px;justify-content:center}',
+      // 단추 줄 — 601~1279 한 줄 오른쪽 맞춤(위 모든 폭 규칙) · 단추 높이 44
+      '#ibDoc .ibdacts > .btn{height:44px;min-height:44px;min-width:44px}',
+      '}',
+      // 600 이하 — 같은 폭 두 칸 44 · 빨간 「수정 후 다시 상신 →」 · 안내 글은 한 줄 전체
+      '@media (max-width:600px){#ibDoc .ibdacts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
+      '#ibDoc .ibdacts > .btn{width:100%;padding:0 8px;justify-content:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#ibDoc .ibdacts > [data-fixgo],#ibDoc .ibdacts > .dim{grid-column:1 / -1}}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
+
   /* ── 결재함 ── */
   function viewInbox() {
+    if (ibOn()) return viewInboxA();
     if (!LOADED) return head('결재함') + skeleton();
     // ★ 결재함은 갈래마다 따로(2026-10-08 사용자 결정) — 개인경비 갈래에서는 개인경비 문서만, 운행일지 갈래에서는
     //   운행일지 문서만. 다른 갈래에 문서가 있으면 한 줄로 그리 가는 길만 둔다(inboxSplit).
@@ -7668,8 +8730,14 @@
     INBOX_F = 'all';
     INBOX_ALLCYC = true;   // 알림 문서가 다른 달 것이어도 결재함에 보이게(2026-10-14 기간 거르기)
     NOTE.focus = (e.kind || 'd') + ':' + e.id; NOTE.focusUntil = Date.now() + 2500;
+    // 결재함 A안 — 알림으로 다른 문서로 간다(갈래가 바뀔 수도): 보던 문서를 알림 없이 비운다(갈래 단추와 같게).
+    //   그대로 두면 다시 그릴 때 새 갈래에서 못 찾아 「보던 문서가 결재함에서 빠져서 닫았어요」가 잘못 떴다
+    if (ibOn() && INBOX_SEL && INBOX_SEL !== NOTE.focus) { ibBack(); INBOX_SEL = ''; IB_SWPEND = false; ibSync(); }
     // 결재함 안에서 알림으로 갈래가 바뀌어도 그 갈래 자료를 조용히 새로 받는다(2026-11-02 N8 — 결재함 갈래 단추와 같게)
     if (VIEW === 'inbox') { render(); apprRefresh(); navMove({ noAppr: !!APPR_BUSY }); } else go('inbox');
+    // 결재함 A안 — 그 문서가 (그 갈래) 결재함에 있으면 문서 칸에 연다(그린 뒤 — 갈래는 결재함 화면이 정한다). 온 화면이면 ibOpen 이 우리 칸을 넣고 제목에 초점 ·
+    //   그 뒤 600ms 아래 줄 누름 막기(누르던 자리에 이 문서 [승인]이 와도 눌리지 않게)
+    if (ibOn() && VIEW === 'inbox' && ibFind(NOTE.focus)) { ibOpen(NOTE.focus, 'note'); IB_SWITCH_AT = Date.now(); IB_SWPEND = false; }
     paintBell();
     noteFocusCard();
   }
@@ -7678,9 +8746,17 @@
     // 알림을 누른 뒤 2.5초 동안은 다시 그릴 때마다 그 카드로 간다 — 자료가 늦게 와 결재함을 한 번 더 그리면
     //   카드가 새로 만들어져 자리를 잃었다(2026-10-15 매뉴얼 로봇: 알림을 눌러도 맨 위에 남았다).
     if (Date.now() > (NOTE.focusUntil || 0)) { NOTE.focus = ''; return; }
-    var c = document.querySelector('.acard[data-akey="' + NOTE.focus + '"]');
+    // 결재함 A안 — 찾는 줄은 표 줄(tr.ibrow) · 깜빡임은 ibCss 의 안쪽 테두리(ibflash)
+    var A = ibOn(), CARD = A ? 'tr.ibrow[data-akey="' : '.acard[data-akey="';
+    var c = document.querySelector(CARD + NOTE.focus + '"]');
     if (!c) return;
     c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash');
+    // 1280 이상(문서 칸이 옆에 열림)은 따라가지 않는다 — 그 줄이 화면 밖일 때만 한 번 가까운 끝으로(목록이 4초 동안 움직이지 않게)
+    if (A && window.matchMedia && window.matchMedia('(min-width:1280px)').matches) {
+      var hd0 = document.querySelector('header.top'), hb0 = hd0 ? Math.max(0, hd0.getBoundingClientRect().bottom) : 0, cr = c.getBoundingClientRect();
+      if (cr.top < hb0 || cr.bottom > window.innerHeight) { try { c.scrollIntoView({ block: 'nearest' }); } catch (e) { c.scrollIntoView(false); } }
+      return;
+    }
     // 카드 머리(이름·「내 차례입니다」·승인 단추)가 보이게 위에 맞춘다 — 문서를 펼친 카드는 길어 가운데 맞추면 머리가 화면 위로 지나갔다
     //   2026-10-16 3차: 위 카드의 문서 그림이 뒤늦게 붙어 길어지면 카드가 아래로 밀려 「위 카드 중간」에서 멈췄다 —
     //   4초 동안 그 카드 머리가 머리띠 바로 아래에 있게 따라간다(사용자가 스크롤·터치·키를 누르면 그만둔다).
@@ -7689,7 +8765,7 @@
     ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (ev) { window.addEventListener(ev, stop, { once: true, passive: true }); });
     var align = function () {
       if (!until || Date.now() > until || NOTE.focus !== key) return;
-      if (!document.contains(c)) { c = document.querySelector('.acard[data-akey="' + key + '"]'); if (!c) return; }
+      if (!document.contains(c)) { c = document.querySelector(CARD + key + '"]'); if (!c) return; }
       var hd = document.querySelector('header.top'), hb = hd ? Math.max(0, hd.getBoundingClientRect().bottom) : 0;
       var off = c.getBoundingClientRect().top - (hb + 12);
       if (Math.abs(off) > 4) window.scrollTo({ top: Math.max(0, window.scrollY + off) });
@@ -7808,9 +8884,12 @@
     var p = nk.split(':');
     try { sessionStorage.setItem(apvSsKey(p[0], p[1]), '1'); } catch (e) { }
     NOTE.focus = nk; NOTE.focusUntil = Date.now() + 2500;
+    // 결재함 A안 — 다음 문서를 문서 칸에(같은 자리) · 그 뒤 600ms 아래 줄 누름 막기 · 온 화면이면 우리 칸을 그 문서로 고쳐 쓴다
+    var A = ibOn();
+    if (A) { INBOX_SEL = nk; IB_SWITCH_AT = Date.now(); IB_SWPEND = true; ibPush(nk); }
     var t0 = Date.now();
     (function focusNext() {
-      var bs = Array.prototype.filter.call(document.querySelectorAll('.acard[data-akey="' + nk + '"] [data-appr="approve"]'), function (b) { return b.offsetParent !== null; });
+      var bs = Array.prototype.filter.call(document.querySelectorAll(A ? '#ibDoc[data-dkey="' + nk + '"] .ibdf [data-appr="approve"]' : '.acard[data-akey="' + nk + '"] [data-appr="approve"]'), function (b) { return b.offsetParent !== null; });
       if (bs.length && !$('panel').classList.contains('open')) { try { bs[0].focus({ preventScroll: true }); } catch (e) { bs[0].focus(); } return; }
       if (Date.now() - t0 < 5000) setTimeout(focusNext, 150);
     })();
@@ -8095,7 +9174,10 @@
     var key = el.dataset.apv, kind = el.dataset.apvk, id = el.dataset.apvid;
     var card = el.closest('.acard');
     var who = card && card.querySelector('.ahd b'), cyc = card && card.querySelector('.ahd .acyc');
-    openPanel('결재 문서 미리보기', [who && who.textContent, cyc && cyc.textContent].filter(Boolean).join(' · '),
+    var sub = [who && who.textContent, cyc && cyc.textContent].filter(Boolean).join(' · ');
+    // 결재함 A안 문서 칸에서 연 것 — 아래 줄(누구 · 기간)은 그 문서에서 읽는다(올린 사람 결재 띠 등 다른 곳은 지금처럼)
+    if (el.closest('#ibDoc')) { var da = apprFind(+el.dataset.apvid, el.dataset.apvk || ''); sub = da ? ownerLabel(da) + ' · ' + ibPer(da).long : ''; }
+    openPanel('결재 문서 미리보기', sub,
       '<div id="apvBig" data-k="' + esc(key) + '" data-n="' + (n || 0) + '"><div class="pdfwait"><div class="spin"></div>' +
       '<div role="status">결재 문서를 그리는 중…</div></div></div>',
       '<span style="flex:1"></span><button class="btn" data-close>닫기</button>' +
@@ -8299,7 +9381,13 @@
       scrollMore(w);
       if (MORE_RO) { MORE_RO.observe(w); if (w.firstElementChild) MORE_RO.observe(w.firstElementChild); }
     });
+    // 결재함 A안 — 받기 전 뼈대로 다시 그렸으면 옛 문서 칸 노드를 그대로 다시 끼운다(data-hold — 펼친 미리보기 · 스크롤 그대로)
+    var ibph = document.querySelector('#inner #ibDoc[data-hold]');
+    if (ibph && IB_HOLD && !ibph.firstChild) { IB_HOLD.setAttribute('data-hold', ''); ibph.parentNode.replaceChild(IB_HOLD, ibph); }
+    IB_HOLD = null;
     apvMount();
+    ibFit();                // 결재함 A안 문서 칸 높이(다시 그리면 style 이 없어진다 — 그리기 바로 뒤에)
+    ibSync();               // 결재함 A안 온 화면 문서 칸 — 새로 그린 노드에 뒤 막기를 다시 건다
     mselSync();             // 여러 줄 골라 지우기 — 고른 칸·띠를 다시 맞춘다(2026-10-19)
     finSyncAll();           // 결재 완료 출력 — 찾기·팀 칸 반쯤·전체 선택·묶기 단추(2026-10-23)
     try { sfSync(); } catch (e) { console.warn('[안전운전 찾기]', e); }   // 관리 안전운전 직원별 — 찾기 맞춤 · 상자 높이 · 스크롤 상자는 사람 줄 수로(2026-12-01, 뒤 keepRestore · navKick 을 멈추지 않게)
@@ -15286,6 +16374,23 @@ window.EduGuard = {
     }
     if (ME) paintCycle();          // 화면마다 기간 규칙이 다를 수 있다(개인경비 20~19일)
     var keep = keepSave();         // 같은 화면을 다시 그리면 표 상자 스크롤·초점 그대로(2026-10-23)
+    // 결재함 A안 온 화면 문서 칸 — 새로 고침 · 탭 되살리기(IB_BOOT)는 결재함이 처음 다 그려질 때 그 문서를 다시 열고 이 페이지에 새 칸을 넣는다 ·
+    //   뒤로 · 앞으로 가기로 우리 칸에 왔으면(IB_RESTORE) 그 문서를 다시 연다
+    var ibBootPush = false;
+    if (LOADED && ibOn()) {
+      if (IB_BOOT) { var ibk = VIEW === 'inbox' ? IB_BOOT.k : ''; IB_BOOT = null; if (ibk && ibFind(ibk)) { INBOX_SEL = ibk; ibBootPush = true; } }
+      if (IB_RESTORE && VIEW === 'inbox') ibRestore();
+    }
+    // 결재함 A안 — 고른 문서가 결재함에서 빠졌으면 닫고 알린다(ibDrop) · 바꾸기 전 문서 칸과 그 안 초점을 잡아 둔다(그린 뒤 ibAdopt 가 같은 문서면 다시 끼운다)
+    var ibA = VIEW === 'inbox' && ibOn(), ibPrevDoc = null, ibAe = null;
+    if (ibA) {
+      ibDrop();
+      ibPrevDoc = $('ibDoc');
+      if (ibPrevDoc && !ibPrevDoc.getAttribute('data-dkey')) ibPrevDoc = null;
+      var ibA0 = document.activeElement;
+      ibAe = ibPrevDoc && ibA0 && ibPrevDoc.contains(ibA0) ? ibA0 : null;
+    }
+    $('inner').classList.toggle('ibwide', VIEW === 'inbox' && ibOn());      // 결재함 A안 — 1800 이상에서만 본문을 넓힌다(CSS)
     // 적재가 실패했으면 스켈레톤 대신 사유와 다시 시도 버튼을 보여 준다.
     $('inner').innerHTML = LOAD_ERR
       ? '<section class="sect"><div class="panel" style="padding:34px 24px;text-align:center">' +
@@ -15293,6 +16398,7 @@ window.EduGuard = {
         '<div class="dim" style="margin-bottom:16px">' + retryHint(LOAD_ERR) + '</div>' +
         '<button class="btn pri" id="btnRetryLoad">다시 불러오기</button></div></section>'
       : (LOADED ? stepChrome((VIEWS[VIEW] || viewClose)()) : (VIEWS[VIEW] || viewClose)());
+    if (ibA) ibAdopt(ibPrevDoc, ibAe);  // afterPaint(apvMount)보다 먼저 — 다시 끼운 문서 보기 그림을 다시 그리지 않게
     paintNavMode();
     portalHint();
     // 기간과 상관없는 화면(내 계정·조직도·권한 관리·교육 관리·안전교육)에서는 위 기간 단추를 숨긴다 — 눌러도 아무 일이 없었다(2026-10-15 2차)
@@ -15310,6 +16416,14 @@ window.EduGuard = {
     bindDrop($('hpDrop'), hpFiles);
     afterPaint();
     keepRestore(keep);             // .tall(자기 스크롤)·찾기로 숨긴 줄이 정해진 뒤에 되돌린다
+    // 결재함 A안 — 다른 문서가 열렸으면(다음 문서 · 알림) 그 문서는 맨 위부터(keepRestore 가 옛 문서 스크롤을 옮겨 놓았다)
+    if (IB_TOP0) { IB_TOP0 = false; var ibdb = document.querySelector('#ibDoc .ibdb'); if (ibdb) ibdb.scrollTop = 0; }
+    if (VIEW === 'inbox' && INBOX_SEL && ibSheet()) {
+      if (ibBootPush) ibPush(INBOX_SEL);
+      // 온 화면 문서 칸이 열린 채 다시 그렸으면 초점을 문서 칸 안에(떼었다 붙여 잃었으면 제목으로)
+      var iae = document.activeElement;
+      if (!iae || iae === document.body) { var ibt = $('ibDocT'); if (ibt) { try { ibt.focus({ preventScroll: true }); } catch (e) { } } }
+    }
     cmtPopCheck();                 // @ 목록을 연 칸이 다시 그려졌으면 목록을 닫는다(2026-11-26 Task 7)
     noteFocusCard();
     // 정렬 머리를 눌러 다시 그렸으면 그 머리로 포커스를 돌려준다(키보드로 누르던 자리를 잃지 않게).
@@ -15448,7 +16562,7 @@ window.EduGuard = {
 
   // 새로고침·탭 닫기 — 쳐 놓은 것이 있으면 브라우저가 한 번 묻게 한다. 회원 탈퇴를 보내는 중이어도(끝나 넘어갈 때 done 은 묻지 않는다).
   window.addEventListener('beforeunload', function (e) {
-    if (unsavedFills() || panelDirty() || LEAVE.sending) { e.preventDefault(); e.returnValue = ''; }
+    if (unsavedFills() || panelDirty() || LEAVE.sending || (VIEW === 'inbox' && INBOX_SEL && String(CMT_DRAFT[INBOX_SEL] || '').trim())) { e.preventDefault(); e.returnValue = ''; }
   });
 
   /* ══════════════════ 이벤트 ══════════════════ */
@@ -15470,9 +16584,18 @@ window.EduGuard = {
     if (NOTE.open && !e.target.closest('#noteBox')) openNotePop(false);
     if ((el = e.target.closest('[data-inboxmode]'))) {
       NAV_MODE = MODE_NAME[el.dataset.inboxmode] ? el.dataset.inboxmode : 'd'; INBOX_F = 'all';
+      IB_SW = { mode: '', keep: {} };   // 결재함 A안 다른 갈래 줄 — 갈래를 바꾸면 처음부터
+      // 결재함 A안 문서 칸 — 사람이 갈래를 바꿨다: 고른 문서를 알림 없이 비운다(우리 칸이 기록에 있으면 뺀다)
+      if (INBOX_SEL) { ibBack(); INBOX_SEL = ''; IB_SWPEND = false; ibSync(); }
       // 갈래를 바꿔도(운행일지·개인경비·법인카드 결재함) 받은 지 30초가 넘었으면 조용히 새로 받는다(2026-11-02)
       if (VIEW === 'inbox') { render(); apprRefresh(); navMove({ noAppr: !!APPR_BUSY }); } else go('inbox');
       window.scrollTo({ top: 0 }); return;
+    }
+    /* ── 결재함 A안 문서 칸 — ✕ · 줄 누름(줄 안 다른 단추 · 링크 · 칸은 그 일 그대로 — 검증 딱지 · 출력 딱지). 같은 줄을 또 눌러도 열린 채 ── */
+    if (e.target.closest('[data-ibclose]')) { ibClose(); return; }
+    if ((el = e.target.closest('#inner .ibwrap tr.ibrow'))) {
+      var ibx = e.target.closest('button,a,input,label,details,select,textarea');
+      if (!ibx || ibx.classList.contains('ibopen')) { ibOpen(el.getAttribute('data-akey'), e.detail === 0 ? 'key' : 'mouse'); return; }
     }
     if (e.target.closest('#btnKeep')) {
       if (CLOSE_ASK != null) { $('pFoot').innerHTML = CLOSE_ASK; CLOSE_ASK = null; }
@@ -16259,12 +17382,14 @@ window.EduGuard = {
         var nb = bellNarrow() ? $('uBtn') : $('bellBtn'); if (nb) { try { nb.focus(); } catch (er) { } }
         return;
       }
+      // 결재함 A안 문서 칸 — 옆 창 · @ 목록이 닫혀 있고 글 칸에 초점이 없고 한글 조합 중이 아닐 때만 닫는다(초점은 그 줄 단추로)
+      if (!$('panel').classList.contains('open') && INBOX_SEL && VIEW === 'inbox' && !cmtTextFocus() && !IME && !cmtIme() && !cmtPopOpen()) { ibClose(); return; }
       askClose(); document.body.classList.remove('nav-open');
     }
     // [ ] 로 앞뒤 주기 — 글자를 치는 중이거나 창이 열려 있으면 건드리지 않는다.
     if ((e.key === '[' || e.key === ']') && ME && !e.ctrlKey && !e.metaKey && !e.altKey &&
         !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !(document.activeElement || {}).isContentEditable &&
-        !$('panel').classList.contains('open')) {
+        !$('panel').classList.contains('open') && !(VIEW === 'inbox' && INBOX_SEL && ibSheet())) {
       e.preventDefault(); stepCycle(e.key === '[' ? -1 : 1); return;
     }
     if (e.key === 'Enter' && (e.target.id === 'u' || e.target.id === 'p')) doLogin();
@@ -17681,6 +18806,13 @@ window.EduGuard = {
       // 의견 모아 보기(2026-10-21) — 담당 상신 의견 → 결재자 승인 의견. 개인경비·법인카드 결재 띠도 같은 조각
       opinions: opinionsHtml,
       inbox: inbox, paintPills: paintPills, openSubmit: openSubmit,
+      // 결재함 A안(2026-12-02) — 순수 계산 손잡이(시험 · 다음 Task 가 같이 쓴다). C.inbox(내 차례)와 다른 이름
+      ib: { on: ibOn, hand: ibHand, boxes: ibBoxes, state: ibState, turnText: ibTurnText, line: ibLine, sr: ibSr, ext: ibExt, chip: ibChip, cnt: ibCnt, per: ibPer, vvFit: ibVvFit,
+        order: function () { return INBOX_ORDER.slice(); },
+        // 문서 칸(Task 4) — 시험이 고른 문서를 읽고 열고 닫는다
+        sel: function () { return INBOX_SEL; }, open: ibOpen, close: ibClose, find: ibFind, fit: ibFit, sheet: ibSheet,
+        // 온 화면 문서 칸(Task 5) — 시험이 writeHash 와 같은 길로 기간을 바꾸고 · 자판을 가짜 값으로 흉내 낸다
+        stepCycle: stepCycle, vv: function (o) { ibVvApply(o || {}); } },      // 내 차례 줄 차례(읽기만 — 시험이 turnOrder 와 견준다)
       // 마감 단계 진행 위치(2026-10-20 디자인 v2) — 검증 화면 단계 카드가 앞 단계 차례인지 본다(AU6-L9)
       stepNow: stepNow,
       addCycle: addCycle, cmpCycle: cmpCycle, currentCycle: currentCycle, kd: kd,
@@ -17698,6 +18830,7 @@ window.EduGuard = {
         match: finMatch, order: finOrder, fileTag: finFileTag, sync: finSync },
       keepDrop: keepDrop
     };
+    IB_C = C;          // 결재함 A안 — 출력 기록 모듈(C.prints)을 그릴 때 늦게 읽는다(ibPrint)
     (window.DrvExtQ || []).forEach(function (make) {
       var x;
       try { x = make(C) || {}; } catch (e) { console.error('확장 모듈을 붙이지 못했습니다:', e); return; }
@@ -17759,7 +18892,7 @@ window.EduGuard = {
   function verHold() {
     if (LOADING) return true;
     if (!LOADED) return loginTyped();
-    return !!(navHold() || unsavedFills() || panelDirty() || WRITE_N > 0 || !!EDUW || LEAVE.sending ||
+    return !!(navHold() || unsavedFills() || panelDirty() || WRITE_N > 0 || !!EDUW || LEAVE.sending || (VIEW === 'inbox' && !!INBOX_SEL && ibSheet()) ||
       EXT.hold.some(function (fn) { try { return !!fn(); } catch (e) { return true; } }));
   }
   if (window.AtecLive && window.AtecLive.verStart) {
@@ -17768,7 +18901,11 @@ window.EduGuard = {
       head: function () { return document.querySelector('#app header.top'); },
       main: function () { return $('main').getClientRects().length ? $('main') : $('login'); },
       // 열린 창의 글 — 옆 창 본문 · 알림 창(종 — 스스로 스크롤하는 상자). 기간 고르기 창은 머리띠에 붙어 함께 내려온다
-      boxes: function () { var a = []; if ($('panel').classList.contains('open')) a.push($('pBody')); if (NOTE.open) a.push($('notePop')); return a; }
+      boxes: function () {
+        var a = []; if ($('panel').classList.contains('open')) a.push($('pBody')); if (NOTE.open) a.push($('notePop'));
+        var ib = document.querySelector('#ibDoc .ibdb'); if (ib && ib.getClientRects().length) a.push(ib);      // 결재함 문서 칸 안 글(그 상자를 스크롤해 맞춘다)
+        return a;
+      }
     });
   }
   // 로그인 전이면 업무 결재 포털로 보낸다(보던 주소는 로그인 뒤 돌아오게). ?direct=1 이면 예전 로그인 화면을 쓴다.
