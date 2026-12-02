@@ -2053,8 +2053,8 @@
     var all = fz ? !!(window.Filer && a && window.Filer.of(a)) : !!fr;
     return {
       meta: { name: p.name, cycleName: cycName(cyc) + ' 법인카드' + sx, mark: mark, docNo: docNo },
-      person: p, periodLabel: cycName(cyc) + ' (' + R.span(cyc) + ')' + sx, boxes: boxes, boxLabels: C.boxLabels(a, filed), items: docItems(rows, p.name, all), verify: verify,
-      sheets: [{ boxes: boxes, boxLabels: C.boxLabels(a, filed) }]   // fillSigns 가 결재란 서명을 여기에 채운다(같은 객체)
+      person: p, periodLabel: cycName(cyc) + ' (' + R.span(cyc) + ')' + sx, boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u), items: docItems(rows, p.name, all), verify: verify,
+      sheets: [{ boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u) }]   // fillSigns 가 결재란 서명을 여기에 채운다(같은 객체)
     };
   }
   /** 검증 결과 → PDF 검증 쪽 재료. 빈칸(block)은 「[상신 막음]」을 붙여 불일치로 보인다. */
@@ -2910,9 +2910,10 @@
       var t = selTarget(C.state().CYCKEY);
       return t ? { card_no: t.card_no == null ? null : t.card_no, approval_id: t.approval_id == null ? null : t.approval_id, item_ids: idsOf(t) } : null;
     },
-    /** 같은 기간 가장 최근 내 문서(새 칸 모양 v2, 상태 상관없음) — 상신 창 결재선 미리 채우기 ③(SPEC §5-4, 초안 §2). */
+    /** 같은 기간 가장 최근 내 문서(새 칸 모양 — 예전 v1 밖, 상태 상관없음) — 상신 창 결재선 미리 채우기 ③(SPEC §5-4, 초안 §2).
+     *  묶음이 창과 같은지는 본체(sameMonthLine)가 본다(2026-12 사업부별 결재란 — r1 · s1 문서도 여기서 거르지 않는다). */
     lineFrom: function (cyc) {
-      return myDocs(cyc).filter(function (a) { return (a.steps || []).length && (C.boxSetOf ? C.boxSetOf(a) === 'v2' : a.box_set === 'v2'); })
+      return myDocs(cyc).filter(function (a) { return (a.steps || []).length && (C.boxSetOf ? C.boxSetOf(a) !== 'v1' : (a.box_set && a.box_set !== 'v1')); })
         .sort(function (x, y) { return cmpS(y.submitted_at, x.submitted_at) || (Number(y.id) || 0) - (Number(x.id) || 0); })[0] || null;
     },
     /** 결재함 「수정 후 다시 상신 →」 — 내 반려·회수 문서마다(그 기간 줄을 받았으면 그 문서가 대상(줄이 있다)일 때만, 받지 않았으면 고칠 화면으로 가는 길은 둔다). */

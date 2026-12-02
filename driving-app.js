@@ -3877,8 +3877,20 @@
   var BOXES_V1 = ['담당', '팀장', '실장', '사업부장', '대표이사'];
   var BOXES_V2 = ['담당', '센터·파트장', '팀장', '사업부장', '대표이사'];
   var BOXES = BOXES_V2;                  // 새 상신 · 상신 전 미리보기
-  /** 결재 건의 결재선이 어느 칸 모양으로 저장됐나 — box_set 이 'v2' 면 새 모양, 없거나 'v1' 이면 예전 건(v1). */
-  function boxSetOf(a) { return a && a.box_set === 'v2' ? 'v2' : 'v1'; }
+  /* 사업부별 결재란(2026-12 — appr-boxes.js ApprBoxes): 묶음 v2(기본) · r1(연구소 — 담당 · 팀장 · 실장 · 연구소장 · 대표이사) ·
+     s1(시스템운영실 · 플랫폼개발실 — 담당 · 파트장 · 팀장 · 실장 · 대표이사). 결재 건의 box_set 은 상신 때 굳고 문서는 그 칸으로,
+     상신 전(살아 있는 문서)은 규칙 주인의 지금 묶음(boxSetFor)으로 그린다. BOXES · BOXES_V1 · APPR_BOXES · LINE_BOXES 는 v2 그대로.
+     도우미가 없으면(옛 html 이 새 본체를 실었을 때) 기본 묶음만 아는 예전 꼴로 돈다. */
+  function apprBx() { return window.ApprBoxes || null; }
+  /** 결재 건의 결재선이 어느 칸 모양으로 저장됐나 — box_set 이 'v2' · 'r1' · 's1' 이면 그것, 없거나 'v1'(그 밖)이면 예전 건(v1). */
+  function boxSetOf(a) { var s = a && a.box_set; return s === 'v2' || s === 'r1' || s === 's1' ? s : 'v1'; }
+  /** 묶음의 칸 이름 다섯(담당 · 대표이사 포함 — 사본). */
+  function setLabels(set) { var X = apprBx(); return X ? X.labelsOf(set) : (set === 'v1' ? BOXES_V1 : BOXES_V2).slice(); }
+  /** 규칙 주인의 지금 묶음 — x = 조직도 줄 · 굳은 제출자(객체면 그 사업부) 또는 계정 아이디(그 계정의 조직도 줄). 없으면 'v2'. */
+  function boxSetFor(x) {
+    var X = apprBx(), o = x && typeof x === 'object' ? x : (x ? orgOf(x) : null);
+    return X && o ? X.setOfDivision(o.division) : 'v2';
+  }
   /**
    * 그 결재 건의 문서에 찍을 결재란 칸 이름 5개(담당 포함).
    * 결재 중·완료 건은 그 건의 칸 모양 그대로(예전 건은 예전 칸). 상신 전(a 없음)·결재선 없는 건·반려·회수된 건은
@@ -3890,9 +3902,11 @@
     if (filed === undefined) filed = FROZEN_ON;
     return !a || a.status === 'draft' || (!filed && (a.status === 'rejected' || a.status === 'withdrawn'));
   }
-  function boxLabels(a, filed) {
+  /*  who = 규칙 주인(상신 전 문서의 묶음을 고른다 — 법인차는 제출자 조직도 줄 · 그 밖은 계정 아이디). 안 주면 그 건의 상신자 · 없으면 나(2026-12 사업부별 결재란). */
+  function boxLabels(a, filed, who) {
     var live = docLive(a, filed) || !(a.steps || []).length;
-    return !live && boxSetOf(a) === 'v1' ? BOXES_V1 : BOXES_V2;
+    if (!live) return setLabels(boxSetOf(a));
+    return setLabels(boxSetFor(who != null ? who : (a && a.username) || myName()));
   }
   /**
    * 문서(PDF·엑셀·인쇄)의 결재란 칸 값 — 세 문서가 같이 쓴다. { 칸 이름: { name, date, signId } }, 없는 칸 = 빗금.
@@ -3902,7 +3916,7 @@
   function docBoxes(a, name, liveSign, who, filed) {
     var at = a && a.submitted_at ? Date.parse(a.submitted_at) : NaN;
     var live = docLive(a, filed);
-    var labels = boxLabels(a, filed);
+    var labels = boxLabels(a, filed, who);
     var b = { 담당: { name: name, date: !live && isFinite(at) ? md(at) : '', signId: live ? (liveSign || null) : ((a.snapshot || {}).sign_id || null) } };
     if (!live) ((a && a.steps) || []).forEach(function (s) {
       if (s.box && labels.indexOf(s.box) > 0) {
@@ -3915,9 +3929,11 @@
     //   법인차 문서(2026-12-01)는 상신 때 굳은 제출자로 · 상신 전 미리 보기는 who(아이디 또는 제출자 조직도 줄)로 본다
     //   대표이사 전자 결재(2026-12-01): 사업부장 창에서 올린 새 문서는 요약에 표시(ceo_open)가 있다 — 그 문서의 비운 대표이사 칸은 빗금(사용자 「× = 빗금」).
     //   표시 없는 문서(그 전에 올린 모든 문서 · 옛 탭이 올린 문서)와 상신 전 · 반려 · 회수 미리 보기는 지금 그대로
+    //   사업부별 결재란(2026-12): 「사업부장」 대신 맨 위 장(isTopHead — 연구소장 · 실장 포함). 올린 문서는 그 건의 묶음으로(예전 v1 · v2 문서는 사업부장 · 공장장),
+    //   상신 전 미리 보기는 규칙 주인의 지금 묶음으로 본다
     var open = !live && !!(a && a.snapshot && a.snapshot.ceo_open === true);
     var fl = !live && window.Filer ? window.Filer.of(a) : null;
-    if (!open && !b['대표이사'] && isDivHead(fl || who || (a && a.username))) b['대표이사'] = { name: '', date: '' };
+    if (!open && !b['대표이사'] && isTopHead(fl || who || (a && a.username), live ? undefined : boxSetOf(a))) b['대표이사'] = { name: '', date: '' };
     return b;
   }
 
@@ -3974,7 +3990,7 @@
     if (cur && !ok(cur)) cur = null;
     var latest = function (list) {
       return list.filter(function (a) {
-        return a.username === mine && a.cycle !== CYCKEY() && (a.steps || []).length && boxSetOf(a) === 'v2' && ok(a);
+        return a.username === mine && a.cycle !== CYCKEY() && (a.steps || []).length && boxSetOf(a) === SUB_SET && ok(a);
       }).sort(function (a, b) { return (b.submitted_at || '').localeCompare(a.submitted_at || ''); })[0];
     };
     // 개인경비·법인카드는 그 종류 결재 건에서 먼저 찾고, 처음 올리는 것이면 운행일지 때의 결재선을 불러온다.
@@ -3984,8 +4000,9 @@
     var past = cur || mon || (kd ? (latest(kd.rows() || []) || latest(APPR)) : latest(APPR));
     var st = past ? usableSteps(past.steps) : null;
     if (!st) return null;
-    var w = topFill({ steps: st, notes: [] }, subOwner());
-    return { steps: w.steps, notes: w.notes, top: w.top };
+    // 사업부별 결재란(2026-12): 창의 묶음(SUB_SET)으로 올린 문서만 · 맨 위 장 채우기 뒤 전결 뒤 칸을 자른다(대표이사 칸은 남김 — 단추 글과 불러오는 것이 같다)
+    var w = topFill({ steps: st, notes: [] }, subOwner(), SUB_SET), c = subCut(w);
+    return { steps: c.steps, notes: c.notes, top: w.top, cut: c.cut };
   }
   /** 지난번 결재선의 칸들 [{approver, box}](previousLine 의 steps) — 없으면 null. */
   function previousSteps() { var pl = previousLine(); return pl ? pl.steps : null; }
@@ -3993,25 +4010,25 @@
    *  한 기간에 문서가 여럿인 종류는 모듈 mine(기간) = 이번 상신이 덮을 죽은 대상 문서(다시 상신) — 새 문서면 null. */
   function sameCycleLine() {
     var kd = kindDef(SUB_KIND), cur = kd ? kd.mine(CYCKEY()) : myAppr();
-    return cur && (cur.status === 'rejected' || cur.status === 'withdrawn') && (cur.steps || []).length && boxSetOf(cur) === 'v2' ? cur : null;
+    return cur && (cur.status === 'rejected' || cur.status === 'withdrawn') && (cur.steps || []).length && boxSetOf(cur) === SUB_SET ? cur : null;
   }
   /** 같은 기간 가장 최근 내 문서(새 칸 모양 v2, 상태 상관없음) — 한 기간에 문서가 여럿인 종류(법인카드 추가 상신, 2026-11-03 SPEC §5-4 ③)의 모듈 lineFrom(기간).
    *  갈고리가 없으면(운행일지·개인경비·옛 모듈) null — 예전 그대로. */
   function sameMonthLine() {
     var kd = kindDef(SUB_KIND), d = kd && typeof kd.lineFrom === 'function' ? kd.lineFrom(CYCKEY()) : null;
-    return d && d.username === myName() && (d.steps || []).length && boxSetOf(d) === 'v2' ? d : null;
+    return d && d.username === myName() && (d.steps || []).length && boxSetOf(d) === SUB_SET ? d : null;
   }
   /** 지금 규칙(새 칸 모양 · 칸마다 한 명 · 결재할 수 있는 사람)으로 거른 [{approver, box}], 칸 순서. 남는 것이 없으면 null.
    *  칸은 상신 창의 네 칸(LINE_BOXES) — 대표이사 칸도 남긴다(2026-12-01 대표이사 전자 결재: 반려 뒤 다시 올려도 대표이사에게 간다). */
   function usableSteps(steps) {
     // 버튼에 적는 것과 실제로 불러오는 것이 같아야 한다 — 미리 걸러 둔다. 예전 화면에서 만든 결재선은 칸이 겹치거나 비어 있을 수 있다.
-    var seenB = {};
+    var seenB = {}, LB = subLine();                                 // 창의 묶음 칸(2026-12 사업부별 결재란)
     var out = (steps || []).filter(function (s) {
       if (!s.approver || !canApprove(s.approver)) return false;      // 본인 칸도 그대로(2026-10-07 본인 넣기 허용)
-      if (LINE_BOXES.indexOf(s.box) < 0 || seenB[s.box]) return false;
+      if (LB.indexOf(s.box) < 0 || seenB[s.box]) return false;
       seenB[s.box] = 1; return true;
     }).map(function (s) { return { approver: s.approver, box: s.box }; })
-      .sort(function (x, y) { return LINE_BOXES.indexOf(x.box) - LINE_BOXES.indexOf(y.box); });
+      .sort(function (x, y) { return LB.indexOf(x.box) - LB.indexOf(y.box); });
     return out.length ? out : null;
   }
   /**
@@ -4025,11 +4042,15 @@
     for (var i = 0; i < ORG.length; i++) if (ORG[i].username === u && ORG[i].active !== false) return ORG[i];
     return null;
   }
-  /** 조직도 직책이 사업부장인가 — 그 사람이 올린 문서는 대표이사 칸을 손 서명 빈칸으로 둔다(2026-10-14).
-   *  x = 계정 아이디(그 계정의 조직도 줄) 또는 객체(2026-12-01 법인차 제출자 — 조직도 줄은 role, 굳은 제출자는 role 이 없어 position). */
-  function isDivHead(x) {
-    if (x && typeof x === 'object') return String((x.role != null ? x.role : x.position) || '').trim() === '사업부장';
-    var o = x ? orgOf(x) : null; return !!(o && String(o.role || '').trim() === '사업부장');
+  /** 맨 위 장인가 — 그 사람이 올린 문서는 대표이사 칸을 손 서명 빈칸으로 두고(2026-10-14), 상신 창이 본인 · 대표이사를 미리 채운다(2026-12-01).
+   *  x = 계정 아이디(그 계정의 조직도 줄) 또는 객체(2026-12-01 법인차 제출자 — 조직도 줄은 role, 굳은 제출자는 role 이 없어 position).
+   *  2026-12 사업부별 결재란: 직책이 그 묶음의 맨 위 칸 직책(ApprBoxes.TOP_ROLES — v1 · v2 사업부장 · 공장장 · r1 사업부장 · 연구소장 · 소장 · s1 실장)인가.
+   *  set 을 안 주면 그 줄 사업부의 묶음. 도우미가 없으면 예전 그대로(직책 사업부장). */
+  function isTopHead(x, set) {
+    var o = x && typeof x === 'object' ? x : (x ? orgOf(x) : null), X = apprBx();
+    if (!o) return false;
+    if (X) return X.isTopHead(o, set);
+    return String((o.role != null ? o.role : o.position) || '').trim() === '사업부장';
   }
   function orgLabel(u) {
     var o = orgOf(u), p = personOf(u);
@@ -4070,7 +4091,7 @@
        · 센터·파트 없이 팀 직속이면 센터·파트장 칸은 말없이 비운다(담당 → 팀장 → 사업부장).
        · 그 자리에 장이 없거나, 둘 이상이거나, 장에게 앱 계정이 없거나 조직도에서 내려가 있으면 비우고 까닭을 적는다
          (「센터·파트장: 조직도에 직책이 없어요. 직접 골라 주세요.」).
-       · 다만 상신자(법인차 계정은 고른 제출자)의 조직도 직책이 사업부장이면(맨 위 장 — isDivHead 하나로 정한다) 위 계산 뒤에
+       · 다만 상신자(법인차 계정은 고른 제출자)의 조직도 직책이 사업부장이면(맨 위 장 — isTopHead 하나로 정한다) 위 계산 뒤에
          사업부장 칸 = 본인 · 대표이사 칸 = 조직도의 대표이사(ceoPick)를 채운다(topFill — 2026-12-01 사용자 「사업부장이 올린 문서는 본인 승인 뒤 대표님」).
          이 채우기는 미리 채우는 출처가 무엇이든(반려·회수 · 같은 기간 · 지난번 · 관리자 지정 · 자동) 걸리고, 이 화면에서 넣다 만 결재선에만 안 걸린다.
      미리 채운 칸도 지금처럼 칸마다 바꾸거나 × 로 비울 수 있다 — 결재선의 정본은 여전히 상신자다. */
@@ -4080,10 +4101,17 @@
    *  법인차 계정은 제출자가 사업부장일 때 — 승인은 제출자 개인 계정이 한다. */
   var APPR_HINT_TOP = '상신 창을 열면 사업부장 칸에는 본인이, 대표이사 칸에는 조직도의 대표이사가 미리 채워져요. 상신한 뒤 결재함에서 본인 칸을 먼저 승인해 주세요. 칸마다 바꾸거나 비울 수 있어요.';
   var APPR_HINT_CAR = '상신 창을 열면 사업부장 칸에는 제출자가, 대표이사 칸에는 조직도의 대표이사가 미리 채워져요. 상신한 뒤 제출자가 자기 계정 결재함에서 먼저 승인해야 해요. 칸마다 바꾸거나 비울 수 있어요.';
-  /** 결재 카드(상신 전) 안내 — kind '' | 'expense' | 'card'. 규칙 주인(법인차 계정은 지금 제출자 · 그 밖은 본인 조직도 줄)이 맨 위 장이면 위 글, 아니면 지금 글(APPR_HINT). */
+  /** 결재 카드(상신 전) 안내 — kind '' | 'expense' | 'card'. 규칙 주인(법인차 계정은 지금 제출자 · 그 밖은 본인 조직도 줄)이 맨 위 장이면 위 글, 아니면 지금 글(APPR_HINT).
+   *  사업부별 결재란(2026-12): 일반 글의 칸 셋은 규칙 주인 묶음의 지정 칸(연구소 팀장, 실장, 연구소장 등) — 기본 묶음은 APPR_HINT 글자 그대로. C.apprHint 는 지금 글 그대로. */
   function apprHintFor(kind) {
     var me = myName(), car = isCar(me), owner = car ? filerNow(kind || '') : orgOf(me);
-    return owner && isDivHead(owner) ? (car ? APPR_HINT_CAR : APPR_HINT_TOP) : APPR_HINT;
+    if (!owner || !isTopHead(owner)) {
+      var Xg = apprBx(), sg = owner ? boxSetFor(owner) : 'v2';
+      return Xg && sg !== 'v2' ? APPR_HINT.replace(APPR_BOXES.join(', '), Xg.apprBoxes(sg).join(', ')) : APPR_HINT;
+    }
+    // 맨 위 칸 — 규칙 주인의 묶음(2026-12 사업부별 결재란 — 연구소 연구소장 · 실 실장, 기본은 사업부장 그대로)
+    var X = apprBx(), tb = X ? X.topBoxOf(boxSetFor(owner)) : TOP_BOX;
+    return (car ? APPR_HINT_CAR : APPR_HINT_TOP).replace('사업부장 칸에는', tb + ' 칸에는');
   }
   var AUTO_LEVELS = [
     { box: '센터·파트장', roles: ['센터장', '파트장'], key: 'unit' },
@@ -4096,7 +4124,19 @@
    *   top: 맨 위 장 채우기({ self, ceo, low } — self 가 사업부장일 때만, 아니면 null), owner: 그 규칙 주인(self, 아니면 null) }
    *   low = 본인 칸 · 대표이사를 채우기 전에 아래 칸을 조직도로 채웠는가(팀 · 센터 칸이 적힌 사업부장 줄)
    */
+  /*  사업부별 결재란(2026-12): 계산은 ApprBoxes.lineAt(자리의 층 · 장의 직책 → 묶음 칸 · 묶음 = 자리의 사업부) — 돌려주는 값에 set(묶음) · selfBox(본인이 장이라 건너뛴 칸 —
+        전결을 한 칸 올릴 때만 쓴다)가 붙는다. 맨 위 장(isTopHead — 그 묶음의 맨 위 칸 직책)이면 그 위에 topFill(맨 위 칸 = 본인 · 대표이사).
+        도우미가 없으면(옛 html) 아래 예전 계산(기본 묶음) 그대로. */
   function lineAt(pos, self) {
+    var X = apprBx();
+    if (X) {
+      var r = X.lineAt(ORG, pos, self, canApprove);
+      if (self && isTopHead(self, r.set)) {
+        var lw = r.steps.length > 0, tw = topFill({ steps: r.steps, notes: r.notes }, self, r.set);
+        return { set: r.set, steps: tw.steps, notes: tw.notes, selfBox: r.selfBox, top: { self: tw.top.self, ceo: tw.top.ceo, low: lw }, owner: self };
+      }
+      return { set: r.set, steps: r.steps, notes: r.notes, selfBox: r.selfBox, top: null, owner: null };
+    }
     var steps = [], notes = [];
     var same = function (o, key) {
       if ((o.division || '') !== (pos.division || '')) return false;
@@ -4117,16 +4157,16 @@
       steps.push({ approver: h.username, box: lv.box });
     });
     // 맨 위 장(조직도 직책 사업부장 — 위 「본인이 장이면 건너뜀」과 따로, 사업부 칸이 빈 줄도 같다)이면 본인 칸 · 대표이사를 얹는다(2026-12-01)
-    if (self && isDivHead(self)) {
+    if (self && isTopHead(self)) {
       var low = steps.length > 0, w = topFill({ steps: steps, notes: notes }, self);
-      return { steps: w.steps, notes: w.notes, top: { self: w.top.self, ceo: w.top.ceo, low: low }, owner: self };
+      return { set: 'v2', steps: w.steps, notes: w.notes, selfBox: '', top: { self: w.top.self, ceo: w.top.ceo, low: low }, owner: self };
     }
-    return { steps: steps, notes: notes, top: null, owner: null };
+    return { set: 'v2', steps: steps, notes: notes, selfBox: '', top: null, owner: null };
   }
-  /** 이 계정 사람의 자동 결재선. 조직도에 없으면 steps 없이 까닭 하나. */
+  /** 이 계정 사람의 자동 결재선. 조직도에 없으면 steps 없이 까닭 하나(기본 묶음). */
   function autoLine(u) {
     var me = orgOf(u);
-    if (!me) return { steps: [], notes: [{ box: '', why: '조직도에 없어요', t: '조직도에 없어 결재선을 미리 채우지 못했어요. 직접 골라 주세요.' }], top: null, owner: null };
+    if (!me) return { set: 'v2', selfBox: '', steps: [], notes: [{ box: '', why: '조직도에 없어요', t: '조직도에 없어 결재선을 미리 채우지 못했어요. 직접 골라 주세요.' }], top: null, owner: null };
     return lineAt({ division: me.division || '', team: me.team || '', unit: me.unit || '' }, me);
   }
 
@@ -4134,7 +4174,7 @@
      대표이사 칸(CEO_BOX)도 보통 칸이다 — 상신 창에서 누구나 넣고 바꾸고 × 로 비운다(비우면 빗금 · 건너뜀). 서버(approval-act)도 받는다.
        · 대표이사 = 조직도의 활성 줄 가운데 직책이 대표이사이고 직급이 회장이 아닌 줄 → 앱 계정이 이어져 결재할 수 있는 분이 정확히 한 명일 때만(ceoPick).
          둘 이상 · 계정 없음 · 제외 · 없음이면 고르지 않고 까닭을 적는다. 아이디는 코드에 적지 않는다.
-       · 맨 위 장(규칙 주인 subOwner 의 조직도 직책 사업부장 — isDivHead)의 문서는 사업부장 칸이 비면 본인, 대표이사 칸이 비면 대표이사를 넣는다(topFill).
+       · 맨 위 장(규칙 주인 subOwner 의 조직도 직책 사업부장 — isTopHead)의 문서는 사업부장 칸이 비면 본인, 대표이사 칸이 비면 대표이사를 넣는다(topFill).
          본인 칸은 자동 승인하지 않는다 — 상신한 뒤 본인이 결재함에서 직접 승인한다(지금 규칙).
        · 대표이사 칸에 상신자 본인 · 법인차 문서의 제출자 개인 계정 · 법인차(공용) 계정은 넣을 수 없다(ceoBlock — 서버 kinds.ts ceoSelfError · ceoCarError 와 같은 판정).
        · 사업부장 창의 상신에는 ceo_open: true 를 싣는다 — 서버가 요약에 굳히고, 그 문서의 비운 대표이사 칸은 빗금(docBoxes).
@@ -4167,8 +4207,11 @@
   /** 맨 위 장 채우기 — 규칙 주인(owner — 조직도 줄)이 사업부장이면 결재선(line = { steps, notes })의 빈 사업부장 칸에 본인, 빈 대표이사 칸에 대표이사.
    *  사람이 든 칸은 그대로. 못 넣으면 그 칸 까닭이 아직 없을 때만 까닭을 더한다. 사업부장이 아니면 그대로(top null).
    *  돌려주는 값 { steps(칸 차례 — 새 배열), notes, top: { self: 본인을 넣었나, ceo: 대표이사를 넣었나 } | null } */
-  function topFill(line, owner) {
-    if (!isDivHead(owner)) return { steps: line.steps, notes: line.notes, top: null };
+  /*  사업부별 결재란(2026-12): set = 결재선의 묶음(안 주면 규칙 주인의 묶음 boxSetFor) — 맨 위 장 판정 · 맨 위 칸(v2 사업부장 · r1 연구소장 · s1 실장) · 칸 차례가 그 묶음. */
+  function topFill(line, owner, set) {
+    var X = apprBx(), st = set || boxSetFor(owner);
+    if (!isTopHead(owner, st)) return { steps: line.steps, notes: line.notes, top: null };
+    var TOP_BOX = X ? X.topBoxOf(st) : BOXES[3], LINE_BOXES = X ? X.lineBoxes(st) : BOXES.slice(1);
     var steps = line.steps.slice(), notes = line.notes.slice(), top = { self: false, ceo: false };
     var at = function (b) { return steps.some(function (s) { return s.box === b; }); };
     var noted = function (b) { return notes.some(function (n) { return n.box === b; }); };
@@ -4188,8 +4231,34 @@
   }
   /** 상신 창의 규칙 주인 — 법인차 계정은 고른 제출자(조직도 줄), 일반 계정은 상신자 본인의 조직도 줄. 없으면 null. */
   function subOwner() { return isCar(myName()) ? filerNow(SUB_KIND) : orgOf(myName()); }
-  /** 상신 창 주인이 맨 위 장(사업부장)인가 — 미리 채우기 · 다음 칸 · 보내는 값(ceo_open)이 같이 쓴다. */
-  function subTop() { return isDivHead(subOwner()); }
+  /** 상신 창 주인이 맨 위 장(그 묶음의 맨 위 칸 직책 — 2026-12 사업부별 결재란)인가 — 미리 채우기 · 다음 칸 · 보내는 값(ceo_open)이 같이 쓴다. */
+  function subTop() { return isTopHead(subOwner(), SUB_SET); }
+  /* ── 상신 창의 묶음 · 전결(2026-12 사업부별 결재란) ──
+     창을 열 때(openSubmit) · 법인차 제출자로 다시 채울 때(filerFill) 맨 앞 subRules() 가 정한다 — 칸 반복 · 미리 채우기 · 자르기 · 보내는 box_set 이 모두 이것.
+       SUB_SET = 규칙 주인(subOwner)의 묶음(없으면 v2) · SUB_FIN = 전결 칸(ApprBoxes.finalFor — 본인이 장이라 건너뛴 칸(selfBox)이 전결 칸과 같거나 위면 한 칸 위).
+     전결 뒤 칸(대표이사 칸 밖)은 미리 채울 때 한 번 자른다(cutLine) — 상신자가 다시 넣는 것은 막지 않는다. 도우미가 없으면 기본 묶음 · 자르지 않음. */
+  var SUB_SET = 'v2', SUB_FIN = BOXES[3];
+  function subRules() {
+    var X = apprBx(), o = subOwner();
+    SUB_SET = o ? boxSetFor(o) : 'v2';
+    SUB_FIN = X ? X.finalFor(SUB_SET, SUB_KIND, subAmount(), subSelfBox()) : BOXES[3];
+  }
+  /** 개인경비 문서 금액(모듈 docAmount — 그 기간 줄을 못 받았으면 null), 그 밖 문서는 null. */
+  function subAmount() { var KD = kindDef(SUB_KIND); return SUB_KIND === 'expense' && KD && typeof KD.docAmount === 'function' ? KD.docAmount() : null; }
+  /** 규칙 주인이 그 층의 장이라 건너뛴 칸(ApprBoxes.lineAt selfBox) — 없으면 ''. */
+  function subSelfBox() {
+    var X = apprBx(), o = subOwner();
+    return X && o ? X.lineAt(ORG, { division: o.division || '', team: o.team || '', unit: o.unit || '' }, o, canApprove).selfBox : '';
+  }
+  /** 상신 창 칸(담당 밖 넷) · 고르는 칸(담당 · 대표이사 밖 셋) · 맨 위 칸 — 지금 묶음(SUB_SET). */
+  function subLine() { var X = apprBx(); return X ? X.lineBoxes(SUB_SET) : LINE_BOXES.slice(); }
+  function subAppr() { var X = apprBx(); return X ? X.apprBoxes(SUB_SET) : APPR_BOXES.slice(); }
+  function subTopBox() { var X = apprBx(); return X ? X.topBoxOf(SUB_SET) : TOP_BOX; }
+  /** 미리 채운 결재선({ steps, notes }) 자르기 — 전결(SUB_FIN) 뒤 칸 가운데 대표이사 밖 · keep(손으로 넣은 칸) 밖. { steps, notes, cut } — 도우미가 없으면 그대로. */
+  function subCut(line, keep) {
+    var X = apprBx();
+    return X ? X.cutLine(line, SUB_SET, SUB_FIN, keep) : { steps: line.steps, notes: line.notes, cut: [] };
+  }
   /** 대표이사 칸에 u 를 넣을 수 없는 까닭(알림 글의 목적어 — '본인을' · '법인차 계정을' · '제출자를'), 넣을 수 있으면 ''.
    *  서버(approval-act kinds.ts)와 같은 차례 · 판정: 상신자 본인(ceoSelfError — 상신자 조직도 직책이 대표이사면 된다) → 법인차(공용) 계정(ceoCarError) →
    *  법인차 문서의 고른 제출자 개인 계정(ceoSelfError 「제출자를」 — 제출자 조직도 직책이 대표이사면 된다). */
@@ -4207,9 +4276,9 @@
    *  둘 다 안 넣었으면 '' (지금 출처 글만). */
   function topSay(t, car) {
     if (!t || (!t.self && !t.ceo)) return '';
-    var who = car ? '제출자를' : '본인을';
-    return t.self && t.ceo ? '사업부장 칸에는 ' + who + ', 대표이사 칸에는 조직도의 대표이사를 미리 채웠어요.'
-      : t.self ? '사업부장 칸에는 ' + who + ' 미리 채웠어요.'
+    var who = car ? '제출자를' : '본인을', tb = subTopBox();      // 맨 위 칸 — 창의 묶음(2026-12 사업부별 결재란 — 기본은 사업부장)
+    return t.self && t.ceo ? tb + ' 칸에는 ' + who + ', 대표이사 칸에는 조직도의 대표이사를 미리 채웠어요.'
+      : t.self ? tb + ' 칸에는 ' + who + ' 미리 채웠어요.'
         : '대표이사 칸에는 조직도의 대표이사를 미리 채웠어요.';
   }
 
@@ -4255,9 +4324,12 @@
   function lineOverride(u) { var x = u && LINE_OV[u]; return x ? x.boxes : null; }
   /** 지정(boxes)을 자동 결재선(al = lineAt·autoLine 결과)에 칸마다 얹는다. self = 상신자 아이디(본인 칸은 비움).
    *  돌려주는 값 { steps, notes, part: 자동 칸이 섞였나, top: 맨 위 장 채우기({ self, ceo }) | null — al 이 맨 위 장 결재선(al.top · al.owner)일 때만 } */
+  /*  사업부별 결재란(2026-12): 칸 = 결재선 묶음(al.set)의 고르는 칸 셋. 지정에 그 묶음에 없는 칸 키(다른 묶음 칸)가 있으면 빼고 칸 없는 까닭(keep)으로 남긴다.
+        돌려주는 값에 set · selfBox 를 이어 붙인다(전결 판정은 상신 창이 한다). */
   function applyOverride(al, boxes, self) {
-    var steps = [], notes = [], anyAuto = false;
-    APPR_BOXES.forEach(function (b) {
+    var steps = [], notes = [], anyAuto = false, X = apprBx(), set = al.set || 'v2';
+    var AB = X ? X.apprBoxes(set) : APPR_BOXES;
+    AB.forEach(function (b) {
       var a = al.steps.filter(function (s) { return s.box === b; })[0];
       var an = al.notes.filter(function (n) { return n.box === b; });
       if (!Object.prototype.hasOwnProperty.call(boxes, b)) {          // 자동
@@ -4278,12 +4350,18 @@
     });
     // 칸 없는 까닭(조직도에 없음)은 자동 칸이 하나라도 남을 때만
     if (anyAuto) al.notes.forEach(function (n) { if (!n.box) notes.push(n); });
+    // 그 묶음에 없는 칸 키(다른 묶음 칸 — 사람이 다른 사업부로 옮겼을 때 등) — 빼고 채웠다는 까닭(칸 없음 · keep)
+    if (X) Object.keys(boxes).forEach(function (k) {
+      if (AB.indexOf(k) >= 0) return;
+      var sn = X.SET_NAME[set] || '기본';
+      notes.push({ box: '', keep: true, why: sn + ' 결재란에 없는 칸이에요', t: '관리자가 지정한 ' + k + ' 칸은 ' + sn + ' 결재란에 없는 칸이에요. 그 칸은 빼고 채웠어요.' });
+    });
     // 맨 위 장 — 지정을 얹은 결재선 위에 본인 칸 · 대표이사(2026-12-01). 세 칸 반복 · part 는 위 그대로(일반 직원은 지금과 같다)
     if (al.top && al.owner) {
-      var w = topFill({ steps: steps, notes: notes }, al.owner);
-      return { steps: w.steps, notes: w.notes, part: anyAuto, top: w.top };
+      var w = topFill({ steps: steps, notes: notes }, al.owner, set);
+      return { set: set, selfBox: al.selfBox || '', steps: w.steps, notes: w.notes, part: anyAuto, top: w.top };
     }
-    return { steps: steps, notes: notes, part: anyAuto, top: null };
+    return { set: set, selfBox: al.selfBox || '', steps: steps, notes: notes, part: anyAuto, top: null };
   }
   /** 이 사람의 실제로 미리 채워질 결재선(지정 + 자동). over = 관리자 지정이 있는가. */
   function effLine(u) {
@@ -5458,7 +5536,9 @@
       '.ag-b small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '@media (max-width:900px){#panel .sheet:has(#pBody > .agrid){height:92dvh}}',
       // 결재 띠 머리 「결재함에서 승인」 · 「회수」 한 덩이(Task 5) — 좁은 폭에서 줄이 바뀌어도 두 단추가 같은 줄 · 혼자 내려가면 오른쪽 끝(margin-left:auto)
-      '.ahd>.aturn{display:flex;align-items:center;gap:11px;flex:0 0 auto;margin-left:auto}'
+      '.ahd>.aturn{display:flex;align-items:center;gap:11px;flex:0 0 auto;margin-left:auto}',
+      // 인쇄 결재란(2026-12 사업부별 결재란) — 좁은 폭에서 표가 줄어도 다섯 칸이 같은 폭(17mm 아래로 안 줄임 · 「연구소장」 칸만 넓어지지 않게). A4 인쇄는 그대로
+      '@media print{.pappr th:not(.plabel),.pappr td{min-width:17mm}}'
     ].join('');
     document.head.appendChild(s);
   }
@@ -5485,6 +5565,10 @@
     //   (한 기간에 문서가 여럿인 종류 — 법인카드 추가 상신, 2026-11-03 SPEC §5-4: ② 다음에 「같은 기간 가장 최근 문서의 결재선」(새 칸 모양, 상태 상관없음 — 모듈 lineFrom))
     //   법인차 계정(2026-12-01 법인차 제출자 — 설계 §7-8 · 7-9 · 7-18)은 지금 제출자 기준 차례로 따로(filerOpen). 일반 계정은 아래 예전 차례 그대로
     //   맨 위 장(사업부장 — 2026-12-01 대표이사 전자 결재)은 ①을 뺀 모든 출처 위에 본인 칸 · 대표이사를 채운다(topFill — FILL_SRC[key].top 에 무엇을 넣었는지)
+    //   사업부별 결재란(2026-12): 맨 앞에 창의 묶음 · 전결(subRules). ① 넣다 만 결재선은 묶음이 같을 때만(칸 이름이 다르면 손댔어도 못 쓴다) —
+    //   전결이 바뀌었으면 손대지 않은 것은 버리고 다시 채우고, 손댄 것은 그대로 두고 전결 뒤 칸만 자른다(손으로 넣은 칸 FILL_SRC[key].hand 는 남김).
+    //   ②~⑤는 창의 묶음으로 올린 결재선만 · 맨 위 장 채우기(topFill) 뒤 전결 뒤 칸(대표이사 칸 밖)을 한 번 자른다(fillSet) — 채울 때마다 FILL_SRC[key] 에 set · fin · cut · hand
+    subRules();
     var key = draftKey();
     if (isCar(myName())) {
       // 창에 보이는 제출자를 이 탭에서 고른 사람으로 붙잡는다(FILER_PICK — 열쇠 = draftKey) — 고른 사람 없이 처음 값(가장 최근 문서의 제출자)으로 연 창이 열린 채
@@ -5493,22 +5577,44 @@
       var f0 = filerId(SUB_KIND);
       if (f0 && !Object.prototype.hasOwnProperty.call(FILER_PICK, key)) FILER_PICK[key] = f0;
       filerOpen(key);
-    } else if (Object.prototype.hasOwnProperty.call(DRAFT_KEEP, key)) {
-      DRAFT = DRAFT_KEEP[key].slice();
-    } else {
+    } else if (!keptDraft(key)) {
       var back = sameCycleLine(), bs = back && usableSteps(back.steps);
       var mon = bs ? null : sameMonthLine(), ms = mon && usableSteps(mon.steps), w;
-      if (bs) { w = topFill({ steps: bs, notes: [] }, subOwner()); DRAFT = w.steps; FILL_SRC[key] = { src: 'prev', notes: w.notes, top: w.top }; }
-      else if (ms) { w = topFill({ steps: ms, notes: [] }, subOwner()); DRAFT = w.steps; FILL_SRC[key] = { src: 'month', notes: w.notes, top: w.top }; }
+      if (bs) { w = topFill({ steps: bs, notes: [] }, subOwner(), SUB_SET); fillSet(key, w, { src: 'prev', top: w.top }); }
+      else if (ms) { w = topFill({ steps: ms, notes: [] }, subOwner(), SUB_SET); fillSet(key, w, { src: 'month', top: w.top }); }
       else if (lineOverride(myName())) {
-        var el = effLine(myName()); DRAFT = el.steps.slice(); FILL_SRC[key] = { src: 'admin', notes: el.notes, part: !!el.part, top: el.top || null };
+        var el = effLine(myName()); fillSet(key, el, { src: 'admin', part: !!el.part, top: el.top || null });
       }
-      else { var al = autoLine(myName()); DRAFT = al.steps.slice(); FILL_SRC[key] = { src: 'auto', notes: al.notes, top: al.top }; }
+      else { var al = autoLine(myName()); fillSet(key, al, { src: 'auto', top: al.top }); }
     }
     APPR_Q = '';
+    CUT_ASK = null;
     fillBox(key);
     renderSubmit();
     var box = $('apprQ'); if (box) box.focus();
+    // 넣다 만 결재선에 손으로 넣은 전결 뒤 칸이 남았고 그 칸 · 그 전결로 아직 묻지 않았으면 한 번 묻는다(2026-12 사업부별 결재란 — 새로 채운 결재선은 손 표시가 없다)
+    var fsK = FILL_SRC[key], caK = cutAskOf('');
+    if (caK && fsK && caK.box + '@' + SUB_FIN !== fsK.asked) cutAsk(caK);
+  }
+  /** 미리 채운 결재선 line({ steps, notes })을 전결로 한 번 자르고 DRAFT · FILL_SRC[key] 에 넣는다(2026-12 사업부별 결재란).
+   *  fs = 출처 꼴({ src, top, part?, filer? }) — 여기서 notes · set · fin · cut · hand({} — 손으로 넣은 칸, 미리 채울 때마다 비움)를 더한다. */
+  function fillSet(key, line, fs) {
+    var c = subCut({ steps: line.steps, notes: line.notes });
+    DRAFT = c.steps.slice();
+    fs.notes = c.notes; fs.set = SUB_SET; fs.fin = SUB_FIN; fs.cut = c.cut; fs.hand = {};
+    FILL_SRC[key] = fs;
+  }
+  /** 이 기간에 넣다 만 결재선(①)을 쓸까 — 쓰면 DRAFT 에 넣고 true. 묶음이 다르면(칸 이름이 다름) · 전결이 바뀌었고 손대지 않았으면 false(다시 채운다).
+   *  손댄 결재선은 전결이 바뀌어도 그대로 두고 전결 뒤 칸만 자른다 — 손으로 넣은 칸(hand)은 남긴다. 그때 cut · fin 은 새로 정한 것. */
+  function keptDraft(key) {
+    var fs = FILL_SRC[key];
+    if (!Object.prototype.hasOwnProperty.call(DRAFT_KEEP, key) || !fs || fs.set !== SUB_SET) return false;
+    if (fs.fin === SUB_FIN) { DRAFT = DRAFT_KEEP[key].slice(); return true; }
+    if (!fs.edited) return false;
+    DRAFT = DRAFT_KEEP[key].slice(); tidyDraft();
+    var c = subCut({ steps: DRAFT, notes: fs.notes || [] }, Object.keys(fs.hand || {}));
+    DRAFT = c.steps; fs.notes = c.notes; fs.fin = SUB_FIN; fs.cut = c.cut;
+    return true;
   }
   /** 넣을 칸: 비어 있으면 첫 칸(바로 이름을 칠 수 있게), 미리 채웠으면 까닭이 적힌 빈칸(「직접 골라 주세요」), 없으면 고르지 않는다.
    *  창을 열 때(openSubmit)와 「제출자 기준으로 다시 채우기」가 같이 쓴다.
@@ -5516,17 +5622,19 @@
    *  일반 계정은 보지 않는다(법인차였다가 관리자가 끈 계정에 stale 이 남아 있어도 예전 그대로) */
   function fillBox(key) {
     var fs0 = FILL_SRC[key] || { notes: [] }, ns = fs0.stale && isCar(myName()) ? [] : fs0.notes;
-    APPR_BOX = !DRAFT.length ? LINE_BOXES[0]
+    APPR_BOX = !DRAFT.length ? subLine()[0]
       : (ns.map(function (n) { return n.box; }).filter(function (b) { return b && !draftAt(b); })[0] || '');
   }
   /** 법인차 계정 상신 창의 결재선 미리 채우기(2026-12-01 설계 §7-8 · 7-9) —
    *    ① 이 기간에 넣다 만 결재선: 그것을 채운 제출자(FILL_SRC[key].filer)가 지금 제출자와 같으면 그대로. 다르면 — 손대지 않았으면 버리고 다시 채우고(filerFill),
    *       손댔으면(edited) 그대로 두고 stale(창에 「제출자 기준으로 다시 채우기」). 제출자가 다시 같아지면 stale 도 풀린다.
    *    ②~④ filerFill. */
+  //   사업부별 결재란(2026-12): 묶음(지금 제출자의 묶음 SUB_SET)이 다른 결재선은 손댔어도 쓰지 않고 다시 채운다(칸 이름이 다르다).
+  //   묶음이 같고 전결이 바뀌었으면 일반 계정과 같다 — 손대지 않았으면 다시 채우고, 손댄 것은 전결 뒤 칸만 자른다(keptDraft)
   function filerOpen(key) {
     var fs = FILL_SRC[key], fid = filerId(SUB_KIND);
-    if (Object.prototype.hasOwnProperty.call(DRAFT_KEEP, key) && fs && (fs.filer === fid || fs.edited)) {
-      DRAFT = DRAFT_KEEP[key].slice();
+    if (Object.prototype.hasOwnProperty.call(DRAFT_KEEP, key) && fs && (fs.filer === fid || fs.edited) && fs.set === SUB_SET) {
+      if (!keptDraft(key)) { filerFill(key); return; }
       fs.stale = fs.filer !== fid;
       return;
     }
@@ -5540,15 +5648,17 @@
    *  제출자가 없으면 채우지 않는다(src 'none' — 출처 줄 없음, 상신 단추가 「제출자를 골라 주세요」로 막는다).
    *  제출자가 사업부장이면 ②~④ 모두 그 위에 사업부장 칸 = 제출자 개인 계정 · 대표이사 칸 = 조직도의 대표이사(topFill — 2026-12-01 대표이사 전자 결재)
    *  FILL_SRC[key] 는 새 객체 — 채운 제출자(filer)를 적고 edited · stale 은 없다. */
+  //   사업부별 결재란(2026-12): 맨 앞에 지금 제출자의 묶음 · 전결(subRules — 제출자가 바뀌면 둘 다 다시) · 채운 뒤 전결 뒤 칸을 한 번 자른다(fillSet)
   function filerFill(key) {
+    subRules();
     var fr = filerNow(SUB_KIND), fid = fr ? String(fr.id) : '';
     var back = fr ? sameCycleLine() : null, bs = back && filerSame(back, fid) ? usableSteps(back.steps) : null;
-    if (bs) { var w = topFill({ steps: bs, notes: [] }, fr); DRAFT = w.steps; FILL_SRC[key] = { src: 'prev', notes: w.notes, top: w.top, filer: fid }; return; }
-    if (!fr) { DRAFT = []; FILL_SRC[key] = { src: 'none', notes: [], filer: '' }; return; }
+    if (bs) { var w = topFill({ steps: bs, notes: [] }, fr, SUB_SET); fillSet(key, w, { src: 'prev', top: w.top, filer: fid }); return; }
+    if (!fr) { fillSet(key, { steps: [], notes: [] }, { src: 'none', filer: '' }); return; }
     var al = lineAt({ division: fr.division || '', team: fr.team || '', unit: fr.unit || '' }, fr);
     var fu = filerUname(fr), ov = fu ? lineOverride(fu) : null;
-    if (ov) { var m = applyOverride(al, ov, fu); DRAFT = m.steps.slice(); FILL_SRC[key] = { src: 'admin', notes: m.notes, part: !!m.part, top: m.top || null, filer: fid }; return; }
-    DRAFT = al.steps.slice(); FILL_SRC[key] = { src: 'auto', notes: al.notes, top: al.top, filer: fid };
+    if (ov) { var m = applyOverride(al, ov, fu); fillSet(key, m, { src: 'admin', part: !!m.part, top: m.top || null, filer: fid }); return; }
+    fillSet(key, al, { src: 'auto', top: al.top, filer: fid });
   }
   /** 결재자 찾기 입력에 지금 쳐 놓은 글자. 창을 다시 그려도 남는다. */
   var APPR_Q = '';
@@ -5667,28 +5777,30 @@
   var APPR_SWAP = false;                 // 채운 칸을 눌러 「다른 분으로 바꾸기」 중(그 칸을 고른 채로 둔다 — 2026-10-15)
   function draftAt(box) { return DRAFT.filter(function (s) { return s.box === box; })[0] || null; }
   /** 칸 순서로 정렬하고, 한 칸에 한 명만 남긴다(같은 분이 여러 칸에 있어도 된다). */
+  //   칸은 창의 묶음(subLine · subAppr · subTopBox — 2026-12 사업부별 결재란). 기본 묶음은 예전 네 칸 · 세 칸 · 사업부장 그대로
   function tidyDraft() {
-    var seenBox = {}, seenU = {};
+    var seenBox = {}, seenU = {}, LB = subLine();
     DRAFT = DRAFT.filter(function (s) {
       // 같은 분을 여러 칸에 넣을 수 있다(2026-10-06) — 한 칸에 한 분만 지킨다.
-      if (!s.approver || LINE_BOXES.indexOf(s.box) < 0 || seenBox[s.box]) return false;
+      if (!s.approver || LB.indexOf(s.box) < 0 || seenBox[s.box]) return false;
       seenBox[s.box] = 1; return true;
-    }).sort(function (x, y) { return LINE_BOXES.indexOf(x.box) - LINE_BOXES.indexOf(y.box); });
+    }).sort(function (x, y) { return LB.indexOf(x.box) - LB.indexOf(y.box); });
   }
   /** 다음에 넣을 칸 — 지금 칸 오른쪽의 첫 빈칸, 없으면 왼쪽부터 첫 빈칸, 다 찼으면 ''(일반 창 — 세 칸 안에서, 대표이사 칸은 후보가 아니다).
-   *  사업부장 창(subTop)은 사업부장 칸부터 오른쪽으로만 찾고 되돌아가지 않는다 — 일부러 비워 둔 아래 칸 입력이 저절로 열리지 않게(2026-12-01). */
+   *  맨 위 장 창(subTop)은 맨 위 칸부터 오른쪽으로만 찾고 되돌아가지 않는다 — 일부러 비워 둔 아래 칸 입력이 저절로 열리지 않게(2026-12-01). */
   function nextEmptyBox(from) {
+    var LB = subLine(), AB = subAppr();
     if (subTop()) {
-      var t0 = Math.max(LINE_BOXES.indexOf(from), LINE_BOXES.indexOf(TOP_BOX));
-      return LINE_BOXES.slice(t0).filter(function (b) { return !draftAt(b); })[0] || '';
+      var t0 = Math.max(LB.indexOf(from), LB.indexOf(subTopBox()));
+      return LB.slice(t0).filter(function (b) { return !draftAt(b); })[0] || '';
     }
-    var i0 = Math.max(0, APPR_BOXES.indexOf(from));
-    var order = APPR_BOXES.slice(i0).concat(APPR_BOXES.slice(0, i0));
+    var i0 = Math.max(0, AB.indexOf(from));
+    var order = AB.slice(i0).concat(AB.slice(0, i0));
     return order.filter(function (b) { return !draftAt(b); })[0] || '';
   }
   function addApprover(u) {
     if (!u) return;
-    var box = APPR_BOX || nextEmptyBox(LINE_BOXES[0]);
+    var box = APPR_BOX || nextEmptyBox(subLine()[0]);
     if (!box) { toast('칸이 다 찼어요. 바꿀 칸의 ×를 눌러 비운 뒤 넣어 주세요.', true); return; }
     // 대표이사 칸에 넣을 수 없는 분(본인 · 법인차 문서의 제출자 개인 계정 · 법인차 계정 — 서버도 400)은 후보에 없지만 그래도 오면 막는다(2026-12-01)
     var cw = box === CEO_BOX ? ceoBlock(u) : '';
@@ -5696,7 +5808,9 @@
     // 같은 분이 다른 칸에 있어도 그대로 둔다(한 분이 여러 칸을 맡을 수 있다). 이 칸에 있던 분만 바꾼다.
     DRAFT = DRAFT.filter(function (s) { return s.box !== box; });
     DRAFT.push({ approver: u, box: box });
-    if (FILL_SRC[draftKey()]) FILL_SRC[draftKey()].edited = true;
+    // 손으로 넣은 칸(hand — 2026-12 사업부별 결재란): 전결이 바뀌어도 자르지 않고(keptDraft) 전결 뒤 칸이면 두고 묻는다(cutAsk)
+    var fsA = FILL_SRC[draftKey()];
+    if (fsA) { fsA.edited = true; (fsA.hand = fsA.hand || {})[box] = 1; }
     tidyDraft();
     APPR_SWAP = false;
     APPR_Q = '';                       // 다음 사람을 바로 칠 수 있게 비운다
@@ -5705,6 +5819,59 @@
     var q = $('apprQ');
     if (q) q.focus();
     else { var sb = $('btnSubmitAppr'); if (sb) sb.focus(); }       // 칸이 다 차면 「상신」으로
+    // 전결 뒤 칸(대표이사 칸 밖)에 넣었으면 그 칸은 두고 묻는다 — 넣을 때마다(그 칸만 본다)
+    var ca = cutAskOf(box); if (ca) cutAsk(ca);
+  }
+  /* ── 전결 뒤 칸 안내(2026-12 사업부별 결재란 — 사용자 답 ①) ──
+     전결 뒤 칸(cutBoxes — 대표이사 칸 밖)에 상신자가 손으로 사람을 넣으면 그 칸은 두고 아래 단추 줄을 잠깐 묻는 줄로 바꾼다(askClose 꼴 — 새 층 없음).
+       「10만 원 미만은 실장님 결재로 끝나요. 연구소장님 칸을 그대로 둘까요?」 [그대로 두기][빼기] · 초점 그대로 두기.
+     뜨는 때: 손으로 넣은 직후(addApprover) · 창을 다시 열었는데 넣다 만 결재선에 손으로 넣은 전결 뒤 칸이 있고 아직 그 칸 · 그 전결로 묻지 않았을 때(openSubmit — asked).
+     그대로 두기 · Esc · 창 닫기 시도(askClose) = 아무것도 안 바꾸고 물은 것으로 적는다(FILL_SRC[key].asked = 칸@전결). 빼기 = 그 칸을 비운다.
+     묻는 동안 창을 다시 그리면(renderSubmit) 그 칸에 손으로 넣은 분이 남아 있을 때만 묻는 줄을 다시 둔다(초점은 그대로). 상신은 막지 않는다(묻는 동안 상신 단추가 없다). */
+  var CUT_ASK = null;
+  /** 손으로 넣은 전결 뒤 칸 안내({ box, t }) — only 를 주면 그 칸만 본다. 없으면 null(도우미가 없거나 · 창 출처가 없거나 · 그런 칸이 없음). */
+  function cutAskOf(only) {
+    var X = apprBx(), fs = FILL_SRC[draftKey()];
+    if (!X || !fs || !fs.hand) return null;
+    var h = fs.hand;
+    if (only) { h = {}; if (fs.hand[only]) h[only] = 1; }
+    return X.askOf(SUB_SET, SUB_KIND, subAmount(), SUB_FIN, DRAFT, h);
+  }
+  /** 묻는 줄을 띄운다 — 단추 줄(#pFoot)을 맡아 두고 바꾼다. focus === false 면 초점을 옮기지 않는다(창을 다시 그릴 때). */
+  function cutAsk(a, focus) {
+    var pf = $('pFoot'); if (!pf || !a) return;
+    CUT_ASK = { box: a.box, sig: a.box + '@' + SUB_FIN, foot: CUT_ASK ? CUT_ASK.foot : pf.innerHTML };
+    // 왼쪽부터 [그대로 두기][빼기](사용자 예시 차례) — 빼기는 data-cancel 이라 footOrder 가 줄 끝에 둔다(이미 끝)
+    pf.innerHTML = '<span class="dim" style="flex:1;font-size:13px" data-cutask>' + esc(a.t) + '</span>' +
+      '<button class="btn pri" id="btnCutKeep">그대로 두기</button><button class="btn" id="btnCutDrop" data-cancel>빼기</button>';
+    if (focus !== false) { var k = $('btnCutKeep'); if (k) k.focus({ preventScroll: true }); }
+  }
+  /** 묻는 줄을 거둔다 — 단추 줄을 맡아 둔 것으로 되돌린다(묻는 줄이 아직 떠 있을 때만 — 다른 창이 단추 줄을 바꿨으면 그대로). */
+  function cutAskEnd() {
+    var c = CUT_ASK; CUT_ASK = null;
+    if (c && $('btnCutKeep')) $('pFoot').innerHTML = c.foot;
+  }
+  /** 다음 할 일로 초점 — 찾기 칸, 없으면 상신(창 스크롤은 그대로). */
+  function cutAskFocus() {
+    var n = $('apprQ') || $('btnSubmitAppr');
+    if (n) { try { n.focus({ preventScroll: true }); } catch (e) { } }
+  }
+  /** [그대로 두기] · Esc · 창 닫기 시도 — 결재선은 그대로, 물은 것으로 적는다. */
+  function cutKeep() {
+    var fs = FILL_SRC[draftKey()];
+    if (fs && CUT_ASK) fs.asked = CUT_ASK.sig;
+    cutAskEnd();
+    cutAskFocus();
+  }
+  /** [빼기] — 그 칸 결재자를 빼고 손 표시를 지운다(직접 바꾼 결재선). */
+  function cutDrop() {
+    var c = CUT_ASK, fs = FILL_SRC[draftKey()];
+    if (!c) return;
+    DRAFT = DRAFT.filter(function (s) { return s.box !== c.box; });
+    if (fs) { if (fs.hand) delete fs.hand[c.box]; fs.edited = true; }
+    cutAskEnd();
+    renderSubmit();
+    cutAskFocus();
   }
 
   /** 주기별로 넣다 만 결재선(상신 창을 닫아도 남는다, 상신하면 비운다). */
@@ -5742,7 +5909,7 @@
 
     // ── 결재란: 운행기록부에 찍히는 모양 그대로 ──
     //   법인차 계정(2026-12-01 법인차 제출자 — 설계 §7-3 · 7-8 · 7-16): 담당 = 지금 제출자(검증·상신 화면 띠에서 고른 사람 — 이름 · 직책 → 직급),
-    //   없으면 흐린 「제출자를 골라 주세요」. 출처 줄 · 아래 안내도 제출자로(subTop — isDivHead(제출자 조직도 줄)). 일반 계정은 예전 글자 그대로
+    //   없으면 흐린 「제출자를 골라 주세요」. 출처 줄 · 아래 안내도 제출자로(subTop — isTopHead(제출자 조직도 줄)). 일반 계정은 예전 글자 그대로
     //   제출자에게 직책 · 직급이 둘 다 없으면 직책 줄을 빈칸 한 글자(&nbsp;)로 — 빈 <small> 은 높이가 0 이라 담당 이름만 옆 칸보다 반 줄 아래로 내려앉는다(최종 검토 M2)
     var subCar = isCar(myName()), fr = subCar ? filerNow(SUB_KIND) : null, fid = fr ? String(fr.id) : '', fp = fr ? filerPerson(fr) : null;
     if (subCar) filerCss();
@@ -5757,7 +5924,8 @@
     // 네 칸(LINE_BOXES) — 대표이사 칸도 다른 칸과 같이 고른다(2026-12-01 대표이사 전자 결재). 채운 칸은 같은 조각,
     //   빈 대표이사 칸은 지금 빗금 칸 꼴(클래스 hand · slash) 그대로 누르는 단추로 — 앞 세 칸 HTML 은 예전과 글자까지 같다.
     //   빈 대표이사 칸에만 title(대표이사 결재가 필요하면 눌러서 넣는다는 것 — 비워 두는 것이 보통이라)
-    LINE_BOXES.forEach(function (b) {
+    //   칸은 창의 묶음(subLine — 2026-12 사업부별 결재란: 연구소 팀장 · 실장 · 연구소장 · 대표이사, 실 파트장 · 팀장 · 실장 · 대표이사, 기본은 예전 그대로)
+    subLine().forEach(function (b) {
       var s = draftAt(b), on = APPR_BOX === b;
       if (s) {
         var u = personOf(s.approver);
@@ -5791,13 +5959,16 @@
       // 맨 위 장(사업부장) 채우기가 넣은 것(2026-12-01 대표이사 전자 결재 — 실제로 채운 것만, topSay). 다른 출처는 그 문장 뒤에,
       //   자동은 아래 칸도 조직도로 채웠을 때만(low) 조직도 문장을 앞에 — 아무것도 못 채웠으면 지금 글 그대로. 칸을 바꿔도 이 문장은 그대로(채울 때 정해진 것).
       //   법인차 계정의 stale(앞 제출자 기준으로 채운 결재선)이면 말하지 않는다 — 위 까닭 줄처럼 앞 제출자 것이라 지금 제출자에게 틀린 글
-      var ts = fs.top && !(subCar && fs.stale) ? topSay(fs.top, subCar) : '', tsp = ts ? ' ' + ts : '', autoT = '조직도의 센터·파트장, 팀장, 사업부장 순서로 결재선을 미리 채웠어요.';
+      var ts = fs.top && !(subCar && fs.stale) ? topSay(fs.top, subCar) : '', tsp = ts ? ' ' + ts : '', autoT = '조직도의 ' + subAppr().join(', ') + ' 순서로 결재선을 미리 채웠어요.';
+      // 전결로 비운 칸(2026-12 사업부별 결재란) — 채울 때 정해진 것(fs.cut — 칸을 바꿔도 그대로) · 출처 문장 바로 뒤 · 꼬리 앞, 새 줄 없이(span).
+      //   자른 칸이 없으면 없다. 법인차 계정의 stale 이면 앞 제출자 기준이라 말하지 않는다(위 까닭 줄 · 맨 위 장 글과 같다)
+      var cutH = fs.cut && fs.cut.length && !(subCar && fs.stale) ? '<span data-agcut> 전결이라 ' + esc(fs.cut.join(', ')) + ' 칸은 비워 두었어요.</span>' : '';
       h += '<div class="ag-fill" data-fill="' + esc(fs.src) + '">' + (fs.src === 'prev'
         ? '이번 기간에 반려·회수된 결재선을 불러왔어요.' + tsp
         : fs.src === 'month' ? '이번 기간에 먼저 올린 문서의 결재선을 불러왔어요.' + tsp
         : fs.src === 'last' ? '지난번 결재선을 불러왔어요.' + tsp
         : fs.src === 'admin' ? '관리자가 지정한 결재선을 불러왔어요.' + (fs.part ? ' 지정하지 않은 칸은 조직도로 채웠어요.' : '') + tsp
-          : ts ? (fs.top.low ? autoT + ' ' : '') + ts : autoT) +
+          : ts ? (fs.top.low ? autoT + ' ' : '') + ts : autoT) + cutH +
         (fs.edited ? ' 그 뒤 직접 바꾼 칸이 있어요.' : ' 칸마다 바꾸거나 ×로 비울 수 있어요.') + '</div>' +   // 직접 고친 뒤에도 「미리 채웠습니다」만 남아 헷갈렸다(2026-10-15)
         refill +
         (left.length ? '<div class="ag-notes">' + left.map(function (n) {
@@ -5831,8 +6002,8 @@
     h += '<div class="anote" style="margin-top:10px">결재받을 <b>칸을 누르고 이름</b>을 넣으세요. <b>비워 둔 칸은 빗금(/)</b>으로 찍히고 건너뛰어요. ' +
       '결재는 왼쪽 칸부터 진행되고 <b>마지막으로 채운 칸에서 끝나요</b>. ' +
       (!subTop() ? '대표이사 결재가 필요하면 대표이사 칸을 눌러 이름을 넣어 주세요.'
-        : subCar ? '<b>사업부장 칸이 제출자</b>면 제출자가 자기 계정 결재함에서 직접 승인해야 결재가 진행돼요.'
-          : '<b>사업부장 칸이 본인</b>이면 상신한 뒤 결재함에서 직접 승인해야 결재가 진행돼요.') + '</div>';
+        : subCar ? '<b>' + esc(subTopBox()) + ' 칸이 제출자</b>면 제출자가 자기 계정 결재함에서 직접 승인해야 결재가 진행돼요.'
+          : '<b>' + esc(subTopBox()) + ' 칸이 본인</b>이면 상신한 뒤 결재함에서 직접 승인해야 결재가 진행돼요.') + '</div>';   // 맨 위 칸 — 창의 묶음(2026-12)
 
     // 상신 의견(선택, 2026-10-21 사용자) — 결재 창의 「의견」 칸과 같은 모양. 보낸 글은 서버가 이 상신의 요약(snapshot.note)에 굳히고
     //   결재선 모두가 결재함에서 본다. 결재선을 고쳐 창을 다시 그려도 적던 글은 그대로(SUB_NOTE). 다시 상신이면 그때 의견을 불러와 채운다.
@@ -5904,6 +6075,8 @@
     $('pFoot').innerHTML = '<span style="flex:1"></span>' +
       '<button class="btn" data-close>취소</button>' +
       (subCar && !fr ? '<button class="btn pri" id="btnSubmitAppr" disabled>제출자를 골라 주세요</button>' : '<button class="btn pri" id="btnSubmitAppr">상신</button>');
+    // 전결 뒤 칸을 묻는 중이면(CUT_ASK) — 그 칸에 손으로 넣은 분이 남아 있으면 묻는 줄을 다시 둔다(맡아 둔 단추 줄은 방금 그린 것 · 초점은 그대로), 없으면 묻기를 그만둔다
+    if (CUT_ASK) { var cab = CUT_ASK.box, caa = cutAskOf(cab); CUT_ASK = null; if (caa) cutAsk(caa, false); }
     $('panel').classList.add('open');
   }
 
@@ -12180,7 +12353,7 @@ window.EduGuard = {
     //   아직 결재 안 했거나 반려한 사람의 이름을 찍으면 서명처럼 보여
     //   사내 결재 문서가 위조로 오해된다(2026-09-15 지적). 그 칸은 비워서
     //   앱 엑셀처럼 도장을 찍을 수 있게 둔다.
-    var boxMap = boxesOf(a, u, mine, fw), FORM_BOXES = boxLabels(a);
+    var boxMap = boxesOf(a, u, mine, fw), FORM_BOXES = boxLabels(a, undefined, fw || mine);
     var signIds = Object.keys(boxMap).map(function (k) { return boxMap[k].signId; })
       .filter(function (id) { return id && SIGNS[id] === undefined && !SIGN_ASKED[id]; });
     if (signIds.length) loadSigns(signIds).then(render);
@@ -12702,6 +12875,7 @@ window.EduGuard = {
   }
   function printNow(who) {
     var host = $('printArea');
+    ceoCss();                                           // 인쇄 결재란 칸 폭(@media print) — 처음 한 번
     host.innerHTML = buildPrint(who);
     // 빈 자리 표시 행은 &nbsp; 로 채워져 있어 :not(:empty) 로는 안 걸린다. 실제 글자로 본다.
     //    (앱은 이런 경우 파일 자체를 만들지 않는다 — MainViewModel 368행)
@@ -14511,6 +14685,8 @@ window.EduGuard = {
     // 서버로 올리는 중에는 닫지 못한다(절반만 올라간 채 목록을 잃는다). 파일을 읽는 중(PDF → 장)이면 닫을 수 있다 —
     // 읽기가 멈췄을 때 빠져나갈 길이 있어야 한다. 아래 panelDirty 가 되묻는다.
     if (EV_SENDING && $('evDrop')) { toast('영수증을 올리는 중이에요. 끝날 때까지 기다려 주세요.'); return; }
+    // 전결 뒤 칸을 묻는 중(2026-12 사업부별 결재란 — Esc · 닫기 단추 · 가림막) — 닫지 않고 [그대로 두기]와 같게. 그 뒤 닫기는 지금처럼
+    if (CUT_ASK && $('btnCutKeep')) { cutKeep(); return; }
     if (!panelDirty()) { closePanel(); return; }
     // 창을 다시 그린 쪽(운행 추가의 '누구 운행' 등)이 되묻는 줄을 지웠을 수 있다 — 떠 있을 때만 '묻는 중'이다.
     if (CLOSE_ASK != null && $('btnKeep')) return;
@@ -14524,6 +14700,7 @@ window.EduGuard = {
     $('pSheet').style.minHeight = '';   // 회원 탈퇴 막힘 창이 잡아 둔 시트 높이(leaveShow)
     CLOSE_ASK = null; APPR_BACK = null; SUBMIT.token = null; SUBMIT.send = null; RATE_ASK = null;
     DLG_PEND = false; DLG_SUM = false; DLG_IME = false; DLG_TYPED = false;    // 맡아 둔 결재 창 맞추기 · 조합 · 적기 시작 깃발도 버린다(2026-11-26 묶음 D Task 1 — dlgHold)
+    CUT_ASK = null;                // 전결 뒤 칸 묻기도 창과 함께 버린다(2026-12 사업부별 결재란 — 첫 줄은 회원 탈퇴 갈래 자리라 비워 둠)
     // 창에서 연 의견 고치기 · 지울지 묻기도 창과 함께 버린다(창 밖 조각에는 그리지 않는다 — 남겨 두면 새 판 지킴(cmtPending)이 풀리지 않는다, Task 6)
     if (CMT_EDIT && !CMT_EDIT.w) CMT_EDIT = null;
     if (CMT_DELQ && !CMT_DELQ.w) CMT_DELQ = null;
@@ -15053,6 +15230,9 @@ window.EduGuard = {
       return;
     }
     if (e.target.closest('#btnDiscard')) { closePanel(); return; }
+    // 전결 뒤 칸 안내(2026-12 사업부별 결재란) — [그대로 두기] · [빼기]
+    if (e.target.closest('#btnCutKeep')) { cutKeep(); return; }
+    if (e.target.closest('#btnCutDrop')) { cutDrop(); return; }
     if (e.target.closest('[data-close]')) { askClose(); return; }
     /* ── 안전교육(2026-10-14) — 시청 창 · 교육 관리 ── */
     if ((el = e.target.closest('[data-eduplay]'))) { eduOpenWatch(el.dataset.eduplay); return; }
@@ -15409,7 +15589,10 @@ window.EduGuard = {
       //   사업부장 창이면 단추 글과 같이 본인 칸 · 대표이사를 채운 결재선(previousLine — topFill, 2026-12-01 대표이사 전자 결재)
       if (pv) {
         DRAFT = pv.steps.slice();
-        FILL_SRC[draftKey()] = isCar(myName()) ? { src: 'last', notes: pv.notes, top: pv.top, filer: filerId(SUB_KIND) } : { src: 'last', notes: pv.notes, top: pv.top };
+        //   사업부별 결재란(2026-12) — 창의 묶음 · 전결 · 자른 칸(단추 글과 같은 결재선 — previousLine 이 이미 잘랐다) · 손 표시 비움
+        var pvs = { src: 'last', notes: pv.notes, top: pv.top, set: SUB_SET, fin: SUB_FIN, cut: pv.cut || [], hand: {} };
+        if (isCar(myName())) pvs.filer = filerId(SUB_KIND);
+        FILL_SRC[draftKey()] = pvs;
         APPR_Q = ''; APPR_BOX = ''; renderSubmit();
       }
       return;
@@ -15427,7 +15610,8 @@ window.EduGuard = {
     if ((el = e.target.closest('[data-agclr]'))) {
       var cb = el.dataset.agclr;
       DRAFT = DRAFT.filter(function (s) { return s.box !== cb; });
-      if (FILL_SRC[draftKey()]) FILL_SRC[draftKey()].edited = true;
+      var fsC = FILL_SRC[draftKey()];
+      if (fsC) { fsC.edited = true; if (fsC.hand) delete fsC.hand[cb]; }    // 손 표시도 지운다(2026-12 사업부별 결재란 — 묻는 중이면 renderSubmit 이 묻기를 그만둔다)
       APPR_BOX = cb; APPR_Q = ''; renderSubmit();
       var qc = $('apprQ'); if (qc) qc.focus();
       return;
@@ -15470,6 +15654,8 @@ window.EduGuard = {
       var dk0 = draftKey(), ex0 = subKD && typeof subKD.submitExtra === 'function' ? subKD.submitExtra() : null;
       // 누른 순간 창 주인이 맨 위 장(사업부장)인가 — 그 상신에만 ceo_open(2026-12-01 대표이사 전자 결재). 일반 창은 본문이 예전과 바이트까지 같다
       var top0 = subTop();
+      // 누른 순간 창의 묶음(2026-12 사업부별 결재란) — 보내는 box_set. 기본 묶음은 예전과 같은 'v2' 글자
+      var bs0 = SUB_SET;
       // 창을 닫거나(취소·Esc) 결재선을 고쳐 창을 다시 그리면 이 표가 바뀐다 —
       // 검증이 끝난 뒤에, 다시 누르지도 않았는데 말없이 상신되지 않게.
       var token = SUBMIT.token = {};
@@ -15484,8 +15670,9 @@ window.EduGuard = {
           toast('결재선을 다시 확인해 주세요.', true); renderSubmit(); return;
         }
         // box_set 'v2' — 새 결재란 칸(담당·센터·파트장·팀장·사업부장·대표이사)으로 올린다는 표시(2026-10-14). 세 문서 같다.
+        //   2026-12 사업부별 결재란: 누른 순간 창의 묶음(bs0 — 연구소 'r1' · 실 's1' · 그 밖 'v2')
         var payload = {
-          action: 'submit', cycle: cyc0, box_set: 'v2',
+          action: 'submit', cycle: cyc0, box_set: bs0,
           steps: DRAFT.map(function (s) { return { approver: s.approver, box: s.box }; })
         };
         if (subKD) payload.kind = subKind;             // 개인경비 상신 — 서버가 그 기간 expense_items 를 굳힌다
@@ -16726,7 +16913,7 @@ window.EduGuard = {
     //   정산 영수증(주차·통행료)이 없을 때 그 빈 시트(0km · 0원)를 두지 않는다 — 엑셀(xlsxFiles)과 같은 규칙으로 장 수 · 차례를 맞춘다. 영수증이 있으면 둔다.
     var bm = docBm(mine);
     var g = platesOf(all, carryPlates(bm, []).length && !hasSettleEvid(mine, r) ? null : (u.plate_no || ''));
-    var boxes = boxesOf(a, u, mine, fd && fd.who), labels = boxLabels(a);
+    var boxes = boxesOf(a, u, mine, fd && fd.who), labels = boxLabels(a, undefined, (fd && fd.who) || mine);
     var pick = evidBySheet(mine, g.plates, r), legacy = legacyDoc(a);
     var sheets = g.plates.map(function (p, i) {
       var d = sheetDataFor(mine, u, p, g.by[p], r, pick[i], legacy);
@@ -16953,7 +17140,7 @@ window.EduGuard = {
     // 법인차 문서의 사람(2026-12-01) — PDF(pdfDocFor) · 인쇄와 같은 규칙(filerDoc — 상신 전 고른 제출자 · 결재 중 · 완료 굳은 제출자 · 그 밖 계정 그대로)
     var fd = filerDoc(mine, ap);
     if (fd) u = filerUser(u, fd.p);
-    var labels = boxLabels(ap);
+    var labels = boxLabels(ap, undefined, (fd && fd.who) || mine);
     // 결재란 칸 값(2026-10-14 — 법인카드·개인경비 엑셀과 같게): 결재 건이 있으면 PDF 와 같은 boxesOf(docBoxes)로
     //   승인한 칸 이름·날짜, 결재선에 없는 칸 빗금. 결재 건이 없는 상신 전 엑셀은 앱 엑셀 그대로 빈칸.
     var boxes = ap ? boxesOf(ap, u, mine, fd && fd.who) : null;
@@ -17182,6 +17369,12 @@ window.EduGuard = {
       isAll: isAll, isMulti: isMulti, singleOnly: singleOnly, BOXES: BOXES,
       // 결재란·결재선 — 세 문서(운행일지·개인경비·법인카드)와 조직도 화면이 같은 것을 쓴다(2026-10-14)
       BOXES_V1: BOXES_V1, boxSetOf: boxSetOf, boxLabels: boxLabels, docBoxes: docBoxes, liveSign: liveSign,
+      // 사업부별 결재란(2026-12) — 규칙 주인의 묶음(boxSetFor(아이디 | 조직도 줄 | 굳은 제출자)) · 맨 위 장(isTopHead(x, set?)) · 묶음의 칸 이름 다섯(setLabels) ·
+      //   관리자 지정 칸 셋(apprBoxesFor) · 맨 위 칸(topBoxFor) · 묶음 이름(setName — 기본 · 연구소 · 실). 모듈은 없으면(앞 판 본체) 예전 그대로 돈다
+      boxSetFor: boxSetFor, isTopHead: isTopHead, setLabels: setLabels,
+      apprBoxesFor: function (set) { var X = apprBx(); return X ? X.apprBoxes(set) : APPR_BOXES.slice(); },
+      topBoxFor: function (set) { var X = apprBx(); return X ? X.topBoxOf(set) : TOP_BOX; },
+      setName: function (set) { var X = apprBx(); return (X && X.SET_NAME[set]) || '기본'; },
       // 법인차 제출자(2026-12-01) — 법인차 계정인가 · 지금 제출자(조직도 줄 | null) · 그 번호('') · 검증·상신 「제출자」 띠 HTML(kind, ② 차례) ·
       //   조직도 줄 → 문서의 사람 { name, dept, position }. 모듈은 없으면(앞 판 본체) 예전 그대로 돈다
       isCar: isCar, filerNow: filerNow, filerId: filerId, filerBand: filerBand, filerPerson: filerPerson,

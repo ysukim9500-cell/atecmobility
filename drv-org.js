@@ -11,6 +11,10 @@
      「대표이사」 칸에 조직도의 대표이사를 미리 채운다(2026-12-01 대표이사 전자 결재 — driving-app.js lineAt 의 top). 장이 없거나 둘 이상이거나 앱 계정이 없으면 비우고 상신 창에 까닭을 적는다.
      미리 채운 칸도 상신자가 칸마다 바꾸거나 비운다 — 결재선의 정본은 여전히 상신자다(2026-10-02 결정은 그대로).
      그래서 관리자가 할 일은 사람마다 **직책**(센터장·파트장·팀장·사업부장)과 **앱 계정**을 맞춰 두는 것이다.
+     사업부별 결재란(2026-12): 결재란 칸은 규칙 주인 사업부의 묶음(C.boxSetFor) — 기본은 위 칸 그대로 · 연구소 팀장 · 실장 · 연구소장 ·
+     시스템운영실 · 플랫폼개발실 파트장 · 팀장 · 실장(대표이사 칸은 모두 다섯째). 미리 보기 칸 이름은 C.setLabels(묶음), 결재선 지정 칸은
+     C.apprBoxesFor(묶음), 맨 위 장 글의 칸 이름은 C.topBoxFor(묶음). 미리 보기 · 주황 점은 전결로 자르지 않은 가장 긴 결재선이다.
+     새 C 함수가 없으면(앞 판 본체) 예전 기본 묶음 그대로 돈다.
      이 화면은 부서를 고르면 그 부서 직원의 자동 결재선을 미리 보이고, 결재선을 다 못 채우는 부서·사람을 주황으로 표시한다.
      예전 부서별 결재선(driving_approval_lines) 2건은 지우지 않고 그대로 두었다(더 읽지 않는다).
    · 결재선 지정(2026-10-14 사용자 「결재라인을 일일이 수정할 수 있게」): 직책으로 안 맞는 사람은 관리자가 사람 표의
@@ -55,6 +59,8 @@
     return (!p[0] || o.division === p[0]) && (p.length < 2 || o.team === p[1]) && (p.length < 3 || o.unit === p[2]);
   }
   function nodeName(k) { var p = parts(k); return p.length ? (p[p.length - 1] || p[p.length - 2]) : '전체'; }
+  /** 부서 카드 직책 예시 — 묶음별(2026-12 사업부별 결재란, 기본은 지금 글). */
+  var ROLE_HINT = { v2: '센터장, 파트장, 팀장, 사업부장', r1: '팀장, 실장, 사업부장', s1: '파트장, 팀장, 실장' };
 
   /* ══════════════════ 자동 결재선 미리보기 (2026-10-14) ══════════════════
      계산은 상신 창과 같은 함수(C.lineAt · C.autoLine — driving-app.js)로 한다. 여기서 따로 규칙을 만들지 않는다. */
@@ -69,9 +75,13 @@
     m.over = true;
     return m;
   }
-  /** 지정 칸들을 견주는 글(같은 지정인지). 키 없음 = '*'. */
-  function boxSig(b) {
-    return C.APPR_BOXES.map(function (k) { return k + '=' + (Object.prototype.hasOwnProperty.call(b || {}, k) ? b[k] : '*'); }).join('|');
+  /** 묶음의 관리자 지정 칸 셋(앞 판 본체면 C.APPR_BOXES — 기본 묶음). */
+  function apprBoxesOf(set) { return C.apprBoxesFor ? C.apprBoxesFor(set || 'v2') : C.APPR_BOXES; }
+  /** 지정 칸들을 견주는 글(같은 지정인지). 키 없음 = '*'. 묶음 밖 키(다른 묶음 칸)도 견준다(2026-12 사업부별 결재란). */
+  function boxSig(b, set) {
+    var AB = apprBoxesOf(set), own = Object.prototype.hasOwnProperty;
+    var ks = AB.concat(Object.keys(b || {}).filter(function (k) { return AB.indexOf(k) < 0; }).sort());
+    return ks.map(function (k) { return k + '=' + (own.call(b || {}, k) ? b[k] : '*'); }).join('|');
   }
   /** 부서(정확히 그 자리)에 있는 앱 계정 직원. */
   /** 직접 골라야 하는 칸 수 — 지정한 결재자가 결재할 수 없어 조직도로 채운 칸(keep)은 빼고 센다(2026-10-14 검증로봇). */
@@ -87,7 +97,7 @@
   function nodeLine(k) {
     var ch = C.lineAt(nodePos(k), null), mem = members(k);
     var ovs = mem.map(function (o) { return C.lineOverride(o.username); }), nOv = ovs.filter(Boolean).length;
-    if (mem.length && nOv === mem.length && ovs.every(function (b) { return boxSig(b) === boxSig(ovs[0]); })) {
+    if (mem.length && nOv === mem.length && ovs.every(function (b) { return boxSig(b, ch.set) === boxSig(ovs[0], ch.set); })) {
       var m = C.applyOverride(ch, ovs[0], null);
       m.over = true; m.nOv = nOv; m.mem = mem.length;
       return m;
@@ -101,9 +111,11 @@
   function lineText(steps) {
     return steps.map(function (s) { return C.nameOf(s.approver) + '(' + s.box + ')'; }).join(' → ');
   }
-  /** 결재란 모양 그대로 — 담당 · 센터·파트장 · 팀장 · 사업부장 · 대표이사, 빈칸은 빗금 칸. */
-  function lineHtml(steps) {
-    return '<div class="oline">' + C.BOXES.map(function (b, i) {
+  /** 결재란 모양 그대로 — 담당 · 센터·파트장 · 팀장 · 사업부장 · 대표이사, 빈칸은 빗금 칸.
+   *  set = 그 결재선의 묶음(부서는 그 노드 사업부, 사람은 그 줄 — lineAt 결과 set) — 칸 이름이 그 묶음(2026-12 사업부별 결재란). */
+  function lineHtml(steps, set) {
+    var labels = set && C.setLabels ? C.setLabels(set) : C.BOXES;
+    return '<div class="oline">' + labels.map(function (b, i) {
       var s = i === 0 ? null : steps.filter(function (x) { return x.box === b; })[0];
       return (i ? '<span class="oarrow">→</span>' : '') + '<span class="ostep' + (i === 0 ? ' me' : '') + '" data-obox="' + esc(b) + '"><em>' + esc(b) + ' 칸</em>' +
         (i === 0 ? '<b>상신자</b>' : s ? '<b>' + esc(C.nameOf(s.approver)) + '</b>' : '<b><small>/ 비움</small></b>') + '</span>';
@@ -176,10 +188,10 @@
       var ch = nodeLine(SEL);
       right = '<div class="ocard" id="oLine" data-oover="' + (ch.over ? 1 : 0) + '"><div class="ohd"><b>' + esc(nodeName(SEL)) + ' 직원의 결재선' + (ch.over ? '(지정)' : '(자동)') + '</b>' +
         '<span class="st ' + (ch.notes.length ? 'warn' : 'ok') + '">' + (ch.notes.length ? '다 못 채움 ' + ch.notes.length + '칸' : ch.over ? '지정으로 다 채움' : '조직도로 다 채움') + '</span></div>' +
-        lineHtml(ch.steps) + notesHtml(ch.notes) +
+        lineHtml(ch.steps, ch.set) + notesHtml(ch.notes) +
         (!ch.over && ch.nOv ? '<div class="anote" id="oLineOv" style="margin-top:10px">이 부서 직원 ' + n0(ch.mem) + '명 중 <b>' + n0(ch.nOv) +
           '명</b>은 관리자가 결재선을 지정했어요. 표에 ‘지정’으로 표시돼요.</div>' : '') +
-        '<div class="anote" style="margin-top:10px">장 본인이 상신하면 자기 칸은 빈칸이 돼요. 다만 사업부장은 자기 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 들어가요. 사람의 <b>직책</b>(센터장, 파트장, 팀장, 사업부장), ' +
+        '<div class="anote" style="margin-top:10px">장 본인이 상신하면 자기 칸은 빈칸이 돼요. 다만 맨 위 장은 자기 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 들어가요. 사람의 <b>직책</b>(' + (ROLE_HINT[ch.set] || ROLE_HINT.v2) + '), ' +
         '<b>소속</b>, <b>앱 계정</b>을 고치면 결재선에 바로 반영돼요. 직책으로 맞지 않는 사람은 ‘결재선 지정’으로 한 사람씩 또는 이 부서 모두의 ' +
         '칸을 정하세요. 직원도 상신 창에서 칸마다 바꾸거나 비울 수 있어요.</div></div>';
     } else {
@@ -187,10 +199,13 @@
       right = '<div class="ocard"><div class="anote" style="margin:0"><b>결재선은 상신 창을 열 때 조직도로 미리 채워져요.</b> ' +
         '<details class="ohelp"><summary aria-label="결재선이 채워지는 방법 자세히">?<span> 어떻게 채워지나요</span></summary><div>' +
         // 가운뎃점 낱말(「센터·파트장」·「센터장·파트장」)은 한 덩이 — 1024 에서 줄이 「·파트장, 같은 팀의…」로 시작했다(2026-11-03 화면 다듬기)
-        '결재란의 <span style="white-space:nowrap">센터·파트장</span>, 팀장, 사업부장 칸에는 상신자가 속한 <b><span style="white-space:nowrap">센터·파트의</span> <span style="white-space:nowrap">센터장·파트장</span>, 같은 팀의 팀장, 같은 사업부의 사업부장</b>이 들어가요. ' +
-        // 대표이사 전자 결재(2026-12-01) — 대표이사 칸도 전자 결재. 사업부장(맨 위 장)이 올리는 문서는 본인 칸 + 대표이사가 미리 들어간다(lineAt top)
+        // 사업부별 결재란(2026-12) — 묶음별 칸 · 층의 장 · 전결 · 대표이사 칸 · 맨 위 장(대표이사 전자 결재 2026-12-01 문단을 이 글로 — 맨 위 장은 lineAt top)
+        '결재란은 사업부마다 달라요. 기본은 <span style="white-space:nowrap">센터·파트장</span>, 팀장, 사업부장 칸, 연구소는 팀장, 실장, 연구소장 칸, ' +
+        '시스템운영실과 플랫폼개발실은 파트장, 팀장, 실장 칸이에요. 칸에는 상신자 자리에서 바로 위 장부터 차례로, 장의 직책에 맞는 칸으로 들어가요. ' +
+        '전결은 기본은 사업부장, 실은 실장이에요. 연구소는 운행일지와 법인카드는 연구소장, 개인경비는 10만 원 미만이면 실장, 10만 원 이상이면 연구소장이에요. ' +
+        '전결 뒤 칸은 비워 두지만 상신 창에서 넣을 수 있어요. ' +
         '대표이사 칸은 보통 비어 있어요(빗금). 대표이사 결재가 필요하면 상신 창에서 그 칸에 넣으면 돼요. ' +
-        '<b>사업부장이 올리는 문서</b>는 사업부장 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 미리 들어가요. 대표이사는 직책이 대표이사이고 앱 계정이 있는 분이에요. ' +
+        '<b>맨 위 장(사업부장, 연구소장, 실장)이 올리는 문서</b>는 맨 위 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 미리 들어가요. 대표이사는 직책이 대표이사이고 앱 계정이 있는 분이에요. ' +
         '직책으로 맞지 않는 사람은 ‘결재선 지정’으로 칸마다 정해 두면 그 결재선이 먼저 채워져요. 직원도 상신 창에서 칸마다 바꾸거나 비울 수 있어요. ' +
         '여기서는 사람의 <b>직책</b>, <b>소속</b>, <b>앱 계정</b>을 맞춰 두세요. ' +
         '앱 계정이 있어야 결재자 목록에 나오고 결재도 할 수 있어요. 부서를 고르면 그 부서 직원의 결재선이 미리 보여요.</div></details></div>' +
@@ -309,7 +324,7 @@
       fld('직급', '<input class="inp" id="oRank" list="dlRank" maxlength="20" value="' + esc(v.rank) + '">' + dl('dlRank', RANKS), null, 'oRank') +
       fld('직책', '<input class="inp" id="oRole" list="dlRole" maxlength="20" value="' + esc(v.role) + '">' +
         dl('dlRole', ['사업부장', '팀장', '센터장', '파트장', '공장장', '실장']),
-        '<b>그 부서의 장</b>일 때만 넣으세요. 센터장, 파트장, 팀장, 사업부장이면 직원들의 결재선이 이 칸으로 미리 채워져요. 한 부서에 한 명만 넣고, 장이 아니면 비워 두세요.', 'oRole') +
+        '<b>그 부서의 장</b>일 때만 넣으세요. 센터장, 파트장, 팀장, 실장, 공장장, 사업부장이면 직원들의 결재선이 그 직책에 맞는 칸으로 미리 채워져요. 한 부서에 한 명만 넣고, 장이 아니면 비워 두세요.', 'oRole') +
       fld('담당 업무', '<input class="inp" id="oDuty" maxlength="80" value="' + esc(v.duty) + '">', null, 'oDuty') +
       fld('회사 메일', '<input class="inp" id="oEmail" type="email" maxlength="80" value="' + esc(v.email || '') + '">',
         '팀즈 아이디와 같은 메일을 넣으세요. 결재 차례가 되면 이 주소로 팀즈 개인 채팅 알림이 가요.', 'oEmail') +
@@ -406,11 +421,14 @@
      「자동으로 되돌리기」 = 그 줄을 지운다. 「이 부서 사람 모두에 적용」 = 고른 부서(아래 부서 포함)의 앱 계정 직원 모두에
      같은 칸을 쓴다(몇 명인지 먼저 보이고 한 번 더 누른다). 쓰기는 서버 정책이 운행일지 관리자에게만 허락한다.
      대표이사 칸은 지정하지 않는다(DB 도 대표이사 키를 안 받는다). 사업부장의 지정은 C.applyOverride 가 끝에 맨 위 장 채우기를 얹어
-     「사업부장」 칸이 자동 · 비움이면 본인, 「대표이사」 칸은 조직도의 대표이사로 미리 보인다(2026-12-01 대표이사 전자 결재). */
-  var LOV = null;     // { u, o, mode: {칸: 'auto'|'empty'|'pick'}, who: {칸: 아이디}, open: 고르는 칸, q, init, confirm: 부서 적용 확인 중 }
+     「사업부장」 칸이 자동 · 비움이면 본인, 「대표이사」 칸은 조직도의 대표이사로 미리 보인다(2026-12-01 대표이사 전자 결재).
+     사업부별 결재란(2026-12): 칸 셋은 그 사람 묶음의 지정 칸(LOV.boxes = C.apprBoxesFor(LOV.set) — 연구소 팀장 · 실장 · 연구소장 등).
+     저장된 지정 중 그 묶음 밖 키(LOV.foreign — 다른 사업부에서 옮겨 온 사람 등)는 한 줄로 알리고, 저장하면 빠진다(줄 · 키 · 미리 보기 모두 LOV.boxes 만).
+     「이 부서 사람 모두에 적용」은 고른 부서 아래(한 사업부 = 한 묶음)라 그대로. */
+  var LOV = null;     // { u, o, set, boxes: [칸], foreign: [묶음 밖 키], mode: {칸: 'auto'|'empty'|'pick'}, who: {칸: 아이디}, open: 고르는 칸, q, init, confirm: 부서 적용 확인 중 }
   function lovBoxes() {
     var b = {};
-    C.APPR_BOXES.forEach(function (k) {
+    LOV.boxes.forEach(function (k) {
       var m = LOV.mode[k];
       if (m === 'empty') b[k] = '';
       else if (m === 'pick' && LOV.who[k]) b[k] = LOV.who[k];
@@ -418,7 +436,7 @@
     return b;
   }
   function lovSig() {
-    return C.APPR_BOXES.map(function (k) { return k + '=' + LOV.mode[k] + ':' + (LOV.who[k] || ''); }).join('|');
+    return LOV.boxes.map(function (k) { return k + '=' + LOV.mode[k] + ':' + (LOV.who[k] || ''); }).join('|');
   }
   function openLov(u) {
     var S = C.state();
@@ -426,8 +444,10 @@
     var o = S.ORG.filter(function (x) { return x.username === u && x.active !== false; })[0];
     if (!o) return;
     var b = C.lineOverride(u) || {};
-    LOV = { u: u, o: o, mode: {}, who: {}, open: '', q: '', confirm: false };
-    C.APPR_BOXES.forEach(function (k) {
+    var set = C.boxSetFor ? C.boxSetFor(o) : 'v2', boxes = apprBoxesOf(set);
+    LOV = { u: u, o: o, set: set, boxes: boxes, foreign: Object.keys(b).filter(function (k) { return boxes.indexOf(k) < 0; }),
+      mode: {}, who: {}, open: '', q: '', confirm: false };
+    boxes.forEach(function (k) {
       if (!Object.prototype.hasOwnProperty.call(b, k)) LOV.mode[k] = 'auto';
       else if (!b[k]) LOV.mode[k] = 'empty';
       else { LOV.mode[k] = 'pick'; LOV.who[k] = b[k]; }
@@ -478,11 +498,15 @@
     var al = C.lineAt(posOf(LOV.o), LOV.o), had = !!C.lineOverride(LOV.u);
     var h = '<div class="anote" style="margin-top:0">칸마다 <b>자동</b>(조직도 직책으로 채움), <b>비움</b>(빗금, 건너뜀), <b>사람 지정</b> 중에서 고르세요. ' +
       '저장하면 ' + esc(LOV.o.name) + ' 님이 상신 창을 열 때 이 결재선이 먼저 채워져요. 이번 기간에 반려·회수된 결재선이 있으면 그것이 먼저예요. ' +
-      // 대표이사 칸은 지정하지 않는다(칸은 C.APPR_BOXES 세 칸 그대로 — DB 도 대표이사 키를 안 받음). 사업부장(lineAt 결과 top 이 있음)은
+      // 대표이사 칸은 지정하지 않는다(칸은 그 묶음의 세 칸 LOV.boxes — DB 도 대표이사 키를 안 받음). 맨 위 장(lineAt 결과 top 이 있음)은
       // 본인 칸 · 대표이사가 자동으로 들어간다는 글, 옛 본체(top 없음)와 일반 직원은 일반 글(2026-12-01 대표이사 전자 결재)
-      (al.top ? '사업부장 칸은 자동이나 비움으로 두면 ' + esc(LOV.o.name) + ' 님 본인이 들어가고, 대표이사 칸에는 조직도의 대표이사가 들어가요. 대표이사 칸은 여기서 정하지 않아요. '
-        : '본인이 들어간 칸은 빈칸이 돼요. 대표이사 칸은 여기서 정하지 않아요. 상신 창에서 누구나 넣거나 바꾸거나 비울 수 있어요. ') + esc(LOV.o.name) + ' 님도 상신 창에서 칸마다 바꾸거나 비울 수 있어요.</div>';
-    h += '<div class="olov">' + C.APPR_BOXES.map(function (k, i) {
+      //   맨 위 장 글의 칸 이름은 그 사람 묶음의 맨 위 칸(2026-12 사업부별 결재란 — 연구소장 · 실장, 기본은 사업부장 그대로)
+      (al.top ? esc(C.topBoxFor ? C.topBoxFor(LOV.set) : '사업부장') + ' 칸은 자동이나 비움으로 두면 ' + esc(LOV.o.name) + ' 님 본인이 들어가고, 대표이사 칸에는 조직도의 대표이사가 들어가요. 대표이사 칸은 여기서 정하지 않아요. '
+        : '본인이 들어간 칸은 빈칸이 돼요. 대표이사 칸은 여기서 정하지 않아요. 상신 창에서 누구나 넣거나 바꾸거나 비울 수 있어요. ') + esc(LOV.o.name) + ' 님도 상신 창에서 칸마다 바꾸거나 비울 수 있어요.</div>' +
+      // 그 묶음에 없는 칸 키(다른 묶음 칸)가 저장돼 있으면 한 줄 — 저장하면 빠진다
+      (LOV.foreign.length ? '<div class="anote" id="lovForeign" style="margin-top:8px">지정에 ' + esc(C.setName ? C.setName(LOV.set) : '기본') + ' 결재란에 없는 칸(' +
+        esc(LOV.foreign.join(', ')) + ')이 있어요. 저장하면 빠져요.</div>' : '');
+    h += '<div class="olov">' + LOV.boxes.map(function (k, i) {
       var m = LOV.mode[k], who = LOV.who[k];
       var r = function (val, label, extra) {
         return '<label class="radio"><input type="radio" name="lov' + i + '" value="' + val + '" data-lovset="' + esc(k) + '"' + (m === val ? ' checked' : '') + '>' +
@@ -501,7 +525,7 @@
     }).join('') + '</div>';
     // 이대로 저장하면 — 상신 창에 채워질 결재선
     var m2 = C.applyOverride(C.lineAt(posOf(LOV.o), LOV.o), lovBoxes(), LOV.u);
-    h += '<div class="olov-prev"><div class="olov-h"><b>저장하면 미리 채워질 결재선</b></div>' + lineHtml(m2.steps) + notesHtml(m2.notes) + '</div>';
+    h += '<div class="olov-prev"><div class="olov-h"><b>저장하면 미리 채워질 결재선</b></div>' + lineHtml(m2.steps, m2.set || LOV.set) + notesHtml(m2.notes) + '</div>';
     if (LOV.confirm) {
       var tg = lovTargets();
       h += '<div class="awarn" id="lovConfirm" style="margin-top:12px">' + ic('alert', 15) + '<span><b>' + esc(nodeName(SEL)) + '</b>의 앱 계정 직원 <b>' + n0(tg.length) +
@@ -520,7 +544,7 @@
   }
   /** 칸 값이 다 정해졌는가 — 「사람 지정」인데 아직 안 고른 칸이 있으면 알리고 false. */
   function lovReady() {
-    var miss = C.APPR_BOXES.filter(function (k) { return LOV.mode[k] === 'pick' && !LOV.who[k]; })[0];
+    var miss = LOV.boxes.filter(function (k) { return LOV.mode[k] === 'pick' && !LOV.who[k]; })[0];
     if (miss) { C.toast('‘' + miss + '’ 칸에 넣을 분을 골라 주세요.', true); LOV.open = miss; paintLov(); return false; }
     return true;
   }

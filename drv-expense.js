@@ -1368,8 +1368,8 @@
     var its = docItems(rows);
     return {
       meta: { name: p.name, cycleName: cycName(cyc) + ' 개인경비', mark: mark, docNo: docNo },
-      person: p, periodLabel: periodLabel(cyc), periodText: periodText(cyc), boxes: boxes, boxLabels: C.boxLabels(a, filed), items: its, verify: verify,
-      sheets: [{ boxes: boxes, boxLabels: C.boxLabels(a, filed) }]   // fillSigns 가 결재란 서명을 여기에 채운다(같은 객체)
+      person: p, periodLabel: periodLabel(cyc), periodText: periodText(cyc), boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u), items: its, verify: verify,
+      sheets: [{ boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u) }]   // fillSigns 가 결재란 서명을 여기에 채운다(같은 객체)
     };
   }
   function vOf(v) { return v ? { ranAt: C.vx.whenText(v.ran_at || v.created_at), ai: !!v.ai, summary: v.summary || {}, items: v.items || (v.result && v.result.items) || [] } : null; }
@@ -2371,6 +2371,12 @@
       return { title: cycName(S.CYCKEY) + ' 개인경비 상신', sub: xSpanKey(S.CYCKEY) + ' · ' + n0(T.n) + '건 · ' + won(T.all), warn: warn };
     },
     rangeHi: function () { var S = C.state(); return xRangeKey(S.CYCKEY).hi; },
+    /** 문서 금액(2026-12 사업부별 결재란 — 연구소 개인경비 전결) — 그 기간 내 줄(submitHead 와 같은 줄)을 받았으면 ApprBoxes.docAmount(서버 expenseTotals cost 와 같은 셈), 못 받았으면 null */
+    docAmount: function () {
+      var S = C.state(), x = ITEMS[itemKey(false, S.CYCKEY)];
+      if (!x || !x.rows || !window.ApprBoxes) return null;
+      return window.ApprBoxes.docAmount(x.rows.filter(function (it) { return it.username === me(); }));
+    },
     beforeSubmit: beforeSubmit,
     verifyView: 'x_verify'
   };
