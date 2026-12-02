@@ -4500,7 +4500,25 @@
     saveOrgF();
   }
 
+  /** 상태 글 { t: 글, cls: 딱지 색, p: 읽기용 글(title — 반려 사유의 부른 이름 앞 「@」를 뺀 것, 그 밖에는 t 그대로) }. */
   function apprStatusText(a) {
+    var o = apprStatusBase(a);
+    if (o.p == null) o.p = o.t;
+    return o;
+  }
+  /** 상태 글 HTML — 반려 사유에 부른 이름이 있으면(반려 칸 의견 줄의 mentions) 그 이름을 파란 굵게 · 한 조각(.stx — 상태 딱지 inline-flex 에서 조각이 갈리지 않게).
+   *  그 밖에는 esc(t)(예전과 같은 글자). t = 그릴 글(꼬리를 떼거나 마침표를 붙인 글) — 없으면 apprStatusText(a).t. */
+  function apprStatusHtml(a, t) {
+    t = String(t == null ? apprStatusText(a).t : t);
+    var s = a && a.status === 'rejected' && !reopenInfo(a) ? rejStep(a) : null;
+    var r = s && t.indexOf('@') >= 0 ? cmtStepRow(a, s) : null;
+    if (r) {
+      var names = cmtMenNames(t, r.mentions, cmtKeyOf(a));
+      if (names.length && CM.marks(t, names).some(function (m) { return m.at; })) return '<span class="stx">' + cmtRich(t, names) + '</span>';
+    }
+    return esc(t);
+  }
+  function apprStatusBase(a) {
     if (!a) return { t: '아직 상신하지 않았어요', cls: '' };
     if (a.status === 'approved') return { t: '결재 완료', cls: 'ok' };
     if (a.status === 'rejected' && reopenInfo(a)) {
@@ -4509,12 +4527,13 @@
       return { t: '정정 중 · 관리자(' + nameOf(ro.reopened_by) + ')' + (ro.reopen_reason ? ' · ' + String(ro.reopen_reason).trim().replace(/[.\s]+$/, '') : '') + '. 고친 뒤 다시 상신하세요.', cls: 'bad' };
     }
     if (a.status === 'rejected') {
-      var r = (a.steps || []).filter(function (s) { return s.result === 'rejected'; })[0];
+      var r = rejStep(a);
       // 관리자 권한 반려는 그 칸의 결재자가 한 것이 아니다 — 이름을 바꿔 적는다.
       var who = r && r.forced_by ? '관리자(' + nameOf(r.forced_by) + ')' : ((r && r.name) || '');
       // 승인했다가 취소하고 반려한 칸(2026-10-19)은 「승인 취소」를 붙인다 — 반려와 같은 띠·같은 다시 상신
       if (r && r.recalled && !r.forced_by) who += '(승인 취소)';
-      return { t: '반려 · ' + who + (r && r.comment ? ' · ' + r.comment : ''), cls: 'bad' };
+      var rt = '반려 · ' + who + (r && r.comment ? ' · ' + r.comment : '');
+      return { t: rt, cls: 'bad', p: stepMenPlain(a, r, rt) };
     }
     // 상신한 본인에게는 「회수했어요」, 결재하는 분에게는 「회수됨」(결재자가 회수한 것처럼 읽혔다 — 2026-10-15)
     if (a.status === 'withdrawn') return { t: a.username === myName() ? '회수했어요' : '회수됨', cls: '' };
@@ -4603,6 +4622,21 @@
   var CMT_EDIT = null, CMT_DELQ = null;
   var CMT_PH = '의견을 남겨 보세요. @를 치면 사람을 부를 수 있어요.';
   function cmtOn() { return !!(CM && CMT_OK); }
+  /** 칩 칸(<atec-cmt> — cmt-box.js)으로 그리는가(2026-12-01 의견 멘션 칩). w = 'box'(새 의견 · 고치기 칸) | 'why'(승인 · 반려 창).
+   *  cmt-box.js · 새 comments.js 가 없거나(옛 캐시 화면) 자체 시험에 실패했거나 스위치가 끄면 지금 textarea 그대로. */
+  function cmtChip(w) {
+    return !!(window.AtecCmtBox && window.AtecCmtBox.ok && window.AtecCmtBox.on(w || 'box') && cmtOn() && CM &&
+      ['pickName', 'chipify', 'atQueryIn', 'mentionsOf', 'clean'].every(function (f) { return typeof CM[f] === 'function'; }));
+  }
+  /** 그 요소가 칩 칸인가(값 · 커서 API 는 textarea 와 같고 picks · queryAt · insertChip · setValue · aria 가 더 있다). */
+  function cmtIsBox(t) { return !!t && t.localName === 'atec-cmt' && typeof t.picks === 'function'; }
+  /** 고른 사람 가운데 나 아닌 사람 수(한 사람 한 번 — 한 의견에 10명까지). */
+  function cmtPeopleN(picks) {
+    var me = myName(), seen = {}, n = 0;
+    (picks || []).forEach(function (p) { if (p && p.username && p.username !== me && !seen[p.username]) { seen[p.username] = 1; n++; } });
+    return n;
+  }
+  var CMT_MEN_MAX_T = '한 의견에 10명까지 부를 수 있어요.';
   /** 조각 열쇠 — 결재함 카드 열쇠(akey)와 같은 꼴 「d:번호」·「expense:번호」·「card:번호」. */
   function cmtKeyOf(a) { return (kindOf(a) || 'd') + ':' + a.id; }
   function cmtParse(key) {
@@ -4660,10 +4694,73 @@
     var n = String(r.author_name || '').trim() || nameOf(r.author), p = String(r.author_pos || '').trim();
     return n + (p ? ' ' + p : '');
   }
-  /** 글 — 부른 사람(mentions)의 「@이름」만 굵게(나머지는 글 그대로 · esc). */
+  /* ── 보이는 멘션(2026-12-01 의견 멘션 칩) — 의견 줄 · 종 · 상태 글 · 띠 · 반려 사유 칸 어디서나 부른 이름을 「@」 없이 파란 굵게(예전 의견도).
+     이름은 그릴 때 아는 것만 쓴다(받아 둔 그 문서 사람 목록 → 조직도 → 계정 → 사람 목록 → 아이디) — 이름 때문에 받으러 가거나 늦게 다시 그리지 않는다
+     (늦게 줄바꿈이 바뀌면 아래가 움직인다). 「@」는 보이지 않게 남겨(.cmt-at 0×0) 복사 · 화면 읽기에는 「@이름」 그대로. */
+  /** 받아 둔 그 문서 사람 목록(지금 사람 · 지금 차수) — 없으면 null(받으러 가지 않는다). */
+  function cmtPeopleHave(key) {
+    var c = CMT_PEOPLE[key], p = cmtParse(key);
+    if (!c || !c.list || !p || c.who !== myName()) return null;
+    var a = apprFind(p.id, p.kind === 'driving' ? '' : p.kind);
+    return c.sub === (a ? String(a.submitted_at || '') : '') ? c.list : null;
+  }
+  /** 부른 사람(u)의 이름 후보 — 그 문서 사람 목록 · 조직도 · 계정 · 사람 목록 · 아이디 차례(글에 「@후보」가 있는 첫 것이 보이는 이름). */
+  function cmtNameCands(key, u) {
+    var L = cmtPeopleHave(key) || [], out = [], i;
+    for (i = 0; i < L.length; i++) if (L[i].username === u) { out.push(L[i].name); break; }
+    var o = orgOf(u), x = USERS[u], y = PEOPLE[u];
+    out.push(o && o.name, x && x.name, y && y.name, u);
+    return out.filter(function (n) { return n != null && String(n) !== ''; }).map(String);
+  }
+  /** 글에 보이는 부른 이름들 — 새 comments.js 는 후보 가운데 글에 있는 것(pickName), 옛 comments.js 는 예전처럼 계정 · 사람 목록 이름. */
+  function cmtMenNames(body, mentions, key) {
+    var M = Array.isArray(mentions) ? mentions : [];
+    if (CM && typeof CM.pickName === 'function') return M.map(function (u) { return CM.pickName(body, cmtNameCands(key, u)); }).filter(Boolean);
+    return M.map(function (u) { var x = USERS[u] || PEOPLE[u]; return x && x.name ? x.name : ''; }).filter(Boolean);
+  }
+  /** 글 HTML — 부른 이름은 <b class="cmt-men">(숨긴 「@」 + 이름 · 앞 조각도 멘션이면 adj) · 나머지는 esc. */
+  function cmtRich(text, names) {
+    text = String(text == null ? '' : text);
+    if (!CM) return esc(text);
+    var prev = false;
+    return CM.marks(text, names).map(function (m) {
+      var h = m.at ? '<b class="cmt-men' + (prev ? ' adj' : '') + '"><span class="cmt-at">@</span>' + esc(m.t.slice(1)) + '</b>' : esc(m.t);
+      prev = !!m.at; return h;
+    }).join('');
+  }
+  /** 글 — 부른 사람(mentions)의 「@이름」만 파란 굵게(나머지는 글 그대로 · esc). */
   function cmtBody(r) {
-    var names = (Array.isArray(r.mentions) ? r.mentions : []).map(function (u) { var x = USERS[u] || PEOPLE[u]; return x && x.name ? x.name : ''; }).filter(Boolean);
-    return CM.marks(String(r.body == null ? '' : r.body), names).map(function (m) { return m.at ? '<b class="cmt-men">' + esc(m.t) + '</b>' : esc(m.t); }).join('');
+    var b = String(r.body == null ? '' : r.body);
+    return cmtRich(b, cmtMenNames(b, r.mentions, cmtRowKey(r)));
+  }
+  /** 반려 칸(반려된 문서의 그 결재 칸) · 없으면 null. */
+  function rejStep(a) {
+    return a && a.status === 'rejected' ? (a.steps || []).filter(function (s) { return s && s.result === 'rejected'; })[0] || null : null;
+  }
+  /** 결재 칸(s — 승인 · 반려)의 의견 줄 — 같은 문서 · 출처 · 쓴 사람 · 같은 글(정리해서) 가운데 가장 늦은 것. 의견 표를 못 받았으면 null. */
+  function cmtStepRow(a, s) {
+    if (!a || !s || !s.comment || !CM || !cmtOn()) return null;
+    var src = s.result === 'approved' ? 'approve' : s.result === 'rejected' ? 'reject' : '';
+    if (!src) return null;
+    var cl = typeof CM.clean === 'function' ? CM.clean : function (x) { return String(x).trim(); };
+    var who = s.forced_by || s.approver, want = cl(String(s.comment)), L = cmtRowsKey(cmtKeyOf(a)), hit = null, i;
+    for (i = 0; i < L.length; i++) {
+      var r = L[i];
+      if (r && r.src === src && r.author === who && cl(String(r.body == null ? '' : r.body)) === want) hit = r;
+    }
+    return hit;
+  }
+  /** 결재 칸 글(상태 글 · 반려 사유 칸) HTML — 그 칸의 의견 줄이 있고 글에 「@」가 있으면 부른 이름을 파란 굵게, 아니면 esc. */
+  function stepMenHtml(a, s, text) {
+    text = String(text == null ? '' : text);
+    var r = text.indexOf('@') >= 0 ? cmtStepRow(a, s) : null;
+    return r ? cmtRich(text, cmtMenNames(text, r.mentions, cmtKeyOf(a))) : esc(text);
+  }
+  /** 같은 조건의 읽기용 글 — 부른 이름 앞 「@」만 뺀다(title). 옛 comments.js(plainMentions 없음)와 섞인 판은 글 그대로. */
+  function stepMenPlain(a, s, text) {
+    text = String(text == null ? '' : text);
+    var r = text.indexOf('@') >= 0 && CM && typeof CM.plainMentions === 'function' ? cmtStepRow(a, s) : null;
+    return r ? CM.plainMentions(text, cmtMenNames(text, r.mentions, cmtKeyOf(a))) : text;
   }
   /** 고치기 칸의 글자 한도 — 줄의 출처대로(상신 의견 300 · 승인 의견 500 · 그냥 의견 1,000 — 서버 commentBody 와 같다, R8). */
   function cmtMax(r) { return r && r.src === 'submit' ? 300 : r && r.src === 'approve' ? 500 : (CM ? CM.MAX : 1000); }
@@ -4683,7 +4780,9 @@
     var body = '<div class="aopt">' + cmtBody(r) + '</div>';
     if (ed) {
       var mx = cmtMax(r), tx = CMT_EDIT.text;
-      body = '<div class="cmt-box cmt-edbox"><textarea class="inp cmt-ed" rows="2" maxlength="' + mx + '" data-cmted="' + id + '" aria-label="의견 고치기">' + cmtTa(tx) + '</textarea>' +
+      body = '<div class="cmt-box cmt-edbox">' + (cmtChip('box')
+        ? window.AtecCmtBox.box({ cls: 'inp cmt-ed', max: mx, label: '의견 고치기', data: { cmted: id } }, tx, CMT_EDIT.picked || [])
+        : '<textarea class="inp cmt-ed" rows="2" maxlength="' + mx + '" data-cmted="' + id + '" aria-label="의견 고치기">' + cmtTa(tx) + '</textarea>') +
         '<div class="cmt-bar">' + cmtCountHtml(tx, mx) + '<span class="cmt-bb"><button type="button" class="btn sm pri" data-cmtsave="' + id + '"' + (CMT_BUSY['e' + id] ? ' disabled' : '') + '>저장</button>' +
         '<button type="button" class="btn sm" data-cmtcancel="' + id + '">취소</button></span></div></div>';
     }
@@ -4697,7 +4796,9 @@
   function cmtListHtml(rows, me, w) { return rows.map(function (r) { return cmtRowHtml(r, me, w); }).join(''); }
   function cmtWriteHtml(key) {
     var d = CMT_DRAFT[key] || '';
-    return '<div class="cmt-box cmt-new"><textarea class="inp cmt-in" rows="2" maxlength="' + (CM ? CM.MAX : 1000) + '" placeholder="' + esc(CMT_PH) + '" aria-label="의견 쓰기" data-cmtin="' + esc(key) + '">' + cmtTa(d) + '</textarea>' +
+    return '<div class="cmt-box cmt-new">' + (cmtChip('box')
+      ? window.AtecCmtBox.box({ cls: 'inp cmt-in', max: CM.MAX, ph: CMT_PH, label: '의견 쓰기', data: { cmtin: key } }, d, CMT_PICKED[key] || [])
+      : '<textarea class="inp cmt-in" rows="2" maxlength="' + (CM ? CM.MAX : 1000) + '" placeholder="' + esc(CMT_PH) + '" aria-label="의견 쓰기" data-cmtin="' + esc(key) + '">' + cmtTa(d) + '</textarea>') +
       '<div class="cmt-bar">' + cmtCountHtml(d, CM ? CM.MAX : 1000) + '<button type="button" class="btn sm pri" data-cmtsend="' + esc(key) + '"' + (CMT_BUSY[key] ? ' disabled' : '') + '>등록</button></div></div>';
   }
   /** 조각 — write 거짓이면 적는 칸 없이(승인·반려 창 — 줄이 0이면 숨겨 두고 줄이 생기면 보인다). data-cmtsig = 줄 목록 글의 해시(cmtPaint 가 견준다). */
@@ -4792,7 +4893,7 @@
   function cmtCount(t) {
     var box = t.closest('.cmt-box'), c = box && box.querySelector('.cmt-n');
     if (!c || !CM) return;
-    var x = cmtCountText(t.value, +t.getAttribute('maxlength') || CM.MAX);
+    var x = cmtCountText(t.value, t.maxLength > 0 ? t.maxLength : CM.MAX);
     if (c.textContent !== x.t) c.textContent = x.t;
     if (c.classList.contains('over') !== x.over) c.classList.toggle('over', x.over);
   }
@@ -4825,7 +4926,10 @@
     if (!CM.count(text).n) { toast('의견을 적어 주세요.', true); try { ta.focus({ preventScroll: true }); } catch (e) { } return; }
     // 등록 열쇠 — 실패 뒤 같은 글 · 같은 부른 사람으로 다시 보내면 같은 열쇠(서버가 한 줄로 받는다), 글이나 부른 사람을 바꿨으면 새 열쇠
     //   (바꾼 글 · 같은 이름의 다른 사람이 옛 줄로 돌아오지 않게 — 서버는 같은 열쇠면 먼저 받은 줄을 그대로 준다, Task 7)
-    var men = cmtMentions(text, CMT_PICKED[key]), mk = men.join(',');
+    //   칩 칸 — 부른 사람 = 칸에 살아 있는 칩(글 속 「@이름」 은 보지 않는다 · 10명을 넘으면 보내지 않는다 — 칸이 막지만 지킴)
+    var box = cmtIsBox(ta), picks = box ? ta.picks() : null;
+    if (box && cmtPeopleN(picks) > CM.MENTION_MAX) { toast(CMT_MEN_MAX_T, true); return; }
+    var men = box ? CM.mentionsOf(picks, []) : cmtMentions(text, CMT_PICKED[key]), mk = men.join(',');
     var pk = CMT_KEY[key], ck = pk && pk.text === text && pk.men === mk ? pk.k : '';
     if (!ck) { ck = cmtNewKey(); CMT_KEY[key] = { k: ck, text: text, men: mk }; }
     CMT_BUSY[key] = true; cmtLock('[data-cmtsend="' + key + '"]', true);
@@ -4836,6 +4940,13 @@
         if (String(CMT_DRAFT[key] || '') === text) delete CMT_DRAFT[key];      // 보내는 사이 더 적었으면 그 글은 남긴다
         cmtUpsert(res.j.comment);
         cmtPaint({ now: true, own: ta, clear: { key: key, text: text }, focus: { fr: fr, key: key, box: true } });
+        if (box) {
+          // 칩 칸 — 칸을 다시 찾아(보내는 사이 다시 그렸을 수 있다) 남은 칩이 고른 사람(못 찾으면 그대로) · 서버가 뺀 칩은 알린다
+          var t2 = ta.isConnected ? ta : (fr.isConnected && fr.querySelector(':scope > .cmt-new .cmt-in')) || document.querySelector('[data-cmtin="' + key + '"]');
+          if (cmtIsBox(t2)) { var left = t2.picks(); if (left.length) CMT_PICKED[key] = left; else delete CMT_PICKED[key]; }
+          cmtMenLost(picks, res.j.comment.mentions);
+          return;
+        }
         // 고른 사람은 칸에 남은 글로 거른다 — 보내는 사이 더 적어 글이 남았으면 그 글의 「@이름」 은 그대로 그 사람(통째로 버리면 아무도 안 불렀다, 고침 1)
         var rest = ta.isConnected ? ta.value : String(CMT_DRAFT[key] || ''), keepPk = cmtPrune(rest, CMT_PICKED[key] || []);
         if (keepPk.length) CMT_PICKED[key] = keepPk; else delete CMT_PICKED[key];
@@ -4850,11 +4961,74 @@
   function cmtEdit(id, fr) {
     var r = cmtRow(id);
     if (!r || !CM.canEdit(r, myName())) return;
+    var body = String(r.body == null ? '' : r.body), w = fr.getAttribute('data-cmtw') !== '0';
+    if (cmtChip('box')) {
+      // 칩 칸 — 처음 멘션 가운데 서버가 견줄 이름이 글에 있는 사람만 칩, 나머지는 keep(그대로 보낸다 — 서버가 거른다) · 사람 목록을 아직 안 받았으면 받기 시작(받으면 cmtEditUpgrade)
+      var key = fr.getAttribute('data-cmt'), ep = cmtEditPicks(r, key);
+      CMT_EDIT = { id: Number(id), text: body, w: w, orig: body, picked: ep.picks, keep: ep.keep };
+      CMT_DELQ = null;
+      cmtPaint({ now: true, focus: { fr: fr, key: key, sel: '[data-cmted="' + Number(id) + '"]', end: true } });
+      cmtPeople(key);
+      return;
+    }
     // 부른 사람은 줄의 멘션에서 — 이름은 그 문서의 부를 수 있는 사람 목록 → 직원 목록(모르면 '' — 목록을 받으면 채운다 · 보낼 때 다시 본다)
-    CMT_EDIT = { id: Number(id), text: String(r.body == null ? '' : r.body), w: fr.getAttribute('data-cmtw') !== '0',
+    CMT_EDIT = { id: Number(id), text: body, w: w,
       picked: (Array.isArray(r.mentions) ? r.mentions : []).map(function (u) { return { username: u, name: cmtNameOf(cmtRowKey(r), u) }; }) };
     CMT_DELQ = null;
     cmtPaint({ now: true, focus: { fr: fr, key: fr.getAttribute('data-cmt'), sel: '[data-cmted="' + Number(id) + '"]', end: true } });
+  }
+  /** 서버가 저장 때 「@이름」 을 견줄 그 사람 이름 — 받아 둔 그 문서 사람 목록이 있으면 그 목록 이름(목록에 없으면 '' — 읽는 사람이 아니다),
+   *  못 받았거나 아직이면 조직도 → 계정 · 사람 목록 → 아이디(서버 approval_comment_who 와 같은 재료 · 차례). */
+  function cmtSrvName(key, u) {
+    var L = cmtPeopleHave(key), i;
+    if (L) { for (i = 0; i < L.length; i++) if (L[i].username === u) return String(L[i].name == null ? '' : L[i].name).trim(); return ''; }
+    var o = orgOf(u), x = USERS[u] || PEOPLE[u] || {};
+    return String((o && o.name) || '').trim() || String(x.name || '').trim() || String(u || '');
+  }
+  /** 칩 소속 줄(title) — 받아 둔 사람 목록에서만(모르면 ''). */
+  function cmtSubOf(key, u) {
+    var L = cmtPeopleHave(key) || [], i;
+    for (i = 0; i < L.length; i++) if (L[i].username === u) return [L[i].dept, L[i].title].filter(Boolean).join(' · ');
+    return '';
+  }
+  /** 예전 의견 고치기 — 줄의 멘션마다(한 번): 서버가 견줄 이름이 비지 않고 · 정리해도 같고 · 글에 「@이름」 이 있고 · 내가 아니면 칩, 아니면 keep. */
+  function cmtEditPicks(r, key) {
+    var body = String(r.body == null ? '' : r.body), me = myName(), seen = {}, picks = [], keep = [];
+    (Array.isArray(r.mentions) ? r.mentions : []).forEach(function (u) {
+      if (!u || seen[u]) return;
+      seen[u] = 1;
+      var n = cmtSrvName(key, u);
+      if (n && CM.clean(n) === n && body.indexOf('@' + n) >= 0 && u !== me) picks.push({ username: u, name: n, sub: cmtSubOf(key, u) });
+      else keep.push(u);
+    });
+    return { picks: picks, keep: keep };
+  }
+  /** 사람 목록이 늦게 오면 — 손대지 않은 고치기 칸만 그 자리에서 칩을 맞춘다(같은 노드 · 커서 그대로). 손댄 칸은 그대로(칩이 안 된 사람은 keep 으로 보낸다). */
+  function cmtEditUpgrade(key) {
+    if (!CMT_EDIT || !cmtChip('box')) return;
+    var r = cmtRow(CMT_EDIT.id);
+    if (!r || cmtRowKey(r) !== key) return;
+    var t = Array.prototype.filter.call(document.querySelectorAll('[data-cmted="' + Number(CMT_EDIT.id) + '"]'), function (x) {
+      var f = x.closest('[data-cmt]'); return cmtIsBox(x) && f && f.getAttribute('data-cmt') === key;
+    })[0];
+    if (!t || t.composing || t.edited || t.value !== CMT_EDIT.orig) return;
+    var ep = cmtEditPicks(r, key), cur = t.picks();
+    var sig = function (L) { return L.map(function (x) { return x.username + '\u0001' + x.name; }).join('\u0002'); };
+    if (sig(ep.picks) !== sig(cur)) {
+      var f = document.activeElement === t, s = f ? [t.selectionStart, t.selectionEnd, t.selectionDirection] : null;
+      t.setValue(CMT_EDIT.orig, ep.picks);
+      if (s) t.setSelectionRange(s[0], s[1], s[2]);
+      CMT_EDIT.picked = t.picks();
+    }
+    CMT_EDIT.keep = ep.keep;
+  }
+  /** 서버가 뺀 칩 — 칩 사람 가운데 저장된 멘션(got)에 없는 사람 이름을 알린다(없으면 아무것도 안 함). */
+  function cmtMenLost(picks, got) {
+    var G = Array.isArray(got) ? got : [], me = myName(), names = [];
+    (picks || []).forEach(function (p) {
+      if (p && p.username && p.username !== me && G.indexOf(p.username) < 0 && p.name && names.indexOf(p.name) < 0) names.push(p.name);
+    });
+    if (names.length) toast(names.join(' · ') + ' 님은 부르지 못했어요. 이름이 바뀌었거나 이 문서를 볼 수 없는 분이에요.', true);
   }
   function cmtEditSave(id, fr) {
     var key = fr.getAttribute('data-cmt'), p = cmtParse(key), r = cmtRow(id), ta = fr.querySelector('[data-cmted="' + Number(id) + '"]');
@@ -4863,14 +5037,31 @@
     // 칸에 적는 동안 남(다른 탭)이 그 줄을 지웠다 — 받아 둔 목록에 없으면 묻지 않고 알린 뒤 칸을 걷는다(맡아 둔 그리기 때문에 칸이 아직 보였다) · 초점은 조각
     if (!r) { if (mine) CMT_EDIT = null; cmtPaint({ now: true, own: ta, focus: { fr: fr, key: key } }); toast('지워졌거나 없는 의견이에요', true); return; }
     if (!CM.count(text).n) { toast('의견을 적어 주세요.', true); try { ta.focus({ preventScroll: true }); } catch (e) { } return; }
-    var picked = (mine ? mine.picked || [] : (Array.isArray(r.mentions) ? r.mentions : []).map(function (u) { return { username: u, name: '' }; }))
-      .map(function (x) { return { username: x.username, name: x.name || cmtNameOf(key, x.username) }; });
+    var men, chips = null, prior = Array.isArray(r.mentions) ? r.mentions : [];
+    if (cmtIsBox(ta)) {
+      // 칩 칸 — 부른 사람 = 살아 있는 칩 + keep(칩이 안 된 처음 멘션 — 그대로 보낸다, 서버가 거름). 정리한 글도 부른 사람 모임도 그대로면 보내지 않고 닫는다(「수정」 이 안 생김)
+      chips = ta.picks();
+      var ids = [];
+      chips.forEach(function (x) { if (ids.indexOf(x.username) < 0) ids.push(x.username); });
+      var keep = (mine && mine.keep) || prior.filter(function (u) { return ids.indexOf(u) < 0; });
+      if (cmtPeopleN(chips) > CM.MENTION_MAX) { toast(CMT_MEN_MAX_T, true); return; }
+      var all = ids.slice();
+      keep.forEach(function (u) { if (all.indexOf(u) < 0) all.push(u); });
+      var same = all.length === prior.filter(function (u, i) { return prior.indexOf(u) === i; }).length && all.every(function (u) { return prior.indexOf(u) >= 0; });
+      if (same && CM.clean(text) === String(r.body == null ? '' : r.body)) { cmtEditCancel(id, fr); return; }
+      men = CM.mentionsOf(chips.concat(keep.map(function (u) { return { username: u }; })), prior);
+    } else {
+      var picked = (mine ? mine.picked || [] : prior.map(function (u) { return { username: u, name: '' }; }))
+        .map(function (x) { return { username: x.username, name: x.name || cmtNameOf(key, x.username) }; });
+      men = cmtMentions(text, picked);
+    }
     CMT_BUSY['e' + id] = true; cmtLock('[data-cmtsave="' + Number(id) + '"]', true);
-    callCmt({ action: 'comment_edit', kind: p.kind, id: p.id, comment_id: Number(id), body: text, mentions: cmtMentions(text, picked) }).then(function (res) {
+    callCmt({ action: 'comment_edit', kind: p.kind, id: p.id, comment_id: Number(id), body: text, mentions: men }).then(function (res) {
       delete CMT_BUSY['e' + id];
       if (res.ok && res.j.comment) {
         if (CMT_EDIT && Number(CMT_EDIT.id) === Number(id)) CMT_EDIT = null;
         cmtUpsert(res.j.comment);
+        if (chips) cmtMenLost(chips, res.j.comment.mentions);
         // 초점은 저장한 그 줄의 「수정」(없으면 조각) — 적는 칸으로 옮기지 않는다(폰 자판 · cmtHold)
         cmtPaint({ now: true, own: ta, focus: { fr: fr, key: key, sel: '[data-cmtedit="' + Number(id) + '"]' } });
         return;
@@ -5005,23 +5196,34 @@
     if (t.matches('.cmt-in')) {
       var k1 = t.getAttribute('data-cmtin');
       if (!cmtParse(k1)) return null;
-      return { key: k1, get: function () { return CMT_PICKED[k1] || []; }, set: function (L) { if (L.length) CMT_PICKED[k1] = L; else delete CMT_PICKED[k1]; } };
+      // 칩 칸 — 고른 사람 = 칸에 살아 있는 칩(get) · set 은 저장소만(다시 그릴 때 칩으로)
+      return { key: k1, get: function () { return cmtIsBox(t) ? t.picks() : CMT_PICKED[k1] || []; }, set: function (L) { if (L.length) CMT_PICKED[k1] = L; else delete CMT_PICKED[k1]; } };
     }
     if (t.matches('.cmt-ed')) {
       var fr = t.closest('[data-cmt]'), id = t.getAttribute('data-cmted'), k2 = fr ? fr.getAttribute('data-cmt') : '';
       if (!cmtParse(k2)) return null;
       var mine = function () { return CMT_EDIT && String(CMT_EDIT.id) === id ? CMT_EDIT : null; };
-      return { key: k2, get: function () { var m = mine(); return (m && m.picked) || []; }, set: function (L) { var m = mine(); if (m) m.picked = L; } };
+      return { key: k2, get: function () { if (cmtIsBox(t)) return t.picks(); var m = mine(); return (m && m.picked) || []; }, set: function (L) { var m = mine(); if (m) m.picked = L; } };
     }
     if (t.id === 'apprWhy' && $('pBody').contains(t)) {
       // 승인 · 반려 창만 — 유류단가 되묻는 동안(아래 줄이 바뀌어 #btnApprGo 가 없다)은 그 요청으로 본다
       var g = $('btnApprGo'), ra = !g && RATE_ASK ? RATE_ASK.payload : null;
       var act = g ? g.dataset.act : ra ? ra.action : '', k3 = (g ? g.dataset.kind || 'd' : ra ? ra.kind || 'd' : '') + ':' + (g ? g.dataset.id : ra ? ra.id : '');
       if (!/^(approve|reject)$/.test(act || '') || !cmtParse(k3)) return null;
-      return { key: k3, get: function () { return WHY_PICKED; }, set: function (L) { WHY_PICKED = L; } };
+      return { key: k3, get: function () { return cmtIsBox(t) ? t.picks() : WHY_PICKED; }, set: function (L) { WHY_PICKED = L; } };
     }
     return null;
   }
+  /** 승인 · 반려 창 칸의 고른 사람 — 칩 칸이면 살아 있는 칩, 아니면 WHY_PICKED(맡아 두기 · 돌아오기에 쓴다). */
+  function whyPk() { var w = $('apprWhy'); return w && w.picks ? w.picks() : WHY_PICKED.slice(); }
+  /** 승인 · 반려 창에서 보낼 mentions — 칩 칸이면 보낼 때 살아 있는 칩에서(새 창 · 돌아오기 · 다시 그리기 · 다시 채움처럼 input 없이 칩이 바뀌는 길에서
+   *  WHY_PICKED 가 칩과 어긋나도 보이는 칩 = 부르는 사람), 아니면 지금처럼 글에 「@이름」이 남은 고른 사람. */
+  function whyMen(text) { var w = $('apprWhy'); return w && w.picks ? CM.mentionsOf(w.picks(), []) : cmtMentions(text, WHY_PICKED); }
+  // 칩 칸 붙여넣기 · 끌어 놓기의 칩 허락(cmt-box.js 가 묻는다) — 그 칸 문서의 받아 둔 사람 목록에 있는 남만. 파일이 없을 수 있다(옛 캐시 화면)
+  if (window.AtecCmtBox) window.AtecCmtBox.canChip = function (el, u) {
+    var pk = cmtPickOf(el), c = pk && CMT_PEOPLE[pk.key];
+    return !!(c && c.who === myName() && c.list && u !== myName() && c.list.some(function (x) { return x.username === u; }));
+  };
   /** 그 문서의 부를 수 있는 사람 — 받아 두었으면 목록, 아니면 받기 시작하고 null(받으면 초점이 그 칸에 있을 때 목록을 다시 본다).
    *  다시 상신했으면(상신 시각이 바뀜 — 결재선이 바뀌었을 수 있다) 다시 받는다. 못 받았으면(fail) 적는 키마다 다시 묻지 않고 그 칸에 다시 초점이 갈 때만(retry — focusin) 다시. */
   function cmtPeople(key, retry) {
@@ -5039,8 +5241,12 @@
       c.list = rows.filter(function (x) { return x && x.username && x.name; })
         .map(function (x) { return { username: String(x.username), name: String(x.name), dept: String(x.dept || ''), title: String(x.title || '') }; });
       // 고치기 칸 — 이름을 몰랐던 부른 사람(직원 목록에 없는 분)의 이름을 채운다(글에 「@이름」이 남았는지 보려면 이름이 있어야 한다)
+      //   칩 칸이면 손대지 않은 고치기 칸의 칩을 받은 목록으로 맞춘다(cmtEditUpgrade)
       var er = CMT_EDIT && cmtRow(CMT_EDIT.id);
-      if (er && cmtRowKey(er) === key) (CMT_EDIT.picked || []).forEach(function (x) { if (!x.name) x.name = cmtNameOf(key, x.username); });
+      if (er && cmtRowKey(er) === key) {
+        if (cmtChip('box')) cmtEditUpgrade(key);
+        else (CMT_EDIT.picked || []).forEach(function (x) { if (!x.name) x.name = cmtNameOf(key, x.username); });
+      }
       var ae = document.activeElement, pk = cmtPickOf(ae);
       if (pk && pk.key === key) cmtPopEval(ae);
     }).catch(function () { if (CMT_PEOPLE[key] === c) c.fail = true; });
@@ -5065,7 +5271,18 @@
     return out;
   }
   /** 그 칸이 한글 조합 중인가(의견 칸 · 고치기 칸은 CMT_IME — 그 칸에 초점이 있을 때만, 창 칸은 DLG_IME). */
-  function cmtComposing(t) { return !!t && ((cmtIme() && CMT_IME_EL === t) || (DLG_IME && t.id === 'apprWhy')); }
+  function cmtComposing(t) { return !!t && ((cmtIme() && CMT_IME_EL === t) || (DLG_IME && t.id === 'apprWhy') || !!t.composing); }
+  /** 칸 속성 — 칩 칸은 aria()(조합 중이면 맡겨 두었다가 끝날 때) · 보통 칸은 바로. v null = 지움 */
+  function cmtAttr(t, n, v) {
+    if (!t) return;
+    if (typeof t.aria === 'function') { t.aria(n, v); return; }
+    if (v == null) t.removeAttribute(n); else t.setAttribute(n, v);
+  }
+  /** 커서 앞 「@」 — 칩 칸은 칩 안을 보지 않는 queryAt(조합 중이면 조합 글 끝), 보통 칸은 지금 식(조합 중이 아니면 접힌 커서일 때만). */
+  function cmtAtOf(t, ime) {
+    if (cmtIsBox(t)) return t.queryAt();
+    return ime || t.selectionStart === t.selectionEnd ? CM.atQuery(t.value, ime ? t.selectionEnd : t.selectionStart) : null;
+  }
   function cmtPopEl() {
     var el = $('cmtPop');
     if (el) return el;
@@ -5093,7 +5310,7 @@
    *  그대로 둔다(글자마다 닫혔다 다시 뜨지 않게) — 조합이 끝나면(compositionend) 다시 본다(고침 1). */
   function cmtPopEval(t) {
     var pk = cmtPickOf(t), ime = !!pk && cmtComposing(t), at = null;
-    if (pk && document.activeElement === t && (ime || t.selectionStart === t.selectionEnd)) at = CM.atQuery(t.value, ime ? t.selectionEnd : t.selectionStart);
+    if (pk && document.activeElement === t) at = cmtAtOf(t, ime);
     if (!at) { if (POP_DISMISS && POP_DISMISS.el === t) POP_DISMISS = null; cmtPopClose(); return; }
     if (POP_DISMISS && POP_DISMISS.el === t && POP_DISMISS.from === at.from) { cmtPopClose(); return; }
     var people = cmtPeople(pk.key), list = people ? CM.pickList(people, at.q, myName()) : [];
@@ -5107,15 +5324,17 @@
     var el = cmtPopEl(), same = !!POP && POP.el === t && POP.at.from === at.from;
     var keep = same && POP.list[POP.i] ? POP.list[POP.i].username : '', i = 0, j;
     for (j = 0; j < list.length; j++) if (list[j].username === keep) i = j;
+    // 칩 칸에 다른 사람 칩이 이미 10명이면 맨 아래에 고를 수 없는 줄 하나(↑↓ 는 건너뜀 — data-cmtopt 가 없다)
+    var full = cmtIsBox(t) && cmtPeopleN(t.picks()) >= CM.MENTION_MAX;
     var html = list.map(function (p, n) {
       return '<div class="cmt-opt" role="option" id="cmtOpt' + n + '" aria-selected="false" data-cmtopt="' + n + '"><b>' + esc(p.name) + '</b>' +
         (p.sub ? '<span>' + esc(p.sub) + '</span>' : '') + '</div>';
-    }).join('');
-    POP = { el: t, key: key, at: at, list: list, i: i, side: same ? POP.side : '' };
+    }).join('') + (full ? '<div class="cmt-opt off" role="option" aria-disabled="true" id="cmtOptMax">' + esc(CMT_MEN_MAX_T) + '</div>' : '');
+    POP = { el: t, key: key, at: at, list: list, i: i, side: same ? POP.side : '', full: full };
     if (el.__sig !== html) { el.innerHTML = html; el.__sig = html; el.scrollTop = 0; }
     if (el.hidden) el.hidden = false;
     // 목록이 뜬 동안만 칸이 combobox(고침 1) — 닫으면 cmtPopClose 가 모두 걷는다
-    t.setAttribute('role', 'combobox'); t.setAttribute('aria-expanded', 'true'); t.setAttribute('aria-controls', 'cmtPop'); t.setAttribute('aria-autocomplete', 'list');
+    cmtAttr(t, 'role', 'combobox'); cmtAttr(t, 'aria-expanded', 'true'); cmtAttr(t, 'aria-controls', 'cmtPop'); cmtAttr(t, 'aria-autocomplete', 'list');
     cmtPopPlace();
     if (POP) cmtPopSel(i, true);
   }
@@ -5128,7 +5347,7 @@
       var on = String(+o.getAttribute('data-cmtopt') === POP.i);
       if (o.getAttribute('aria-selected') !== on) o.setAttribute('aria-selected', on);
     });
-    POP.el.setAttribute('aria-activedescendant', 'cmtOpt' + POP.i);
+    cmtAttr(POP.el, 'aria-activedescendant', 'cmtOpt' + POP.i);
     var o = scroll ? el.querySelector('[data-cmtopt="' + POP.i + '"]') : null;
     if (o) {
       var top = o.offsetTop, bot = top + o.offsetHeight;
@@ -5149,7 +5368,7 @@
     var gap = 4, edge = 8, min = POP_ROW + POP_PAD * 2 + 2;
     var w = Math.max(0, Math.min(r.width, POP_MAXW, vw - edge * 2));
     var left = Math.max(vx + edge, Math.min(r.left, vx + vw - edge - w));
-    var h = POP.list.length * POP_ROW + POP_PAD * 2 + 2;                          // 줄 · 위아래 안쪽 · 테두리
+    var h = (POP.list.length + (POP.full ? 1 : 0)) * POP_ROW + POP_PAD * 2 + 2;    // 줄(10명 줄 포함) · 위아래 안쪽 · 테두리
     var below = vy + vh - edge - (r.bottom + gap), above = r.top - gap - (vy + edge), side = POP.side;
     if (!side) side = below >= h || below >= above ? 'below' : 'above';
     else if (side === 'below' && below < h && above > below) side = 'above';
@@ -5169,6 +5388,18 @@
     if (!POP) return;
     var t = POP.el, pk = cmtPickOf(t), p = null, i;
     for (i = 0; i < POP.list.length; i++) if (POP.list[i].username === u) p = POP.list[i];
+    if (cmtIsBox(t)) {
+      // 칩 칸 — 「@찾던 글」 을 칩 + 빈칸으로(칸이 되돌리기 기록 · input). 다른 사람이 10명 차 있고 새 사람이면 넣지 않고 목록을 연 채 10명 줄을 가리킨다(알림 없음)
+      var at2 = pk && p && t.isConnected ? t.queryAt() : null;
+      if (at2 && cmtPeopleN(t.picks()) >= CM.MENTION_MAX && !t.picks().some(function (x) { return x.username === u; })) {
+        if ($('cmtOptMax')) cmtAttr(t, 'aria-activedescendant', 'cmtOptMax');
+        return;
+      }
+      POP_DISMISS = null;
+      cmtPopClose();
+      if (at2) t.insertChip(at2.from, at2.from + 1 + at2.q.length, { username: p.username, name: p.name, sub: p.sub || '' });
+      return;
+    }
     var at = pk && p && t.isConnected && t.selectionStart === t.selectionEnd ? CM.atQuery(t.value, t.selectionStart) : null;
     POP_DISMISS = null;
     cmtPopClose();
@@ -5192,7 +5423,8 @@
     var t = POP.el, el = $('cmtPop');
     POP = null;
     if (el) { el.hidden = true; el.innerHTML = ''; el.__sig = ''; }
-    if (t && t.removeAttribute) ['role', 'aria-expanded', 'aria-controls', 'aria-autocomplete', 'aria-activedescendant'].forEach(function (n) { t.removeAttribute(n); });
+    // 칩 칸은 role 을 textbox 로 돌리고(칸이 늘 textbox) 나머지는 걷는다
+    if (t && t.removeAttribute) ['role', 'aria-expanded', 'aria-controls', 'aria-autocomplete', 'aria-activedescendant'].forEach(function (n) { cmtAttr(t, n, n === 'role' && cmtIsBox(t) ? 'textbox' : null); });
     apprUnhold();       // 목록 때문에 맡아 둔 의견 조각 그리기가 있으면(초점이 칸을 떠나지 않아도) — 맡아 둘 까닭이 남았으면 그대로 둔다
   }
   /** 목록을 연 칸이 화면에서 사라졌거나(다시 그림 · 창) 초점이 떠났으면 닫는다. */
@@ -5227,8 +5459,8 @@
   document.addEventListener('input', function (e) {
     var t = e.target, pk = cmtPickOf(t);
     if (!pk) return;
-    var L = pk.get();
-    if (L.length) { var L2 = cmtPrune(t.value, L); if (L2.length !== L.length) pk.set(L2); }
+    if (cmtIsBox(t)) pk.set(t.picks());                                         // 칩 칸 — 살아 있는 칩이 고른 사람(가지치기 없음 · keep 은 그대로)
+    else { var L = pk.get(); if (L.length) { var L2 = cmtPrune(t.value, L); if (L2.length !== L.length) pk.set(L2); } }
     cmtPopEval(t);
   }, true);
   // 목록이 열려 있을 때 — ↑↓ 고르기 · Enter/Tab 넣기 · Esc 목록만 닫기. 조합 중(isComposing · 229)의 키는 그대로 둔다(조합이 먼저).
@@ -5241,7 +5473,7 @@
     if ((k === 'Enter' || k === 'Tab') && plain) {
       // 커서가 키 · 누름 없이 옮겨졌을 수 있다(폰에서 커서를 끎 · 전체 고르기 · 코드) — 지금 커서의 「@」 로 다시 본다(고침 1).
       //   「@」 가 없으면 목록만 닫고 그 키는 그대로(줄바꿈 · 다음 칸) · 다른 「@」 이면 그 「@」 의 목록으로 바꾸기만(보이지 않던 목록에서 넣지 않는다)
-      var t = POP.el, at = t.selectionStart === t.selectionEnd ? CM.atQuery(t.value, t.selectionStart) : null;
+      var t = POP.el, at = cmtAtOf(t, false);
       if (!at) { cmtPopClose(); return; }
       e.preventDefault(); e.stopPropagation();
       if (at.from !== POP.at.from || at.q !== POP.at.q) { cmtPopEval(t); return; }
@@ -5255,7 +5487,7 @@
   document.addEventListener('keyup', function (e) {
     if (POP && e.target === POP.el && /^(ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/.test(e.key)) cmtPopEval(POP.el);
   }, true);
-  document.addEventListener('click', function (e) { if (POP && e.target === POP.el) cmtPopEval(POP.el); }, true);
+  document.addEventListener('click', function (e) { if (POP && (e.target === POP.el || POP.el.contains(e.target))) cmtPopEval(POP.el); }, true);
   // 조합이 끝나면 — 조합 중에 누른 줄이 있으면 조합이 넣은 글이 들어간 뒤 그 사람이 아직 목록에 있을 때 넣고,
   //   아니면 끝낸 글로 목록을 다시 본다(조합 중간에 안 맞아도 두었던 목록 — 끝낸 글도 안 맞으면 이제 닫는다, 고침 1)
   document.addEventListener('compositionend', function (e) {
@@ -6098,7 +6330,7 @@
     // 적던 사유를 맡아 둔다 — 같은 문서의 같은 창을 다시 열면 채운다(V3 B8). 바뀌기 전 금액도 기억한다(새로 읽은 뒤 무엇이 바뀌었는지 알린다 — V3 U6)
     var kk = (payload && payload.kind || 'd') + ':' + (payload && payload.id);
     var why = String(($('apprWhy') || {}).value || '').trim();
-    if (why && payload && payload.action) { APPR_KEEP[kk + ':' + payload.action] = why; APPR_KEEP_PK[kk + ':' + payload.action] = WHY_PICKED.slice(); }
+    if (why && payload && payload.action) { APPR_KEEP[kk + ':' + payload.action] = why; APPR_KEEP_PK[kk + ':' + payload.action] = whyPk(); }
     var a0 = payload && payload.id ? apprFind(+payload.id, (payload && payload.kind) || '') : null, c0 = a0 && a0.snapshot ? a0.snapshot.cost : null;
     closePanel();
     TRIP_CACHE = {};
@@ -6310,9 +6542,16 @@
       try { dlgUnhold(); } catch (e) { console.error('맡아 둔 결재 창 맞추기 오류', e); }
       if (APPR_DIRTY && !APPR_PTR && !apprHold()) apprShow(); navKick(); liveFlush();
       try { if (CMT_DIRTY && !cmtHold()) cmtPaint(); } catch (e) { console.error('맡아 둔 의견 그리기 오류', e); }
+      // 모듈이 받은 뒤 맡긴 화면 다시 그리기(repaintKeep — 칸에 적는 중 · 한글 조합이라 그리지 않았다, 2026-12-01 의견 멘션 칩)
+      if (KEEP_PEND && !keepHold()) { KEEP_PEND = false; if (VIEW !== 'inbox' && LOADED && !LOADING) navRepaint(); }
     }, 0);
   }
   function apprPtrUp() { APPR_PTR = false; apprUnhold(); }
+  /** 모듈이 받은 뒤 다시 그리기를 맡아 둘 때인가 — 한글 조합 중이거나 화면(#inner) 안 글 칸(칩 칸 포함)에 초점. 다시 그리면 칸이 새 노드가 되어
+   *  적던 조합 · 커서 · 초점을 잃는다(칩 칸은 textarea 처럼 그대로 옮겨 붙지 않는다). navHold · LIVE_PAINT 는 받는 중 표시 · 저장 안 한 칸까지 붙잡아
+   *  받은 뒤 그리기를 막으면 「불러오는 중」 이 손댈 때까지 남을 수 있어 따로 둔다. */
+  var KEEP_PEND = false;
+  function keepHold() { var tf = cmtTextFocus(); return !!(IME || cmtIme() || (tf && $('inner').contains(tf))); }
   document.addEventListener('pointerdown', function () { APPR_PTR = true; }, true);
   document.addEventListener('pointerup', apprPtrUp, true);
   document.addEventListener('pointercancel', apprPtrUp, true);
@@ -6486,11 +6725,12 @@
    *  setSelectionRange 를 부르면 아이폰 사파리가 자판을 올린다(손을 뗀 뒤 다시 그릴 때가 그렇다, 고침 1). */
   function dlgRedraw(act, id, kind) {
     var w = $('apprWhy'), pb = $('pBody'), top = pb ? pb.scrollTop : 0;
-    var k = w ? { v: w.value, a: w.selectionStart, b: w.selectionEnd, d: w.selectionDirection, t: w.scrollTop, f: document.activeElement === w } : null;
+    // p = 칩 칸이면 살아 있는 칩(고른 사람) — 새 칸이 칩 칸이면 글 + 칩으로(칩 칸 → textarea 로 바뀌면 글만, textarea → 칩 칸이면 WHY_PICKED 로)
+    var k = w ? { v: w.value, p: w.picks ? w.picks() : null, a: w.selectionStart, b: w.selectionEnd, d: w.selectionDirection, t: w.scrollTop, f: document.activeElement === w } : null;
     openApprAct(act, id, kind, true);
     var w2 = $('apprWhy');
     if (w2 && k) {
-      w2.value = k.v;
+      if (cmtIsBox(w2)) w2.setValue(k.v, k.p || WHY_PICKED); else w2.value = k.v;
       if (k.f) {
         try { w2.focus({ preventScroll: true }); } catch (e) { }
         try { w2.setSelectionRange(k.a, k.b, k.d || 'none'); } catch (e) { }
@@ -6917,6 +7157,9 @@
       : act === 'reopen' ? '정정 열기' : act === 'recall_reject' ? '승인 취소·반려' : '상신 회수';
     // 승인 취소·반려(2026-10-19) — 차례가 없어지는 다음 분 이름을 안내에 적는다
     var rcNext = act === 'recall_reject' ? (a.steps || []).filter(function (x) { return x.seq === a.cur_seq; })[0] : null;
+    // 의견 · 사유 칸 — 맡아 둔 사유 열쇠(APPR_KEEP · APPR_KEEP_PK) · 자리 글
+    var whyK = (kind || 'd') + ':' + a.id + ':' + act;
+    var whyPh = act === 'approve' ? '남기면 상신자가 볼 수 있어요(선택).' : '무엇을 고쳐야 하는지 적어 주세요. 상신자에게 그대로 전달돼요.';
     var body = '';
     if (act === 'withdraw') {
       body = '<div class="anote" style="margin-top:0">상신을 회수할까요? 결재선은 그대로 남고, <b>' +
@@ -6928,13 +7171,15 @@
         // 지금까지의 의견(담당 상신 의견 → 앞 결재자 승인 의견) — 「의견」 칸 바로 위(2026-10-21)
         //   2026-11-26 묶음 D: 의견 줄과 본인 줄의 수정 · 삭제만 — 적는 칸은 두지 않는다(이 창의 적는 칸은 아래 #apprWhy — 그 글이 승인 의견 · 반려 사유 줄이 된다)
         opinionsHtml(a, { write: false }) +
-        '<div class="frow" style="border:0;padding-bottom:0"><label class="flab" for="apprWhy">' +
+        //   칸 이름 id(apprWhyLab) — 칩 칸이 aria-labelledby 로 이름을 받는다(<label for> 는 그대로 — 누르면 칸 초점 · 하네스가 label[for=apprWhy] 로 찾는다)
+        '<div class="frow" style="border:0;padding-bottom:0"><label class="flab" id="apprWhyLab" for="apprWhy">' +
         (act === 'approve' ? '의견' : act === 'reopen' ? '정정 사유' : '반려 사유') + '</label><div class="fbody">' +
-        '<textarea class="inp" id="apprWhy" rows="3" maxlength="500" placeholder="' +
-        (act === 'approve' ? '남기면 상신자가 볼 수 있어요(선택).' : '무엇을 고쳐야 하는지 적어 주세요. 상신자에게 그대로 전달돼요.') +
-        // 그 사이 문서가 바뀌어(STALE) 창이 닫혔을 때 적던 사유 — 다시 열면 그대로 채운다(2026-10-20 V3 B8)
-        '">' + esc(APPR_KEEP[(kind || 'd') + ':' + a.id + ':' + act] || '') + '</textarea>' +
-        (APPR_KEEP[(kind || 'd') + ':' + a.id + ':' + act] ? '<div class="fhint" data-whykept>적던 사유를 다시 채웠어요. 바뀐 문서를 확인한 뒤 보내 주세요.</div>' : '') +
+        // 승인 · 반려 창은 칩 칸(2026-12-01 의견 멘션 칩 — cmtChip('why')), 정정 열기 · 관리자 반려 · 승인 취소·반려와 칩 칸을 못 쓰는 화면은 지금 textarea.
+        //   그 사이 문서가 바뀌어(STALE) 창이 닫혔을 때 적던 사유 — 다시 열면 그대로 채운다(2026-10-20 V3 B8 · 칩 칸은 그때 고른 사람으로 칩까지)
+        ((act === 'approve' || act === 'reject') && cmtChip('why')
+          ? window.AtecCmtBox.box({ cls: 'inp cmt-why', id: 'apprWhy', max: 500, ph: whyPh, labelledby: 'apprWhyLab' }, APPR_KEEP[whyK] || '', APPR_KEEP_PK[whyK] || [])
+          : '<textarea class="inp" id="apprWhy" rows="3" maxlength="500" placeholder="' + whyPh + '">' + esc(APPR_KEEP[whyK] || '') + '</textarea>') +
+        (APPR_KEEP[whyK] ? '<div class="fhint" data-whykept>적던 사유를 다시 채웠어요. 바뀐 문서를 확인한 뒤 보내 주세요.</div>' : '') +
         '</div></div>' +
         '<div class="anote">' + (act === 'recall_reject'
           ? '<b>승인을 취소하고 상신자에게 반려해요.</b> 결재란의 내 이름과 날짜가 지워지고 문서는 반려 상태가 돼요. ' +
@@ -7234,13 +7479,15 @@
     allAppr().forEach(function (a) {
       var D = noteDoc(a), base = (kindOf(a) || 'd') + ':' + a.id;
       var steps = (a.steps || []).slice().sort(function (x, y) { return x.seq - y.seq; });
-      var push = function (k, ms, txt, why, turn) {
+      // st = 그 알림의 결재 칸(승인 · 반려) — 사유에 「@」가 있으면 그 칸 의견 줄의 부른 사람(men)을 붙여 사유 자리에서 파란 굵게(2026-12-01)
+      var push = function (k, ms, txt, why, turn, st) {
         if (!ms || (!turn && ms < lo)) return;
+        var sr = st && why && String(why).indexOf('@') >= 0 ? cmtStepRow(a, st) : null;
         // 윗줄(문서) — 내 차례 알림은 본문이 이미 「누구 님 무슨 문서」라 윗줄에는 내 칸만 적는다.
         //   문서 주인 — 법인차 문서는 「제출자 · 법인차」(ownerLabel, 2026-12-01). 「내」는 계정이 나일 때 그대로
         out.push({ k: base + ':' + k, ms: ms, sys: D.sys, tag: D.tag,
           doc: turn ? (turn.box ? turn.box + ' 칸 결재 요청' : '결재 요청') : (a.username === me ? '내 ' : ownerLabel(a) + ' 님 ') + D.tag + ' ' + D.month,
-          txt: txt, why: why || '', turn: !!turn, id: a.id, kind: kindOf(a) });
+          txt: txt, why: why || '', turn: !!turn, id: a.id, kind: kindOf(a), men: sr && Array.isArray(sr.mentions) ? sr.mentions : undefined, ck: sr ? cmtKeyOf(a) : undefined });
       };
       if (a.username === me) {
         var allOk = steps.length > 0 && steps.every(function (s) { return s.result === 'approved'; });
@@ -7253,13 +7500,13 @@
           var ms = noteMs(s.acted_at);
           if (s.result === 'approved') {
             if (allOk && i === steps.length - 1) {
-              push('done:' + s.acted_at, ms, noteWho(s) + noteBox(s) + '이 마지막으로 승인해 결재가 끝났어요', s.comment);
-            } else push('a' + s.seq + ':' + s.acted_at, ms, noteWho(s) + noteBox(s) + '이 승인했어요', s.comment);
+              push('done:' + s.acted_at, ms, noteWho(s) + noteBox(s) + '이 마지막으로 승인해 결재가 끝났어요', s.comment, null, s);
+            } else push('a' + s.seq + ':' + s.acted_at, ms, noteWho(s) + noteBox(s) + '이 승인했어요', s.comment, null, s);
           } else if (s.result === 'rejected') {
             push('r' + s.seq + ':' + s.acted_at, ms, s.forced_by
               ? '관리자 ' + nameOf(s.forced_by) + ' 님이 결재자 대신 반려했어요'
               : s.recalled ? noteWho(s) + noteBox(s) + '이 승인을 취소하고 반려했어요'
-                : noteWho(s) + noteBox(s) + '이 반려했어요', s.comment || '');
+                : noteWho(s) + noteBox(s) + '이 반려했어요', s.comment || '', null, s);
           }
         });
         if (reo) {
@@ -7273,7 +7520,7 @@
         var rn = rc && steps.filter(function (s) { return s.seq === rc.seq + 1; })[0];
         if (rn && rn.approver === me && rc.approver !== me) {
           push('rc' + rc.seq + ':' + rc.acted_at, noteMs(rc.acted_at),
-            noteWho(rc) + '이 승인을 취소하고 반려해서 결재할 필요가 없어졌어요', rc.comment || '');
+            noteWho(rc) + '이 승인을 취소하고 반려해서 결재할 필요가 없어졌어요', rc.comment || '', null, rc);
         }
       }
       if (a.status === 'submitted') {
@@ -7302,7 +7549,8 @@
         var D = noteDoc(a), who = String(c.author_name || '').trim() || nameOf(c.author);
         out.push({ k: (kindOf(a) || 'd') + ':' + a.id + ':c' + c.id, ms: ms, sys: D.sys, tag: D.tag,
           doc: (a.username === me ? '내 ' : ownerLabel(a) + ' 님 ') + D.tag + ' ' + D.month,
-          txt: who + (called ? ' 님이 의견에서 나를 불렀어요' : ' 님이 의견을 남겼어요'), why: String(c.body == null ? '' : c.body), turn: false, cmt: true, id: a.id, kind: kindOf(a) });
+          txt: who + (called ? ' 님이 의견에서 나를 불렀어요' : ' 님이 의견을 남겼어요'), why: String(c.body == null ? '' : c.body), turn: false, cmt: true, id: a.id, kind: kindOf(a),
+          men: Array.isArray(c.mentions) && c.mentions.length ? c.mentions : undefined, ck: cmtRowKey(c) });
       });
     }
     // 공지 한 줄(2026-10-15 2차) — 운행일지를 쓰는 사람에게만
@@ -7377,7 +7625,7 @@
               '<span class="nb"><span class="nt"><span class="akind' + (e.sys !== 'd' ? ' ' + e.sys : '') + '">' + esc(e.tag) + '</span>' +
                 '<span class="ndoc">' + esc(e.doc) + '</span><time>' + noteTime(e.ms) + '</time></span>' +
               '<span class="nx">' + esc(e.txt) + (u ? '<span class="sr"> (안 읽음)</span>' : '') + '</span>' +
-              (e.why ? '<span class="nw">' + esc(e.why) + '</span>' : '') + '</span></button>';
+              (e.why ? '<span class="nw">' + (e.men && e.men.length && CM ? cmtRich(e.why, cmtMenNames(e.why, e.men, e.ck)) : esc(e.why)) + '</span>' : '') + '</span></button>';
           }).join('') + '</div>'
         : '<div class="nempty">' + ic('check', 20) + '<b>새 알림이 없어요</b><span>결재가 진행되거나 내 차례가 되면 여기에 보여요.</span></div>');
   }
@@ -7632,7 +7880,7 @@
       // 폰 「⋯」는 카드 오른쪽 위(첫 줄 끝) — 단추 줄 끝에 두면 360px 에서 혼자 한 줄을 썼다(2026-10-24)
       (moreIt.length ? '<span class="amore">' + kmenu('다른 작업', moreIt) + '</span>' : '') +
       // 긴 반려 사유는 한 줄로 줄이고(끝 「…」) 「자세히」에서 전부 — 마우스를 올려도 전부 보인다
-      '<span class="st ' + st.cls + (longSt ? ' along' : '') + '"' + (longSt ? ' title="' + esc(st.t) + '"' : '') + '>' + esc(st.t) + '</span>' +
+      '<span class="st ' + st.cls + (longSt ? ' along' : '') + '"' + (longSt ? ' title="' + esc(st.p) + '"' : '') + '>' + apprStatusHtml(a, st.t) + '</span>' +
       '<span style="flex:1"></span>' +
       (kd ? (kd.sumLine ? '<span class="asum">' + nbSum(kd.sumLine(a)) + '</span>' : '')
         : // 머리 줄 — 업무 운행 건수·거리 · 금액(2026-10-20 사용자 ③ 「결재함에 업무 운행 N건」 — 고정본에 biz_trips 가 있을 때, 전체 건수는 다를 때만).
@@ -7650,7 +7898,7 @@
       (acts ? '<span class="aact">' + acts + '</span>' : '') +
       // 결재 문서 미리보기 — 「문서 보기」는 이 줄에, 펼친 쪽은 카드 맨 아래 한 줄 전체로. 「결재 문서 PDF」 단추가 있는 카드에만.
       apvIfPdf(kindOf(a), a, ext) +
-      (longSt ? '<div class="adst">' + esc(st.t) + '</div>' : '') +
+      (longSt ? '<div class="adst">' + apprStatusHtml(a, st.t) + '</div>' : '') +
       brief +
       '</div>' +
       // 폰(≤600px) 결재 — 근거(판정·금액·결재선)를 먼저 보이고 단추는 카드 아래 고정 줄 [반려 1 : 승인 3](2026-10-20 D2 시안 M_Approve).
@@ -8273,9 +8521,9 @@
     var a = myAppr();
     if (!a || a.status !== 'rejected') return '';
     var rsx = apprStatusText(a);
-    if (none) return '<div class="hpnote warn" data-rejband>' + ic('alert', 16) + '<span><b>' + esc(endDot(noResubmit(rsx.t))) + '</b></span></div>';
+    if (none) return '<div class="hpnote warn" data-rejband>' + ic('alert', 16) + '<span><b>' + apprStatusHtml(a, endDot(noResubmit(rsx.t))) + '</b></span></div>';
     // 상태 글(반려 사유로 끝남)과 할 일 사이에 마침표 한 번(2026-10-24 검수 — 줄표를 뺀 자리에서 두 글이 붙어 읽혔다)
-    return '<div class="hpnote warn" data-rejband>' + ic('alert', 16) + '<span><b>' + esc(/다시 상신/.test(rsx.t) ? rsx.t : endDot(rsx.t)) + '</b>' +
+    return '<div class="hpnote warn" data-rejband>' + ic('alert', 16) + '<span><b>' + apprStatusHtml(a, /다시 상신/.test(rsx.t) ? rsx.t : endDot(rsx.t)) + '</b>' +
       (/다시 상신/.test(rsx.t) ? '' : ' 고친 뒤 ‘검증·상신’ 단계에서 다시 상신하세요.') + '</span></div>';
   }
   /* ══════════════════ 마감 현황 ══════════════════ */
@@ -8739,7 +8987,7 @@
     var locked = a && (a.status === 'submitted' || a.status === 'approved');
     if (locked && EXT.wantSummaries) EXT.wantSummaries([a.id]);
     return '<section class="sect" style="margin-top:16px"><div class="astrip">' +
-      '<div class="ahd"><span class="st ' + st.cls + '">' + esc(st.t) + '</span>' +
+      '<div class="ahd"><span class="st ' + st.cls + '">' + apprStatusHtml(a, st.t) + '</span>' +
       '<span style="flex:1"></span>' + btn + '</div>' +
       // 의견(2026-10-21) — 진행 줄 바로 아래 차례대로(담당 → 결재자 승인 의견). 펼친 문서 자리에는 다시 넣지 않는다(ops:false)
       //   2026-11-26 묶음 D: 의견 줄 조각(댓글처럼 — 적는 칸 · 본인 줄 수정 삭제). 줄이 0이어도 둔다(올린 사람도 언제든 남긴다)
@@ -8961,7 +9209,7 @@
         p.push(v === undefined ? '검증 결과 받는 중' : !v ? '검증 전' : v.bad ? '검증 불일치 ' + n0(v.bad) + '건' : v.warn ? '검증 확인 ' + n0(v.warn) + '건' : '검증 이상 없음');
         left = (st === 'withdrawn' ? '회수됨 · ' : '') + p.join(' · ');
       }
-      return { u: x.u, st: st, left: left, last: last[x.u] || 0 };
+      return { u: x.u, st: st, left: left, last: last[x.u] || 0, a: a };
     });
   }
   /* ── 챙길 사람 표 + 팀즈 알림 보내기(세 시스템 공용 — C.follow) ──
@@ -9039,7 +9287,9 @@
           //   1024 「… 통행료 미확정 3건 ·」(2026-11-03 화면 다듬기). 남은 일은 두 줄 말줄임을 지키는 dnClip. 반려 사유(사람이 쓴 글)는 예전처럼 두 줄 말줄임 글 그대로
           return '<tr data-fol="' + esc(p.u) + '"><td class="d2who"><b>' + esc(nameOf(p.u)) + '</b><small>' + dnMaybe(who(p.u)) + '</small></td>' +
             '<td class="d2st">' + stChip(p) + '</td>' +
-            '<td class="d2left"><span title="' + esc(p.left) + '">' + (/^반려 사유: /.test(p.left) ? esc(p.left) : dnClip(p.left)) + '</span></td>' +
+            //   반려 사유의 부른 이름은 파란 굵게(p.a = 그 문서 — 반려 칸 의견 줄의 mentions, 2026-12-01) · title 은 「@」를 뺀 글
+            '<td class="d2left"><span title="' + esc(p.a ? stepMenPlain(p.a, rejStep(p.a), p.left) : p.left) + '">' +
+              (/^반려 사유: /.test(p.left) ? (p.a && rejStep(p.a) ? stepMenHtml(p.a, rejStep(p.a), p.left) : esc(p.left)) : dnClip(p.left)) + '</span></td>' +
             '<td class="n d2last" data-l="마지막 활동">' + (p.last ? md(p.last) : '—') + '</td>' +
             '<td class="n d2go">' + btn(p) + '</td></tr>';
         }).join('') + '</tbody></table>' +
@@ -9361,7 +9611,7 @@
     var cols = 11;
     var stCell = function (x) {
       var L = ST_LABEL[x.st] || ['상신 전', 'dim'];
-      return '<span class="st ' + L[1] + '" title="' + esc(x.a ? apprStatusText(x.a).t : '아직 상신하지 않았어요') + '">' + esc(L[0]) + '</span>';
+      return '<span class="st ' + L[1] + '" title="' + esc(x.a ? apprStatusText(x.a).p : '아직 상신하지 않았어요') + '">' + esc(L[0]) + '</span>';
     };
     var h = '<div class="panel"><div class="scroll tall" data-rows><table class="ptable stable mc"><thead><tr>' +
       '<th>파트·센터</th><th>이름</th><th>상신</th><th>검증</th><th class="n bz" title="업무 운행 건수·거리(괄호는 출퇴근 등을 더한 전체 건수)">업무 운행</th>' +
@@ -14744,7 +14994,7 @@ window.EduGuard = {
     var sh = $('pSheet');
     if (!sh) return [];
     return Array.prototype.filter.call(
-      sh.querySelectorAll('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'),
+      sh.querySelectorAll('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable="false"])'),
       function (n) { return !n.disabled && n.offsetParent !== null; });
   }
 
@@ -15103,6 +15353,7 @@ window.EduGuard = {
     else if (fixX(v)) { setPeriod(RANGE ? { range: RANGE } : { cyc: CYC }, { silent: true }); clampCyc = true; }
     AUDIT = null;                 // 점검 결과는 범위가 바뀌면 다시 내야 한다
     LIVE_PAINT = false;           // 바뀜 표식으로 맡아 둔 다시 그리기 — 화면을 옮기면 어차피 새로 그린다(2026-11-25)
+    KEEP_PEND = false;            // 모듈이 맡긴 다시 그리기(repaintKeep)도 같다(2026-12-01)
     clearFilters();
     if (v === 'evid' && !isMulti()) { EVF.cat = EV_SUBS[evSub()]; EVF.touched = false; }   // 영수증·통행료 단계: 지금 차례의 구분부터
     // ★ 하이패스 대조 결과도 반드시 버린다. 안 버리면 관리 화면에서 맞춰 둔
@@ -15737,7 +15988,11 @@ window.EduGuard = {
     }
     if (e.target.closest('#btnBackAppr')) {
       var bk = APPR_BACK; APPR_BACK = null;
-      if (bk) { openApprAct(bk.act, bk.id, bk.kind); if ($('apprWhy')) { $('apprWhy').value = bk.why; WHY_PICKED = (bk.pk || []).slice(); } }
+      if (bk) {
+        openApprAct(bk.act, bk.id, bk.kind);
+        var bw = $('apprWhy');                         // 칩 칸이면 글 + 맡아 둔 고른 사람으로 칩까지
+        if (bw) { if (cmtIsBox(bw)) bw.setValue(bk.why, bk.pk || []); else bw.value = bk.why; WHY_PICKED = (bk.pk || []).slice(); }
+      }
       return;
     }
     if ((el = e.target.closest('[data-appr]'))) { openApprAct(el.dataset.appr, +el.dataset.id, el.dataset.kind || ''); return; }
@@ -15748,6 +16003,9 @@ window.EduGuard = {
         toast(act === 'reopen' ? '정정 사유를 적어 주세요.' : '반려 사유를 적어 주세요.', true); if ($('apprWhy')) $('apprWhy').focus(); return;
       }
       if (el.disabled) return;
+      // 칩 칸 — 다른 사람 칩이 10명을 넘으면(붙여넣기 등) 보내지 않는다(새 의견 칸과 같은 알림)
+      var wb = $('apprWhy');
+      if (why && (act === 'approve' || act === 'reject') && cmtOn() && cmtIsBox(wb) && cmtPeopleN(wb.picks()) > CM.MENTION_MAX) { toast(CMT_MEN_MAX_T, true); return; }
       el.disabled = true;
       var p2 = { action: act, id: id };
       if (el.dataset.kind) p2.kind = el.dataset.kind;          // 개인경비 결재 건이면 서버가 개인경비 표를 쓴다
@@ -15756,7 +16014,8 @@ window.EduGuard = {
       if (el.dataset.sub) p2.expect_submitted_at = el.dataset.sub;
       if (why && act !== 'withdraw') p2.comment = why;
       // @ 로 고른 사람(2026-11-26 묶음 D Task 7) — 승인 의견 · 반려 사유에 「@이름」이 남은 사람만(승인 · 반려 창만 · 서버가 다시 거른다)
-      if (why && (act === 'approve' || act === 'reject') && cmtOn()) p2.mentions = cmtMentions(why, WHY_PICKED);
+      //   칩 칸이면 보낼 때 살아 있는 칩에서(whyMen)
+      if (why && (act === 'approve' || act === 'reject') && cmtOn()) p2.mentions = whyMen(why);
       // 서버가 문구를 안 보내는 동작(회수)도 무엇을 했는지 말한다 — 예전엔 「처리했습니다.」(2026-10-15 매뉴얼 로봇)
       var okWord = { withdraw: '회수했어요. 고친 뒤 다시 상신하세요.', approve: '승인했어요.', reject: '반려했어요.',
         recall_reject: '승인을 취소하고 상신자에게 반려했어요.' }[act];
@@ -15772,7 +16031,7 @@ window.EduGuard = {
       p3.ack_rate_change = true;
       var w3 = String(($('apprWhy') || {}).value || '').trim();       // 묻는 동안 고친 의견도 함께(부른 사람도 그 글로 다시 — Task 7)
       if (w3) p3.comment = w3; else delete p3.comment;
-      if (w3 && cmtOn()) p3.mentions = cmtMentions(w3, WHY_PICKED); else delete p3.mentions;
+      if (w3 && cmtOn()) p3.mentions = whyMen(w3); else delete p3.mentions;
       callAppr(p3, ra.okMsg).then(function (ok) { if (!ok && document.contains(el)) el.disabled = false; });
       return;
     }
@@ -16004,7 +16263,7 @@ window.EduGuard = {
     }
     // [ ] 로 앞뒤 주기 — 글자를 치는 중이거나 창이 열려 있으면 건드리지 않는다.
     if ((e.key === '[' || e.key === ']') && ME && !e.ctrlKey && !e.metaKey && !e.altKey &&
-        !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') &&
+        !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !(document.activeElement || {}).isContentEditable &&
         !$('panel').classList.contains('open')) {
       e.preventDefault(); stepCycle(e.key === '[' ? -1 : 1); return;
     }
@@ -16023,7 +16282,7 @@ window.EduGuard = {
     }
     // '/' 로 검색창에 바로 간다
     if (e.key === '/' && (VIEW === 'trips' || VIEW === 'a_trips') && !$('panel').classList.contains('open') &&
-        !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+        !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) {
       var b = $('qBox'); if (b) { e.preventDefault(); b.focus(); b.select(); }
     }
   });
@@ -17203,7 +17462,7 @@ window.EduGuard = {
     var go0 = $('btnApprGo');
     if (go0 && $('panel').classList.contains('open') && String(footHtml || '').indexOf('id="btnApprGo"') < 0) {
       // @ 로 고른 사람(pk — 2026-11-26 Task 7)도 — 돌아오면 다시 채운 글의 「@이름」이 그대로 그 사람을 부른다
-      APPR_BACK = { act: go0.dataset.act, id: +go0.dataset.id, kind: go0.dataset.kind || '', why: String(($('apprWhy') || {}).value || ''), pk: WHY_PICKED.slice() };
+      APPR_BACK = { act: go0.dataset.act, id: +go0.dataset.id, kind: go0.dataset.kind || '', why: String(($('apprWhy') || {}).value || ''), pk: whyPk() };
     }
     $('panel').classList.toggle('wide', !!wide);
     $('pTitle').textContent = title || '';
@@ -17355,7 +17614,10 @@ window.EduGuard = {
       //   drv-verify · drv-expense · drv-card, 2026-11-25 묶음 E 고침 1 · 마지막 고침 F2). 결재함이면 apprShow — 창 · 칸에 쓰는 중 · 「⋯」 메뉴 · 누르는 중이면
       //   맡아 두었다가 놓을 때 그리고(apprHold · APPR_PTR) 보던 카드 그대로(apprRepaint). navRepaint 는 결재함에서 지킴 없이 apprRepaint 만 불러, 요약이 오는
       //   순간 새 내 차례 카드가 끼며 누르던 카드 자리가 바뀌거나 메뉴가 닫혔다(F2). 다른 화면은 navRepaint(조용히 다시 그리기)
-      repaintKeep: function () { if (VIEW === 'inbox') apprShow(); else navRepaint(); },
+      //   칸에 적는 중 · 한글 조합이면 맡아 두었다가 칸을 뗄 때 그린다(keepHold · KEEP_PEND — apprUnhold, 2026-12-01 의견 멘션 칩 — 칩 칸은 다시 그리면 새 노드)
+      repaintKeep: function () { if (VIEW === 'inbox') { apprShow(); return; } if (keepHold()) { KEEP_PEND = true; return; } navRepaint(); },
+      // 읽기만 — 모듈이 「본체가 다시 그리기를 맡아 주는 판」 인지 안다(drv-prints repaint)
+      keepHold: keepHold,
       // 새 판으로 저절로 새로 고치기 전에 물을 함수를 맡긴다(참이면 기다림 — verHold). 화면 밖에만 있는 저장 전 · 보내는 중 상태를 가진 모듈이(2026-11-25 묶음 E 고침 1)
       holdReload: function (fn) { if (typeof fn === 'function') EXT.hold.push(fn); },
       // pdfPrep — 인쇄 준비(하이패스 이용내역 줄 · 사진 판독 시각, 2026-10-23). PDF 를 만드는 세 길이 모두 pdfDocFor 다음에 부른다.
@@ -17409,6 +17671,8 @@ window.EduGuard = {
       // AI 엔진 표시(2026-11-03) — 두 단계 부르기(Claude → Gemini)·마크·상태 줄·단추 안 표시·올리기 창 표시. 세 시스템이 같이 쓴다
       ai: AI_API,
       apprTrack: apprTrack, stepText: stepText, apprStatusText: apprStatusText, callAppr: callAppr, canReopen: canReopen,
+      // 보이는 멘션(2026-12-01) — 상태 글 HTML(반려 사유의 부른 이름 파란 굵게) · 결재 칸 글 HTML · 읽기용 글(「@」 뺌). 모듈은 있을 때만 쓴다(앞 판 본체)
+      apprStatusHtml: apprStatusHtml, stepMenHtml: stepMenHtml, stepMenPlain: stepMenPlain,
       apprRefresh: apprRefresh,      // 결재 건만 새로 받기(2026-11-02) — 모듈이 낡은 목록을 알아챘을 때(loadAll 대신) 부를 수 있다
       // 지금 다시 그리면 안 되는가(칸에 초점·한글 조합·창·⋯ 메뉴·적어 두고 저장하지 않은 글 … — 조용히 새로 받기의 navHold 그대로, 읽기만).
       //   모듈이 스스로 다시 그릴 때 같은 규칙을 따른다(2026-11-03 최종 검토 L1 — 법인카드 결재 목록 실패 띠 걷기)

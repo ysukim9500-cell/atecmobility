@@ -1,11 +1,15 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   comments.js — 결재 의견 순수 계산(2026-11-26 묶음 D)
+   comments.js — 결재 의견 순수 계산(2026-11-26 묶음 D · 2026-12-01 의견 멘션 칩)
    ---------------------------------------------------------------------------
    · rowsOf · sigAll · countOf   의견 줄 고르기 · 바뀜 판단 · 개수
    · srcLabel · canEdit          줄의 출처 글 · 고칠 수 있는가(본인 + 반려 사유 아님)
-   · count                       글자 수(코드 포인트) · 1,000자 넘음
+   · count · clean               글자 수(코드 포인트) · 1,000자 넘음 · 글 정리(서버 note.ts cleanText 와 같다)
    · atQuery · pickList · applyPick   「@」 로 사람 부르기(찾기 · 목록 · 끼우기)
    · keepMentions · marks        글에 남은 「@이름」 만 부른 사람으로 · 글을 조각으로(HTML 은 만들지 않는다 — 그리는 쪽이 esc)
+   · pickName · plainMentions    보이는 이름 고르기(후보 가운데 글에 「@후보」가 있는 첫 것) · 부른 이름 앞 「@」만 뺀 글(title · 읽기용)
+   · chipify · atQueryIn · mentionsOf   칩 칸 — 글을 칩 조각으로 · 칩(구멍)을 아는 「@」 찾기 · 칩의 부른 사람(아이디)
+   멘션 찾기 규칙 = web/test/fixtures/mention-vectors.json(서버 comment-view.ts mentionParts 와 같은 약속 — 글자 그대로 견준다):
+     부른 이름(앞뒤 빈칸 뺌 · 빈 것 버림 · 같은 것 한 번)을 긴 것부터 · 「@」 바로 뒤가 맞으면 「@이름」 한 조각 · 앞뒤 글자는 보지 않는다.
    브라우저 window.AtecComments · Node module.exports. ES5 꼴(빌드 없음). DOM 을 만지지 않는다.
    ═══════════════════════════════════════════════════════════════════════════ */
 (function (root, factory) {
@@ -127,12 +131,21 @@
     return out;
   }
 
-  /** 글을 조각으로 — 불린 이름의 「@이름」 조각만 at:true. 긴 이름 먼저 맞춘다. */
+  /* 부른 이름 목록 — 앞뒤 빈칸 뺌 · 빈 것 버림 · 같은 것 한 번 · 긴 것 먼저(길이는 UTF-16). 모양(NFC 등)은 바꾸지 않는다 — 글자 그대로 견준다. */
+  function nameList(names) {
+    var out = [], i;
+    names = names || [];
+    for (i = 0; i < names.length; i++) {
+      var n = String(names[i] == null ? '' : names[i]).trim();
+      if (n && out.indexOf(n) < 0) out.push(n);
+    }
+    return out.sort(function (a, b) { return b.length - a.length; });
+  }
+
+  /** 글을 조각으로 — 불린 이름의 「@이름」 조각만 at:true(멘션 찾기 규칙 — 머리 주석). 긴 이름 먼저 · 앞뒤 글자는 보지 않는다. */
   function marks(text, names) {
     text = String(text == null ? '' : text);
-    var toks = [], i;
-    for (i = 0; i < (names || []).length; i++) if (names[i]) toks.push('@' + names[i]);
-    toks.sort(function (a, b) { return b.length - a.length; });
+    var toks = nameList(names).map(function (n) { return '@' + n; }), i;
     var out = [], buf = '', pos = 0;
     function flush() { if (buf) { out.push({ t: buf, at: false }); buf = ''; } }
     while (pos < text.length) {
@@ -145,9 +158,82 @@
     return out;
   }
 
+  /** 보이는 이름 — 후보(앞뒤 빈칸 뺌) 가운데 글에 「@후보」가 있는 첫 것 · 없으면 빈 글(그 사람은 글 모양으로 남는다). */
+  function pickName(body, cands) {
+    var i;
+    body = String(body == null ? '' : body);
+    cands = cands || [];
+    for (i = 0; i < cands.length; i++) {
+      var c = String(cands[i] == null ? '' : cands[i]).trim();
+      if (c && body.indexOf('@' + c) >= 0) return c;
+    }
+    return '';
+  }
+
+  /** 부른 이름 앞 「@」만 뺀 글(title · 화면 읽기용) — 그 밖의 「@」는 그대로. */
+  function plainMentions(text, names) {
+    return marks(text, names).map(function (m) { return m.at ? m.t.slice(1) : m.t; }).join('');
+  }
+
+  /**
+   * 칩 칸 조각 — 부른 이름의 「@이름」은 모두 칩(at:true · u 아이디 · n 이름 · s 소속 줄). 아이디 · 이름(앞뒤 빈칸 뺌)이 빈 사람은 뺀다.
+   * 저장 글에는 어느 「@이름」이 누구였는지 없으므로 같은 이름은 나온 차례대로 그 이름 사람(picks 차례)에 붙이고, 모자라면 마지막 사람.
+   */
+  function chipify(text, picks) {
+    var ppl = [], seen = [], nth = [], i;
+    picks = picks || [];
+    for (i = 0; i < picks.length; i++) {
+      var p = picks[i], n = p ? String(p.name == null ? '' : p.name).trim() : '';
+      if (p && p.username && n) ppl.push({ u: p.username, n: n, s: p.sub == null ? '' : String(p.sub) });
+    }
+    return marks(text, ppl.map(function (x) { return x.n; })).map(function (m) {
+      if (!m.at) return m;
+      var n = m.t.slice(1), same = ppl.filter(function (x) { return x.n === n; }), j = seen.indexOf(n);
+      if (j < 0) { j = seen.length; seen.push(n); nth.push(0); }
+      var who = same[Math.min(nth[j]++, same.length - 1)];
+      return { t: m.t, at: true, u: who.u, n: who.n, s: who.s };
+    });
+  }
+
+  /**
+   * atQuery 와 같되 칩 자리(holes — 값 자리 [시작, 끝))의 글자는 보지 않는다: 커서 앞으로 가다 칩을 만나면 없음 ·
+   * 「@」 바로 앞이 칩이거나 빈칸이 아니면 없음(칩 바로 뒤 「@」은 목록을 안 띄운다). 칩이 없으면 atQuery 와 같은 답.
+   */
+  function atQueryIn(text, caret, holes) {
+    text = String(text == null ? '' : text);
+    var c = typeof caret === 'number' ? caret : text.length, i;
+    if (c < 0 || c > text.length) c = text.length;
+    holes = holes || [];
+    function inHole(k) {
+      for (var h = 0; h < holes.length; h++) if (holes[h] && k >= holes[h][0] && k < holes[h][1]) return true;
+      return false;
+    }
+    for (i = c - 1; i >= 0; i--) {
+      if (inHole(i)) return null;
+      if (text.charAt(i) !== '@') continue;
+      if (i > 0 && (inHole(i - 1) || !isSpace(text.charAt(i - 1)))) return null;
+      var q = text.slice(i + 1, c);
+      if (/\s/.test(q) || cpLen(q) > Q_MAX) return null;
+      return { from: i, q: q };
+    }
+    return null;
+  }
+
+  /** 칩 칸의 부른 사람(아이디) — 한 사람 한 번 · 먼저 prior 차례(칩에 남은 사람만 — 고치기의 처음 멘션) · 그다음 칩 차례 · 10명까지. */
+  function mentionsOf(picks, prior) {
+    var ids = [], out = [], i;
+    picks = picks || [];
+    prior = prior || [];
+    for (i = 0; i < picks.length; i++) if (picks[i] && picks[i].username) ids.push(picks[i].username);
+    for (i = 0; i < prior.length && out.length < MENTION_MAX; i++) if (ids.indexOf(prior[i]) >= 0 && out.indexOf(prior[i]) < 0) out.push(prior[i]);
+    for (i = 0; i < ids.length && out.length < MENTION_MAX; i++) if (out.indexOf(ids[i]) < 0) out.push(ids[i]);
+    return out;
+  }
+
   return {
     MAX: MAX, MENTION_MAX: MENTION_MAX,
-    rowsOf: rowsOf, sigAll: sigAll, countOf: countOf, srcLabel: srcLabel, canEdit: canEdit, count: count,
-    atQuery: atQuery, pickList: pickList, applyPick: applyPick, keepMentions: keepMentions, marks: marks
+    rowsOf: rowsOf, sigAll: sigAll, countOf: countOf, srcLabel: srcLabel, canEdit: canEdit, count: count, clean: cleanText,
+    atQuery: atQuery, pickList: pickList, applyPick: applyPick, keepMentions: keepMentions, marks: marks,
+    pickName: pickName, plainMentions: plainMentions, chipify: chipify, atQueryIn: atQueryIn, mentionsOf: mentionsOf
   };
 });

@@ -243,10 +243,10 @@
     var ask = C.fetchAll(histUrl(u))
       .then(function (rows) { if (HIST_ASK !== ask) return; HIST_U = u; HIST = (rows || []).filter(function (h) { return !!h && h.username === u; }); },
         function () { if (HIST_ASK !== ask) return; HIST_U = u; HIST = []; })
-      .then(function () { if (HIST_ASK !== ask) return; HIST_ASK = null; HIST_ASK_U = ''; if (C.state().VIEW === 'c_month' && !typing()) C.render(); });
+      .then(function () { if (HIST_ASK !== ask) return; HIST_ASK = null; HIST_ASK_U = ''; if (C.state().VIEW === 'c_month' && !typing()) (C.repaintKeep || C.render)(); });   // 의견 칸에 적는 중이면 본체가 맡아 둔다(2026-12-01)
     HIST_ASK = ask; HIST_ASK_U = u; HIST_T0 = performance.now();
     // HIST_WAIT_MS 가 지나도 안 오면 카드 내역 표를 기록 없이 그린다(viewMonth histLate) — 그 뒤 기록이 오면 위에서 다시 그린다
-    setTimeout(function () { if (HIST_ASK === ask && C.state().VIEW === 'c_month' && !typing()) C.render(); }, HIST_WAIT_MS + 50);
+    setTimeout(function () { if (HIST_ASK === ask && C.state().VIEW === 'c_month' && !typing()) (C.repaintKeep || C.render)(); }, HIST_WAIT_MS + 50);
     return ask;
   }
   /** 미리 받기 — 카드 내역·검증 화면에 들어갈 때. 기다리지 않는다. */
@@ -697,7 +697,7 @@
     var tog = a && o.many ? '<button type="button" class="btn sm" data-cstriptog="' + a.id + '" aria-expanded="' + (o.fold ? 'false' : 'true') + '">' + (o.fold ? '펼치기' : '접기') + '</button>' : '';
     // 문서 이름은 문서·카드가 여럿일 때만(카드 한 장 · 문서 하나는 예전 띠 그대로 — 회귀 N1). 이름은 「 · 」 조각(폰에서 줄 끝 「·」·끝자리 갈림 없게 — 디자인 검사 M1)
     var hd = '<div class="ahd"><span class="akind c">법인카드</span>' + (a && cx.named ? '<b>' + dnHtml(docShort(a)) + '</b>' : '') +
-      '<span class="st ' + st.cls + '">' + esc(st.t) + '</span><span style="flex:1"></span>' + btn + tog + '</div>';
+      '<span class="st ' + st.cls + '">' + (C.apprStatusHtml ? C.apprStatusHtml(a, st.t) : esc(st.t)) + '</span><span style="flex:1"></span>' + btn + tog + '</div>';
     if (a && o.fold) return '<section class="sect" style="margin:0 0 16px"><div class="astrip fold" data-cstrip="' + a.id + '">' + hd + '</div></section>';
     // 반려·회수 문서로 다시 상신할 수 있으면(그 문서가 대상 — 줄이 있다) 그 대상을 골라 검증·상신으로. 검증 화면에서 이미 고른 대상이면 단추 없음
     var tid = a ? 'd' + a.id : '', canGo = dead && !nn && targetsOf(S.CYCKEY).some(function (t) { return t.tid === tid; }) &&
@@ -2283,7 +2283,7 @@
   }
   /** 챙길 사람 한 줄 — 현황 「챙길 사람」과 결재 완료 문서 「챙겨야 할 사람」이 같은 사람·같은 글(2026-11-03 SPEC §5-7, 사람마다 달 상태 R.monthState).
    *  반려 → 가장 최근 반려 문서 사유 · 회수 → 「회수됨 · …」 · 상신 전 줄(열린 줄) → 「상신 전 N줄 · ₩X(· 빈칸 M줄)」. 챙길 일이 없거나
-   *  「이번 기간 내역 없음」 효력이면 null(서버 remind 도 「이 기간 자료 없음」으로 건너뛴다). 돌려주는 것 { u, st: 'rejected'|'withdrawn'|'none', left, last }. */
+   *  「이번 기간 내역 없음」 효력이면 null(서버 remind 도 「이 기간 자료 없음」으로 건너뛴다). 돌려주는 것 { u, st: 'rejected'|'withdrawn'|'none', left, last, a: 반려 문서 | null }. */
   function followOf(u, cyc, lines, docs) {
     if (C.noneEffective && C.noneEffective('card', u, cyc, lines.length, liveStOf(docs))) return null;
     var ms = monthOfLines(lines, docs), open = openOf(lines);
@@ -2300,7 +2300,8 @@
     var last = 0;
     lines.forEach(function (it) { var ms0 = Date.parse(it.updated_at || it.created_at || '') || 0; if (ms0 > last) last = ms0; });
     docs.forEach(function (a) { var ms1 = Date.parse(a.closed_at || a.updated_at || '') || 0; if (ms1 > last) last = ms1; });
-    return { u: u, st: st, left: left, last: last };
+    // a = 반려 문서(챙길 사람 「반려 사유:」 칸의 부른 이름 — 본체 C.follow, 2026-12-01)
+    return { u: u, st: st, left: left, last: last, a: st === 'rejected' ? rd || null : null };
   }
   /** 보는 범위 사람들의 챙길 사람 목록(그 기간 — 줄이 있거나 문서가 있는 사람). */
   function followList(rows, cyc) {
@@ -2946,7 +2947,7 @@
           else if (!t) pinStop(PIN_GONE);
           else pinHead();
         }
-        if (!typing() && CVIEWS.indexOf(C.state().VIEW) >= 0) C.render();
+        if (!typing() && CVIEWS.indexOf(C.state().VIEW) >= 0) (C.repaintKeep || C.render)();
       });
     },
     reload: function () { var S = C.state(); dropItems(S.CYCKEY); return Promise.all([loadAppr(), loadItems(S.CYCKEY, false, true)]); },

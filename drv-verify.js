@@ -391,7 +391,7 @@
       // 상태 글과 할 일 사이에 마침표 한 번(2026-10-24 검수 — 「회수했어요 고친 뒤…」처럼 붙어 읽혔다). 사유가 마침표로 끝나면 그대로
       var stt = String(stx.t || '').trim();
       if (!/다시 상신/.test(stt) && !/[.!?…]$/.test(stt)) stt += '.';
-      h += '<div class="hpnote' + (a.status === 'rejected' ? ' warn' : '') + '" data-rejband>' + ic('alert', 16) + '<span><b>' + esc(stt) + '</b>' +
+      h += '<div class="hpnote' + (a.status === 'rejected' ? ' warn' : '') + '" data-rejband>' + ic('alert', 16) + '<span><b>' + (C.apprStatusHtml ? C.apprStatusHtml(a, stt) : esc(stt)) + '</b>' +
         (/다시 상신/.test(stx.t) ? '' : ' 고친 뒤 다시 검증하고 상신하세요.') + '</span></div>';
     }
     var s = row && row.summary, items = (row && row.result && row.result.items) || [];

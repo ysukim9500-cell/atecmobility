@@ -261,7 +261,7 @@
     if (p && !(x && x.hooked)) {
       if (x) x.hooked = true; else if (ITEMS[k]) ITEMS[k].hooked = true;
       var want = S.CYCKEY;
-      p.then(function () { var T = C.state(); if (XVIEWS.indexOf(T.VIEW) >= 0 && T.CYCKEY === want) C.render(); });
+      p.then(function () { var T = C.state(); if (XVIEWS.indexOf(T.VIEW) >= 0 && T.CYCKEY === want) (C.repaintKeep || C.render)(); });   // 적는 중이면 본체가 맡아 둔다(2026-12-01)
     }
     return null;
   }
@@ -363,7 +363,7 @@
     var btn = own ? '<span class="aturn">' + own + wd + '</span>' : wd;
     if (a && (a.status === 'submitted' || a.status === 'approved')) wantSums([a.id]);
     return '<section class="sect" style="margin:0 0 16px"><div class="astrip">' +
-      '<div class="ahd"><span class="akind x">개인경비</span><span class="st ' + st.cls + '">' + esc(st.t) + '</span><span style="flex:1"></span>' + btn + '</div>' +
+      '<div class="ahd"><span class="akind x">개인경비</span><span class="st ' + st.cls + '">' + (C.apprStatusHtml ? C.apprStatusHtml(a, st.t) : esc(st.t)) + '</span><span style="flex:1"></span>' + btn + '</div>' +
       // 의견(2026-10-21) — 진행 줄 바로 아래 차례대로(담당 상신 의견 → 결재자 승인 의견). 펼친 문서 자리에는 다시 넣지 않는다(ops:false)
       (a ? C.apprTrack(a) + (C.opinions ? C.opinions(a) : '') : '<div class="anote" style="margin-top:0">' + (C.apprHintFor ? C.apprHintFor('expense') : C.apprHint) + ' 지난번 결재선도 불러올 수 있어요.</div>') +
       (a && (a.status === 'submitted' || a.status === 'approved') ? extra(a, true) + (C.apvSlot ? C.apvSlot('expense', a, { ops: false }) : '') : '') +
@@ -495,7 +495,7 @@
       at = Infinity;                        // 굳힌 문서 — 결재 중·완료라 그 뒤로 줄을 고칠 수 없다
     } else {
       var k = vkey(u, cyc);
-      if (VROWS[k] === undefined) { fetchLatest(u, cyc).then(function () { var S = C.state(); if (S.VIEW === 'x_month' && S.CYCKEY === cyc) C.render(); }); return null; }
+      if (VROWS[k] === undefined) { fetchLatest(u, cyc).then(function () { var S = C.state(); if (S.VIEW === 'x_month' && S.CYCKEY === cyc) (C.repaintKeep || C.render)(); }); return null; }
       var row = VROWS[k];
       v = row ? ((row.result && row.result.items) || []) : null;
       at = row ? (Date.parse(row.created_at || '') || 0) : 0;
@@ -1844,7 +1844,8 @@
         return (!x.a && x.n > 0) || (x.a && (x.a.status === 'rejected' || x.a.status === 'withdrawn'));
       }).map(function (x) {
         var a = x.a, st = !a ? 'none' : a.status, rs = st === 'rejected' ? (a.steps || []).filter(function (s) { return s && s.result === 'rejected'; })[0] : null;
-        return { u: x.u, st: st, last: Math.max(lastX[x.u] || 0, a ? (Date.parse(a.closed_at || a.updated_at || '') || 0) : 0),
+        // a = 그 문서(챙길 사람 「반려 사유:」 칸의 부른 이름 — 본체 C.follow, 2026-12-01)
+        return { u: x.u, st: st, a: a, last: Math.max(lastX[x.u] || 0, a ? (Date.parse(a.closed_at || a.updated_at || '') || 0) : 0),
           left: st === 'rejected' ? '반려 사유: ' + (rs && rs.comment ? String(rs.comment).replace(/\s+/g, ' ') : '(사유 없음)')
             : (st === 'withdrawn' ? '회수됨 · ' : '') + '경비 ' + n0(x.n) + '건 · ' + won(x.sum) + (x.meal ? ' · 식비 13,000원 초과 ' + n0(x.meal) + '건' : '') };
       }), { wide: true, none: '이 기간 경비가 있는 사람은 모두 상신했어요' }) + '</div>';

@@ -8,6 +8,7 @@
                          money-rule.js · driving-app.js · drv-verify.js · drv-prints.js · drv-org.js · sheetpdf.js · xlsx.js · hipass.js
                          live.js (결재 바로 반영 · 새 판 알아채기)
                          comments.js (결재 의견 순수 계산)
+                         cmt-box.js (의견 칸 — @ 로 부른 사람 칩)
                          card-rules.js · card-erp.js · card-sheet.js · drv-card.js (법인카드)
                          vendor/ (pdf.js — 증빙 PDF 를 이미지로 / pdf-lib · fontkit · 나눔고딕 — 결재 문서 PDF / xlsx.full.min.js · LICENSE-SheetJS.txt — 카드 엑셀)
                          brand/atec-driving.png · brand/atec-lockup.png · brand/atec-mark.png
@@ -15,7 +16,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="09ccf75c9f">
+<meta charset="utf-8"><meta name="atec-ver" content="697679b274">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -42,6 +43,10 @@
 </script>
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#ffffff">
+<!-- 의견 칸 칩 스위치(2026-12-01 의견 멘션 칩 — cmt-box.js 가 읽는다). atec-cmtchip = on · desktop(손가락 누름 기기는 지금 칸) · off(칸 모두 지금 칸) /
+     atec-cmtchip-why = on · off(승인 · 반려 창 칸만 지금 칸). 한 기기만은 주소 ?cmtchip=0 · 1 로 끄고 켠다 -->
+<meta name="atec-cmtchip" content="desktop">
+<meta name="atec-cmtchip-why" content="on">
 <title>ATEC 운행일지</title>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Spoqa Han Sans Neo 는 매번 356KB 를 받았지만 그리는 글자가 0 이었다 -->
@@ -95,6 +100,7 @@
 
   --ok:#0C7A57; --ok-50:#EAF6F1;
   --warn:#96620A; --warn-50:#FCF5E9;
+  --blue:#2F5BB7;     /* 멘션 이름(2026-12-01 의견 멘션 칩) — 개인경비 꼬리표 · 토요일 글자와 같은 파랑 · 흰 바탕 6.36:1 · 의견 바탕 6.14:1 */
 
   /* ── AI 엔진 색(2026-11-03 사용자 승인 샘플) — AI 가 읽거나 검증하는 동안의 상태 줄·마크·빛에만. 평소 화면은 쓰지 않는다 ── */
   --cl:#B9542F; --cl-soft:#F7E7DF; --cl-glow:rgba(217,119,87,.45);
@@ -2134,7 +2140,7 @@ td.orgc b{font-size:14px} td.orgc span,td.whoc .wo{font-size:13px;color:var(--in
   #appLogo{min-height:40px}
   header.top .iconbtn::after,header.top .cycnav::after,header.top .uchip::after{content:"";position:absolute;inset:-4px -3px}
   /* ③ 입력칸 16px 미만이면 iOS 가 화면을 확대한다 — 칸마다 따로 지정된 크기(12~14px)를 한 번에 덮는다 */
-  input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea{font-size:16px !important}
+  input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea,atec-cmt{font-size:16px !important}
   /* ④ 표 모양 「이름–값」(내 계정·안전운전) — .kv(flex) 규칙이 표에도 걸려 머리칸이 한 글자씩 세로로 섰다 */
   table.kv{display:table;padding:0;border-bottom:0;gap:0}
   table.kv th{width:1%;white-space:nowrap;word-break:keep-all;vertical-align:top;padding-right:12px}
@@ -3420,7 +3426,10 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
 .aops .cmt-btn:hover{background:var(--ink-100);color:var(--ink-900)}
 .aops .cmt-btn.bad{color:var(--red)}
 .aops .cmt-btn:disabled{opacity:.5;cursor:default}
-.aops .cmt-men{font-weight:700;color:var(--ink-900)}
+/* 보이는 멘션(2026-12-01) — 의견 줄 · 종 · 상태 글 · 띠 · 반려 사유 칸 어디서나 같은 모양. 띠의 .hpnote b · .hpnote.warn b(굵기 500 · 경고 색)보다 무겁게 */
+.cmt-men,.aops .cmt-men,.st .cmt-men,.hpnote b.cmt-men,.hpnote.warn b.cmt-men,#notePop .nw .cmt-men{font-weight:700;color:var(--blue)}
+.st > .stx{min-width:0}   /* 상태 딱지는 inline-flex — 부른 이름이 든 글은 이 한 조각으로 감싼다(조각이 갈려 틈이 생기지 않게) */
+.st .cmt-men{font-size:inherit;letter-spacing:inherit;text-wrap:inherit}   /* 머리 줄 이름 규칙(.ahd b — 14px · text-wrap:balance 는 줄바꿈을 켠다)이 상태 딱지 안 멘션까지 키우거나 한 줄 딱지를 두 줄로 만들지 않게 */
 .aops .cmt-box{margin-top:8px;min-width:0}
 .aops .cmt-new{margin-top:10px}
 .aops .cmt-in,.aops .cmt-ed{display:block;height:62px;resize:none;overflow-y:auto;line-height:1.5}
@@ -3438,6 +3447,17 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
 }
 @media screen and (max-width:900px){ .aops .cmt-in,.aops .cmt-ed{height:68px} }   /* 폰·태블릿은 칸 글이 16px(확대 막기) — 두 줄이 들어가는 높이 */
 @media screen and (max-width:600px){ .aops .cmt-bar .btn{height:44px;min-height:44px} }   /* 폰은 다른 단추처럼 44px */
+/* cmtchip:start — 의견 칸 칩 칸 <atec-cmt>(web/cmt-box.js · 2026-12-01 의견 멘션 칩). 상자는 .inp 그대로 · textarea 와 같은 줄 바꿈 · 자리 글은 겹쳐 그려 자리를 안 차지한다 */
+atec-cmt{display:block;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;position:relative;cursor:text;-webkit-user-select:text;user-select:text;overflow-anchor:none}
+/* ↑ overflow-anchor:none — 크롬은 초점 있는 편집 칸(contenteditable)을 스크롤 기준점으로 먼저 골라, 위에 의견 줄이 끼면 창을 그만큼 굴렸다(textarea 는 안 그럼 — C2 「스크롤 그대로」 51px).
+     textarea 와 같게 칸은 기준점에서 뺀다(2026-12-01 Task 5) */
+atec-cmt.is-empty::before{content:attr(data-ph);content:attr(data-ph) / "";position:absolute;top:9px;left:11px;right:11px;color:var(--ink-400);pointer-events:none;overflow:hidden}
+atec-cmt .cmt-chip{color:var(--blue);font-weight:700}
+.cmt-at{display:inline-block;width:0;height:0;overflow:hidden;vertical-align:baseline}   /* 숨긴 「@」 — 줄 안 0×0(.sr 은 absolute 라 따로 한 줄이 된다) */
+atec-cmt .cmt-chip.adj,.cmt-men.adj{margin-left:.2em}   /* 앞 칩에 바로 붙은 칩 — 「홍길동김시험」처럼 붙어 보이지 않게 */
+/* 승인 · 반려 창 칸(Task 6) — rows 3 textarea 와 같은 높이(세 줄 1.6em + 안쪽 9px×2 + 테두리 1px×2) · 같은 inline-block 기준선(아래 틈 그대로) · 넘치면 칸 안 스크롤 */
+#apprWhy.cmt-why{display:inline-block;vertical-align:baseline;height:calc(4.8em + 20px);line-height:1.6;overflow-y:auto}
+/* cmtchip:end */
 /* @ 목록(2026-11-26 묶음 D Task 7) — body 에 하나 · position:fixed(칸 바로 아래에 겹쳐 — 자리를 밀지 않는다 · 창(z 70) 위 · 알림 글(z 90) 아래) ·
    줄 높이 40px 고정(이름 굵게 / 소속·직책 흐리게 — 한 줄씩 · 넘치면 「…」) · 자리 · 폭 · 높이는 driving-app.js cmtPopPlace 가 정한다(줄 수 × 40 + 안쪽 8 + 테두리 2) */
 .cmt-pop{position:fixed;z-index:80;left:0;top:0;box-sizing:border-box;width:280px;margin:0;padding:4px 0;overflow-y:auto;overscroll-behavior:contain;
@@ -3447,6 +3467,8 @@ table.ftab td.el > span{white-space:normal;word-break:keep-all;overflow-wrap:any
 .cmt-pop .cmt-opt[aria-selected="true"]{background:var(--ink-100)}
 .cmt-pop .cmt-opt b{font-size:13px;line-height:17px;font-weight:700;color:var(--ink-900);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cmt-pop .cmt-opt span{font-size:12px;line-height:16px;color:var(--ink-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 칩 칸에 다른 사람이 10명 찼을 때 맨 아래 고를 수 없는 줄(2026-12-01 의견 멘션 칩) — 같은 40px · 흐린 글 한 줄 */
+.cmt-pop .cmt-opt.off{display:block;line-height:40px;font-size:12px;color:var(--ink-500);cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 종 알림의 의견 줄 — 의견 글(1,000자까지)은 세 줄까지만(누르면 그 문서로 간다) */
 #notePop .ni.cmt .nw{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 /* ── 결재함 건마다 카드(2026-10-24 사용자 「건건마다 간격이 없어 헷갈린다」) ──
@@ -4129,33 +4151,35 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=09ccf75c9f"></script>
-<script src="base-merge.js?v=09ccf75c9f"></script>
+<script src="cycle-rules.js?v=697679b274"></script>
+<script src="base-merge.js?v=697679b274"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=09ccf75c9f"></script>
-<script src="appr-boxes.js?v=09ccf75c9f"></script>
-<script src="hipass.js?v=09ccf75c9f"></script>
-<script src="xlsx.js?v=09ccf75c9f"></script>
-<script src="money-rule.js?v=09ccf75c9f"></script>
+<script src="filer.js?v=697679b274"></script>
+<script src="appr-boxes.js?v=697679b274"></script>
+<script src="hipass.js?v=697679b274"></script>
+<script src="xlsx.js?v=697679b274"></script>
+<script src="money-rule.js?v=697679b274"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=09ccf75c9f"></script>
+<script src="toll-suggest.js?v=697679b274"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=09ccf75c9f"></script>
-<script src="drv-verify.js?v=09ccf75c9f"></script>
-<script src="drv-prints.js?v=09ccf75c9f"></script>
-<script src="drv-org.js?v=09ccf75c9f"></script>
-<script src="drv-expense.js?v=09ccf75c9f"></script>
+<script src="sheetpdf.js?v=697679b274"></script>
+<script src="drv-verify.js?v=697679b274"></script>
+<script src="drv-prints.js?v=697679b274"></script>
+<script src="drv-org.js?v=697679b274"></script>
+<script src="drv-expense.js?v=697679b274"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=09ccf75c9f"></script>
-<script src="card-erp.js?v=09ccf75c9f"></script>
-<script src="card-sheet.js?v=09ccf75c9f"></script>
-<script src="drv-card.js?v=09ccf75c9f"></script>
+<script src="card-rules.js?v=697679b274"></script>
+<script src="card-erp.js?v=697679b274"></script>
+<script src="card-sheet.js?v=697679b274"></script>
+<script src="drv-card.js?v=697679b274"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=09ccf75c9f"></script>
+<script src="drv-cycles.js?v=697679b274"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=09ccf75c9f"></script>
+<script src="live.js?v=697679b274"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=09ccf75c9f"></script>
-<script src="driving-app.js?v=09ccf75c9f"></script>
+<script src="comments.js?v=697679b274"></script>
+<!-- 의견 칸 칩 칸 <atec-cmt>(2026-12-01 의견 멘션 칩 — window.AtecCmtBox). 문서 capture 듣기를 본체보다 먼저 단다. 없거나 쓸 수 없으면 의견 칸이 지금 칸으로 돈다 -->
+<script src="cmt-box.js?v=697679b274"></script>
+<script src="driving-app.js?v=697679b274"></script>
 </body>
 </html>
