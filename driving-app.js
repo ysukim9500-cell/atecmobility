@@ -479,6 +479,7 @@
   /** 다른 화면으로 옮겨 갈 때 확장 모듈에 알린다(검증 화면은 들어올 때마다 ① 검증하기부터). */
   function notifyGo(v, prev) {
     FINQ = {};                     // 결재 완료 출력 이름 찾기 — 화면을 옮기면 비운다(2026-10-23)
+    SF.hero = ''; SF.q = '';       // 관리 안전운전 직원별 — 다음에 들어올 때 위 요약이 다시 나타나게(sfHeroCls) · 찾는 말은 비운다(기간을 바꾸는 것은 화면 이동이 아니라 남는다, 2026-12-01)
     CMT_EDIT = null; CMT_DELQ = null;   // 의견 고치기 칸 · 지울지 묻기는 화면을 옮기면 그만둔다(적던 새 의견 CMT_DRAFT 는 남긴다, 2026-11-26 묶음 D)
     EXT.onGo.forEach(function (f) { try { f(v, prev); } catch (e) { } });
     // 통행료 정확도 — 들어올 때마다 서버에서 새로 읽는다(그 사이 하이패스가 올라왔을 수 있다, 2026-11-12). 늦게 온 옛 답은 seq 가 버린다.
@@ -2116,6 +2117,139 @@
     return o;
   }
 
+  /* safelist-core:begin — 관리 안전운전 직원별 순수 부분. web/test/safety-list.test.mjs 가 이 사이를 떼어 돌린다(바깥 이름을 쓰지 않는다) */
+  function safeListCore() {
+    // 정렬 상태 = '열:방향'(방향 1 = 작은 것부터 · -1 = 큰 것부터). 처음 값은 점수 낮은 순(지금 화면과 같다), 고르는 글은 이 일곱 가지로 고정
+    var DEF = 'score:1';
+    var SORTS = [['score:-1', '점수 높은 순'], ['score:1', '점수 낮은 순'], ['name:1', '이름순'], ['trips:-1', '운행 많은 순'],
+      ['trips:1', '운행 적은 순'], ['risk:-1', '위험 운전 많은 순'], ['risk:1', '위험 운전 적은 순']];
+    var FIELD = { score: 'score', trips: 'n', risk: 'events' };   // 열 → 줄 값(화면에 보이는 숫자 그대로 — 점수 · 운행 수 · 위험 운전 횟수)
+    var CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+    // 받침 번호(1~27) → [넘어간 뒤 남는 받침, 다음 글자 첫소리(CHO 번호)] — 홑받침은 [0, 그 자음], 겹받침은 [앞 받침, 뒤 자음]
+    var JONG = [null, [0, 0], [0, 1], [1, 9], [0, 2], [4, 12], [4, 18], [0, 3], [0, 5], [8, 0], [8, 6], [8, 7], [8, 9], [8, 16], [8, 17], [8, 18],
+      [0, 6], [0, 7], [17, 9], [0, 9], [0, 10], [0, 11], [0, 12], [0, 14], [0, 15], [0, 16], [0, 17], [0, 18]];
+    var JEXT = { 1: [3], 4: [5, 6], 8: [9, 10, 11, 12, 13, 14, 15], 17: [18] };      // 받침에 더 붙어 겹받침이 되는 것(ㄱ→ㄳ · ㄴ→ㄵㄶ · ㄹ→ㄺ~ㅀ · ㅂ→ㅄ)
+    var VEXT = { 8: [9, 10, 11], 9: [10], 13: [14, 15, 16], 14: [15], 18: [19] };    // 홀소리에 더 붙어 겹홀소리가 되는 것(ㅗ→ㅘㅙㅚ · ㅘ→ㅙ · ㅜ→ㅝㅞㅟ · ㅝ→ㅞ · ㅡ→ㅢ)
+    // 겹자음 낱자 → 첫소리 둘. 입력기는 첫소리만 이어 치면 받침으로 합쳐지는 둘을 낱자 하나로 보인다(「ㄱㅅㅎ」 을 치면 칸에는 「ㄳㅎ」)
+    var CSPLIT = { 'ㄳ': 'ㄱㅅ', 'ㄵ': 'ㄴㅈ', 'ㄶ': 'ㄴㅎ', 'ㄺ': 'ㄹㄱ', 'ㄻ': 'ㄹㅁ', 'ㄼ': 'ㄹㅂ', 'ㄽ': 'ㄹㅅ', 'ㄾ': 'ㄹㅌ', 'ㄿ': 'ㄹㅍ', 'ㅀ': 'ㄹㅎ', 'ㅄ': 'ㅂㅅ' };
+
+    /** 아는 정렬 상태면 그대로, 아니면 처음 값 */
+    function norm(s) {
+      for (var i = 0; i < SORTS.length; i++) if (SORTS[i][0] === s) return s;
+      return DEF;
+    }
+    /** 정렬 상태 → { col, dir }. 쪽 머리 head 와 이름이 겹치지 않게 sortHead(이름으로 함수를 꺼내는 시험은 처음 나온 것을 잡는다) */
+    function sortHead(s) {
+      var p = norm(s).split(':');
+      return { col: p[0], dir: Number(p[1]) };
+    }
+    /** 표 머리를 누르면 — 이름은 늘 가나다, 지금 열이면 방향을 뒤집고, 다른 열이면 큰 것부터. 모르는 열이면 그대로 */
+    function nextSort(cur, col) {
+      if (col === 'name') return 'name:1';
+      var h = sortHead(cur), s = col + ':' + (col === h.col ? -h.dir : -1);
+      return norm(s) === s ? s : norm(cur);
+    }
+    function num(v) { return Number(v) || 0; }
+    /** 정렬한 새 배열(받은 배열 · 줄은 그대로). 열 값 × 방향 → 같으면 주행거리 많은 순 → 이름 가나다 → 아이디. 이름 열은 이름 → 아이디 */
+    function sorted(rows, s) {
+      var h = sortHead(s), f = FIELD[h.col];
+      return rows.slice().sort(function (a, b) {
+        var d = 0;
+        if (f) d = (num(a[f]) - num(b[f])) * h.dir || num(b.km) - num(a.km);   // 같은 값이면 많이 달린 사람 먼저(앱 · 월간 리포트와 같은 끝 차례)
+        return d || String(a.name || '').localeCompare(String(b.name || ''), 'ko') || (a.u < b.u ? -1 : a.u > b.u ? 1 : 0);
+      });
+    }
+    /** 찾는 말 → 낱말들(NFC · 소문자 · 겹자음 낱자는 첫소리 둘로 · 빈칸이나 쉼표로 나눔 · 빈 것 뺌) */
+    function words(q) {
+      var s = String(q == null ? '' : q);
+      if (s.normalize) s = s.normalize('NFC');
+      s = s.replace(/[ㄳㄵㄶㄺㄻㄼㄽㄾㄿㅀㅄ]/g, function (c) { return CSPLIT[c]; });
+      return s.toLowerCase().split(/[\s,]+/).filter(function (w) { return !!w; });
+    }
+    /** 한글 글자(가~힣) → { l: 첫소리, v: 홀소리, j: 받침(0 = 없음) } 번호. 한글 글자가 아니면 null */
+    function sylOf(ch) {
+      var c = ch ? ch.charCodeAt(0) - 0xAC00 : -1;
+      return c >= 0 && c < 11172 ? { l: Math.floor(c / 588), v: Math.floor(c % 588 / 28), j: c % 28 } : null;
+    }
+    function has(list, x) { return !!list && list.indexOf(x) >= 0; }
+    /** 찾는 글자 q 가 이름 글자 c 에 맞는가. nx = 이름의 다음 글자, last = 마지막 낱말의 마지막 글자인가(아직 적는 중일 수 있다) */
+    function charHit(q, c, nx, last) {
+      if (q === c) return true;
+      var a, b, n, ci = CHO.indexOf(q);
+      // ① 첫소리만 적은 글자 — 어느 자리든 그 첫소리로 시작하는 글자와 맞음(「ㄱㅅㅎ」 → 김시험)
+      if (ci >= 0) return !!(b = sylOf(c)) && b.l === ci;
+      // ② 마지막 글자가 아니거나 한글 글자가 아니면 글자 그대로(같은지는 위에서 봄)
+      if (!last || !(a = sylOf(q)) || !(b = sylOf(c)) || a.l !== b.l) return false;
+      // ③ 적는 중인 마지막 글자 — 첫소리가 같고, 받침이 없으면 홀소리가 같거나 더 붙을 수 있을 때(이름 글자 받침은 아무거나 — 기 → 김 · 길)
+      if (!a.j) return a.v === b.v || has(VEXT[a.v], b.v);
+      if (a.v !== b.v) return false;
+      // 받침이 있으면 같은 받침 · 그 받침에 더 붙은 겹받침(달 → 닭) · 또는 받침이 다음 글자 첫소리로 넘어간 꼴(남 = 나 + ㅁ… → 나모의)
+      if (b.j === a.j || has(JEXT[a.j], b.j)) return true;
+      n = sylOf(nx);
+      return b.j === JONG[a.j][0] && !!n && n.l === JONG[a.j][1];
+    }
+    /** 낱말 w 가 이름 s 의 어느 자리에 맞는가 — 자리마다 낱말 글자 수만큼 대 본다(넘어간 받침은 다음 글자로만 본다 · 이름 글자 수를 늘리지 않는다) */
+    function wordHit(w, s, lastWord) {
+      for (var i = 0; i + w.length <= s.length; i++) {
+        var k = 0;
+        while (k < w.length && charHit(w.charAt(k), s.charAt(i + k), s.charAt(i + k + 1), lastWord && k === w.length - 1)) k++;
+        if (k === w.length) return true;
+      }
+      return false;
+    }
+    /** 받침 번호 → 그 받침을 첫소리만 적은 글자로(겹받침은 둘 — ㄳ → 「ㄱㅅ」) */
+    function finCho(j) { return (JONG[j][0] ? finCho(JONG[j][0]) : '') + CHO.charAt(JONG[j][1]); }
+    /** 입력기가 첫소리를 앞 글자 받침으로 붙여 보인 꼴을 다시 떼어 읽은 낱말들(넓히기만 한다). 끝에 첫소리만 적은 글자가 이어지면 그 바로 앞 글자,
+     *  이어지지 않으면 끝 글자가 겹받침일 때만(홑받침 끝 글자는 ③ 이 본다) — 「쵱ㅅ」 → 「최ㅇㅅ」 · 「밗ㅎ」 → 「박ㅅㅎ」 「바ㄱㅅㅎ」 · 「읷」 → 「익ㅅ」 「이ㄱㅅ」 */
+    function peels(w) {
+      var e = w.length, out = [], a, code, pre, post;
+      while (e > 0 && CHO.indexOf(w.charAt(e - 1)) >= 0) e--;
+      a = sylOf(w.charAt(e - 1));
+      if (!a || !a.j || (e === w.length && !JONG[a.j][0])) return out;
+      code = w.charCodeAt(e - 1) - a.j; pre = w.slice(0, e - 1); post = w.slice(e);
+      if (JONG[a.j][0]) out.push(pre + String.fromCharCode(code + JONG[a.j][0]) + CHO.charAt(JONG[a.j][1]) + post);   // 겹받침의 뒤 자음만
+      out.push(pre + String.fromCharCode(code) + finCho(a.j) + post);                                                 // 받침 모두
+      return out;
+    }
+    /** 이름이 찾는 말에 맞는가 — 낱말이 없으면 늘 맞음 · 낱말 가운데 하나라도 맞으면 맞음(받침을 뗀 꼴로 맞아도). 이름은 NFC · 소문자 · 빈칸 뺌 */
+    function hit(ws, name) {
+      if (!ws || !ws.length) return true;
+      var s = String(name == null ? '' : name);
+      if (s.normalize) s = s.normalize('NFC');
+      s = s.toLowerCase().replace(/\s+/g, '');
+      for (var i = 0; i < ws.length; i++) {
+        var w = String(ws[i]), rs = [w].concat(peels(w));
+        for (var r = 0; r < rs.length; r++) if (wordHit(rs[r], s, i === ws.length - 1)) return true;
+      }
+      return false;
+    }
+    /** 묶음 — 처음 나온 차례로 모은 뒤 차례 값(rank) → 이름(label, 가나다) → 열쇠(k). 묶음 안은 들어온 차례 그대로.
+     *  keyOf(줄) → { k, label, sub, rank } */
+    function groups(rows, keyOf) {
+      var out = [], at = {};
+      rows.forEach(function (x) {
+        var g = keyOf(x), id = '#' + g.k;   // 앞에 # — 팀 이름이 객체 속성 이름(constructor 등)과 같아도 안 겹치게
+        if (!at[id]) out.push(at[id] = { k: g.k, label: g.label, sub: g.sub, rank: g.rank, list: [] });
+        at[id].list.push(x);
+      });
+      return out.sort(function (a, b) {
+        return num(a.rank) - num(b.rank) || String(a.label || '').localeCompare(String(b.label || ''), 'ko') || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0);
+      });
+    }
+    /** 브라우저 기억 값 → { s, g }. JSON 객체이고 v 가 1 일 때만 읽는다(정렬은 아는 값만 · 묶기는 true 만). 아니면 처음 값 */
+    function prefParse(text) {
+      var p = null;
+      try { p = JSON.parse(text); } catch (e) { }
+      if (!p || typeof p !== 'object' || Array.isArray(p) || p.v !== 1) return { s: DEF, g: false };
+      return { s: norm(p.s), g: p.g === true };
+    }
+    function prefText(p) { return JSON.stringify({ v: 1, s: norm(p && p.s), g: !!(p && p.g === true) }); }
+    return { DEF: DEF, SORTS: SORTS, norm: norm, head: sortHead, nextSort: nextSort, sorted: sorted, words: words, hit: hit,
+      groups: groups, prefParse: prefParse, prefText: prefText };
+  }
+  /* safelist-core:end */
+  var SL = safeListCore();
+
   var SAFE_ALL = false;          // 안전운전 「전체 보기」(2026-10-19)
   function viewSafety() {
     if (!LOADED) return head(scopeTitle('안전운전')) + skeleton();
@@ -2156,20 +2290,22 @@
       return h;
     }
 
-    // ── 전체 ──
-    var byU = {};
-    TRIPS.forEach(function (t) { (byU[t.username] = byU[t.username] || []).push(t); });
-    var rows = Object.keys(byU).map(function (u) {
-      var x = safeOf(byU[u]); x.u = u; return x;
-    }).filter(function (x) { return x.score >= 0; })
-      .sort(function (a, b) { return a.score - b.score; });
+    // ── 전체 ── 관리 › 기록 › 안전운전 — 직원별 정렬 · 팀별로 묶기 · 브라우저 기억(2026-12-01, 아래 sf… 함수)
+    sfPrefInit(); sfCss();
+    var rows = sfPeople();
+    // 평가할 사람이 없으면 「평균 -1점 · 위험」 대신 까닭을 말한다(새 기간 첫날 · 수기만 있는 팀으로 좁혔을 때)
+    if (!rows.length) {
+      return h + blank('평가할 운행이 없어요.',
+        '안전운전 점수는 앱이 자동으로 기록한 운행만 평가해요. 수기로 넣은 운행은 GPS 기록이 없어 평가하지 않아요.' +
+        (orgFilterOn() ? ' 위 ‘보는 범위’를 바꾸면 다른 팀을 볼 수 있어요.' : ''), 'gauge') + safeRuleNote(true);
+    }
     var dist = {};
     rows.forEach(function (x) { var g2 = safeGrade(x.score)[1]; dist[g2] = (dist[g2] || 0) + 1; });
     var all = [];
     rows.forEach(function (x) { x.rows.forEach(function (t) { all.push([safeScore(t), Number(t.distance_km) || 0]); }); });
 
     var gAll = safeGrade(safeAvg(all));
-    h += '<div class="hero fade">' +
+    h += '<div class="hero' + sfHeroCls() + '">' +
       '<div class="eyebrow"><span class="dot' + (gAll[2] === 'ok' ? ' ok' : '') + '"></span>' +
       esc(viewName()) + ' 전체 안전운전</div>' +
       '<p class="verdict' + (gAll[2] === 'ok' ? ' clean' : '') + '">평균 <em>' + n0(safeAvg(all)) +
@@ -2181,27 +2317,8 @@
       fact('등급', Object.keys(dist).map(function (k) { return k + ' ' + dist[k]; }).join(' · '), '') +
       '</div></div>';
 
-    h += sect('직원별', rows.length + '명', '',
-      '<div class="panel"><div class="scroll tall" data-rows><table><thead><tr>' +
-      '<th>소속</th><th>이름</th><th class="n">점수</th><th>등급</th>' +
-      '<th class="n">운행</th><th class="n">거리</th><th class="n">과속</th>' +
-      '<th class="n">급가속</th><th class="n">급감속</th><th class="n">100km당</th>' +
-      '</tr></thead><tbody>' +
-      rows.map(function (x) {
-        var u = USERS[x.u] || {}, g3 = safeGrade(x.score);
-        return '<tr class="clk' + (x.score < 80 ? ' flagged' : '') +
-          '" tabindex="0" data-person="' + esc(x.u) + '">' +
-          orgCell(x.u) + '<td><span class="lead">' + esc(u.name || x.u) + '</span></td>' +
-          '<td class="n total">' + n0(x.score) + '</td>' +
-          '<td><span class="st ' + g3[2] + '">' + g3[1] + '</span></td>' +
-          '<td class="n">' + n0(x.n) + '</td>' +
-          '<td class="n">' + n0(Math.round(x.km)) + '</td>' +
-          '<td class="n' + (x.over ? ' unk' : ' dim') + '">' + (x.over || '—') + '</td>' +
-          '<td class="n' + (x.accel ? '' : ' dim') + '">' + (x.accel || '—') + '</td>' +
-          '<td class="n' + (x.decel ? ' unk' : ' dim') + '">' + (x.decel || '—') + '</td>' +
-          '<td class="n dim">' + x.per100.toFixed(1) + '</td></tr>';
-      }).join('') + '</tbody></table></div></div>');
-    h += safeRuleNote();
+    h += sect('직원별', '<span id="sfN" aria-live="polite">' + n0(rows.length) + '명</span>', '', sfBar() + sfTable(SL.sorted(rows, SF.s), SF.g ? sfGroupAvgs(rows) : null));
+    h += safeRuleNote(true);
     return h;
 
     function fact(k, v, sub, alert) {
@@ -2248,7 +2365,8 @@
       }).join('') + '</tbody></table></div></div>';
   }
 
-  function safeRuleNote() {
+  /** 점수 안내 글. adm = 관리 화면(직원별 목록) — 위험 운전 칸 · 팀 평균 · 점수 차례 세 줄을 더한다(인자가 없으면 개인 화면 글 그대로, 2026-12-01) */
+  function safeRuleNote(adm) {
     return '<section class="sect"><div class="panel" style="padding:18px 20px;font-size:13px;' +
       'line-height:1.7;color:var(--ink-3)">' +
       '<b style="color:var(--ink-2)">100점에서 깎아요.</b> ' +
@@ -2256,11 +2374,331 @@
       dnHtml('과속 −3 · 어린이보호구역 과속 −5 · 급가속 −3 · 급감속 −5 · 급회전 −3 · 지속과속 −2(운행당 −10까지)') + '<br>' +
       '밤 10시~새벽 6시에 출발한 운행은 깎인 점수를 <b>1.5배</b>로 계산해요.<br>' +
       '여러 운행의 평균은 <b>주행거리로 가중</b>해서, 짧은 운행이 너무 크게 반영되지 않아요.<br>' +
+      (adm ? '위험 운전은 과속, 어린이보호구역 과속, 급가속, 급감속, 급회전, 지속과속을 모두 더한 횟수예요.<br>' +
+        '팀별로 묶으면 팀 평균도 그 팀 사람들의 운행을 모두 모아 <b>주행거리로 가중</b>해서 보여 줘요.<br>' +
+        '점수 차례는 보이는 점수 그대로이고, 같으면 많이 달린 사람이 먼저예요. 이달의 안전왕은 달린 거리까지 따져 순위를 매겨서 차례가 다를 수 있어요.<br>' : '') +
       '<b style="color:var(--ink-2)">수기로 넣은 운행은 평가하지 않아요.</b> GPS 기록이 없으면 ' +
       '위반이 0으로 잡혀 점수가 부풀려져요.<br>' +
       '앱의 안전운전 점수와 같은 식으로 계산해요. 앱과 다르게 나오면 알려 주세요.' +
       '</div></section>';
   }
+
+  /* ══════════════════ 관리 안전운전 직원별 — 정렬 · 팀별로 묶기 · 브라우저 기억(2026-12-01) ══════════════════
+     관리 › 기록 › 안전운전(a_safety)의 「직원별」 목록만. 개인 화면(safety)은 그대로다. 자료는 화면이 이미 받은 운행뿐(서버를 더 부르지 않는다).
+     정렬은 고르기 상자(일곱 가지)와 PC 표 머리 넷이 같은 상태(SF.s)를 본다 — 차례 값은 보이는 숫자 그대로, 같으면 많이 달린 사람 먼저(SL.sorted).
+     팀별로 묶기(SF.g)는 팀마다 머리 줄과 팀 평균을 넣는다 — 평균은 위 요약과 같은 식(safeAvg)을 같은 차례로 불러 셈이 갈리지 않게, 묶음 차례는 조직도 차례로 고정(정렬은 묶음 안에서만).
+     고른 정렬 · 묶기는 사람마다 이 브라우저에 남긴다(drv.safeview.<아이디> — 읽기 · 쓰기 모두 try/catch, 막힌 브라우저는 그 탭 동안만).
+     모양은 sfCss 가 스크립트로 넣는다(옛 HTML 캐시에서도 제 모양 — filerCss 와 같은 길). */
+  // q = 찾는 말 · hold · need · mh · w = 목록 상자 높이 붙잡기(찾기) · hero = 위 요약이 나타난 화면 · 기간(sfHeroCls)
+  var SF = { u: null, q: '', s: 'score:1', g: false, hero: '', hold: 0, need: false, mh: false, w: 0 };
+  function sfPrefKey() { return 'drv.safeview.' + myName(); }
+  /** 그 사람으로 처음 그릴 때 한 번 — 기억한 정렬 · 묶기(깨진 값 · 모르는 값은 처음 값). 찾는 말은 비운다 */
+  function sfPrefInit() {
+    if (SF.u === myName()) return;
+    var p;
+    try { p = SL.prefParse(localStorage.getItem(sfPrefKey())); } catch (e) { p = SL.prefParse(null); }
+    SF.s = p.s; SF.g = p.g; SF.q = ''; SF.u = myName();
+  }
+  function sfPrefSave() { try { localStorage.setItem(sfPrefKey(), SL.prefText({ s: SF.s, g: SF.g })); } catch (e) { } }
+  /** 평가할 사람(자동 기록이 있는 사람) — 점수 낮은 순(같으면 거리 · 이름 · 아이디). 위 요약 · 등급 분포 · 평균의 쌍 차례라 정렬을 바꿔도 글이 그대로다 */
+  function sfPeople() {
+    var byU = {};
+    TRIPS.forEach(function (t) { (byU[t.username] = byU[t.username] || []).push(t); });
+    var rows = Object.keys(byU).map(function (u) {
+      var x = safeOf(byU[u]); x.u = u; x.name = nameOf(u); x.p = orgPath(u); return x;
+    }).filter(function (x) { return x.score >= 0; });
+    return SL.sorted(rows, 'score:1');
+  }
+  /** 위 요약 나타나기 움직임은 들어올 때만 — 같은 화면 · 같은 기간으로 다시 그리면(정렬 · 보는 범위 · 조용히 새로 받기) 움직이지 않는다 */
+  function sfHeroCls() {
+    var k = VIEW + '|' + (RANGE ? cycKey(RANGE.from) + '~' + cycKey(RANGE.to) : CYCKEY());
+    if (k === SF.hero) return '';
+    SF.hero = k;
+    return ' fade';
+  }
+  /** 소속 칸 — 팀(굵게) 아래 사업부 · 파트, 칸 title 에 전체. grouped = 팀 묶음 안(파트·센터 · 없으면 팀 직속 · 팀도 없으면 —) */
+  function sfOrgTd(x, grouped) {
+    var p = x.p, sub = [p.team ? p.div : '', p.unit].filter(Boolean).join(' · ');
+    var tt = ' title="' + esc([orgName(p), sub].filter(Boolean).join(' · ')) + '"';
+    if (grouped) return '<td class="orgc m2"' + tt + '>' + (p.unit ? '<b>' + esc(p.unit) + '</b>' : '<span>' + (p.team ? '팀 직속' : '—') + '</span>') + '</td>';
+    return '<td class="orgc m2"' + tt + '><b>' + esc(orgName(p)) + '</b>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</td>';
+  }
+  /** 정렬되는 머리 칸(thSort 와 같은 모양 · data-sfsort). 이름은 늘 가나다 — 이미 이름순이면 눌러도 그대로라 aria-disabled 로 알린다 */
+  function sfTh(label, col, title) {
+    var h = SL.head(SF.s), on = h.col === col, still = on && col === 'name';
+    var tt = still ? '이미 가나다순이에요.' : title;
+    return '<th class="srt' + (col === 'name' ? '' : ' n') + (on ? ' on' : '') + '"' +
+      (on ? ' aria-sort="' + (h.dir > 0 ? 'ascending' : 'descending') + '"' : '') + '>' +
+      '<button type="button" data-sfsort="' + col + '" data-fk="sfh:' + col + '"' + (still ? ' aria-disabled="true"' : '') +
+      (tt ? ' title="' + esc(tt) + '"' : '') + '>' + esc(label) +
+      '<span class="ar" aria-hidden="true">' + (on ? (h.dir > 0 ? '▲' : '▼') : '') + '</span></button></th>';
+  }
+  /** 직원 목록 도구 줄 — 정렬 고르기 상자(일곱 가지 고정 — 머리로 고른 상태도 늘 이 안에 있어 지금 차례가 글로 보인다) · 팀별로 묶기(글은 늘 같다 —
+   *  팀을 골라 두면 파트·센터마다 묶는다는 것은 title 과 머리 줄 이름이 말한다. 글이 바뀌면 칸 폭이 바뀌어 범위를 바꿀 때 정렬 칸이 밀렸다) */
+  function sfBar() {
+    // 찾기 칸 — 치는 동안 다시 그리지 않는다(sfSync 가 줄만 숨긴다). 지우기 단추 자리는 늘 잡아 두고 찾는 말이 없으면 안 보이게(visibility)
+    var off = !SF.q;
+    return '<div class="sfbar" role="group" aria-label="직원 목록 보기">' +
+      '<label class="field sfq">' + ic('search', 15) +
+      '<input id="sfQ" data-fk="sfQ" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="이름으로 찾기"' +
+      ' title="이름 일부만 써도 돼요. 여러 명은 띄어 쓰고, Esc로 지워요." aria-label="이름으로 찾기" value="' + esc(SF.q) + '">' +
+      '<button type="button" class="sfqx' + (off ? ' off' : '') + '" data-sfqx aria-label="찾는 이름 지우기" title="찾는 이름 지우기"' +
+      (off ? ' tabindex="-1" aria-hidden="true"' : '') + '>' + ic('close', 12) + '</button></label><span class="sp"></span>' +
+      '<label class="field sfsort"><span class="sfl">정렬</span><select id="sfSort" data-fk="sfSort" aria-label="정렬">' +
+      SL.SORTS.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === SF.s ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
+      '</select></label>' +
+      '<label class="field sfgchk" title="팀마다 묶어 팀 평균을 보여 줘요. 보는 범위에서 팀 하나를 골랐으면 파트·센터마다 묶어요.">' +
+      '<input type="checkbox" id="sfGrp" data-fk="sfGrp"' + (SF.g ? ' checked' : '') + '><span>팀별로 묶기</span></label></div>';
+  }
+  /** 묶음 열쇠 — 보는 범위에서 팀을 골랐으면 그 팀 안 파트·센터마다(이름 없는 파트는 팀 직속), 아니면 사업부 + 팀마다.
+   *  차례 값은 조직도 차례. 소속 미지정은 조직도에 없는 부서 글(orgRank 9999)보다도 뒤 맨 끝 — 같은 9999 면 이름 차례로 가운데 왔다 */
+  function sfGroupKey(x) {
+    var p = x.p;
+    if (ORGF.team) return { k: p.unit, label: p.unit || '팀 직속', sub: orgName(p), rank: orgRank(p) };
+    return { k: p.div + '|' + p.team, label: orgName(p), sub: p.team ? p.div : '', rank: (p.div || p.team) ? orgRank(p) : 1e9 };
+  }
+  /** 묶음마다 팀 평균 — 위 요약 평균과 같은 식(safeAvg)에 같은 차례(사람 = sfPeople 차례, 운행 = 받은 차례)로 쌍을 모은다.
+   *  보는 범위를 그 팀으로 좁히면 위 요약과 같은 쌍 · 같은 차례라 소수 거리의 반올림까지 같다. 열쇠는 팀 이름 글이라 속성 이름과 안 겹치게 프로토타입 없는 객체 */
+  function sfGroupAvgs(rows) {
+    var pairs = Object.create(null), out = Object.create(null);
+    rows.forEach(function (x) {
+      var k = sfGroupKey(x).k, a = pairs[k] || (pairs[k] = []);
+      x.rows.forEach(function (t) { a.push([safeScore(t), Number(t.distance_km) || 0]); });
+    });
+    Object.keys(pairs).forEach(function (k) { out[k] = safeAvg(pairs[k]); });
+    return out;
+  }
+  /** 팀 머리 줄 — 칸을 나눈 줄: [이름 · 사업부 · N명(소속 + 이름 두 칸 자리)] [점수 칸 자리에 평균 + 등급 — 숫자 끝 = 아래 사람 점수 끝] [나머지 일곱 칸 빈칸] */
+  function sfGroupRow(g, avg) {
+    var gr = safeGrade(avg);
+    return '<tr class="ogrp sfgh" data-sfgk="' + esc(g.k) + '"><td colspan="2" class="sfgn"><div><b>' + esc(g.label) + '</b>' +
+      (g.sub ? '<span class="od">' + esc(g.sub) + '</span>' : '') + '<span class="on">' + n0(g.list.length) + '명</span></div></td>' +
+      '<td class="n sfsc sfga"><span class="sfgl">평균</span> <span class="sfv">' + n0(avg) + '</span><span class="st ' + gr[2] + '">' + gr[1] + '</span></td>' +
+      '<td colspan="7" class="sfge"></td></tr>';
+  }
+  /** 직원별 표 — PC 는 칸 폭 고정 표, 폰(820 이하)은 두 줄 카드(table.mc). 줄을 누르면 그 사람 운행 기록(data-person).
+   *  avgs(sfGroupAvgs)가 있고 묶기를 켰으면 묶음마다 머리 줄 + 그 묶음 줄. 사람 줄 data-sfgk = 묶음 열쇠(묶지 않아도 단다 — 찾기가 머리 줄 사람 수를 셀 때 쓴다) */
+  function sfTable(list, avgs) {
+    var grouped = !!(SF.g && avgs);
+    var row = function (x) {
+      var g = safeGrade(x.score);
+      return '<tr class="clk' + (x.score < 80 ? ' flagged' : '') + '" tabindex="0" data-person="' + esc(x.u) + '" data-sfname="' + esc(x.name) + '" data-sfgk="' + esc(sfGroupKey(x).k) + '">' +
+        sfOrgTd(x, grouped) +
+        '<td class="m1 sfnm"><span class="lead" title="' + esc(x.name) + '">' + esc(x.name) + '</span></td>' +
+        '<td class="n mr sfsc"><span class="sfv">' + n0(x.score) + '</span><span class="st ' + g[2] + '">' + g[1] + '</span></td>' +
+        '<td class="n sfn" data-l="운행">' + n0(x.n) + '</td>' +
+        '<td class="n mx">' + n0(Math.round(x.km)) + '</td>' +
+        '<td class="n sfev' + (x.events ? '' : ' dim') + '" data-l="위험 운전">' + n0(x.events) + '</td>' +
+        '<td class="n mx' + (x.over ? ' unk' : ' dim') + '">' + (x.over || '—') + '</td>' +
+        '<td class="n mx' + (x.accel ? '' : ' dim') + '">' + (x.accel || '—') + '</td>' +
+        '<td class="n mx' + (x.decel ? ' unk' : ' dim') + '">' + (x.decel || '—') + '</td>' +
+        '<td class="n mx dim">' + x.per100.toFixed(1) + '</td></tr>';
+    };
+    return '<div class="panel"><div class="scroll sfbox" data-rows><table class="sftab mc" data-sf="1"><thead><tr>' +
+      '<th>소속</th>' + sfTh('이름', 'name', '가나다순으로 정렬해요.') + sfTh('점수', 'score') + sfTh('운행', 'trips') + '<th class="n">거리</th>' +
+      sfTh('위험 운전', 'risk', '과속, 어린이보호구역 과속, 급가속, 급감속, 급회전, 지속과속을 모두 더한 횟수예요.') +
+      '<th class="n">과속</th><th class="n">급가속</th><th class="n">급감속</th><th class="n" title="100km를 달릴 때마다 나온 위험 운전 횟수예요.">100km당</th>' +
+      '</tr></thead><tbody>' +
+      (grouped ? SL.groups(list, sfGroupKey).map(function (g) { return sfGroupRow(g, avgs[g.k]) + g.list.map(row).join(''); }).join('') : list.map(row).join('')) +
+      // 찾는 이름 없음 — 표 안 맨 끝 한 줄(찾을 때 sfSync 가 보이게 한다). 보는 범위를 좁혀 두었으면 한 문장 더
+      '<tr class="sfnone" hidden><td colspan="10"><div class="blank" style="padding:22px 0"><div class="t">찾는 이름이 없어요.</div>' +
+      '<div class="d">이 기간에 앱이 자동으로 기록한 운행이 있는 사람만 나와요. 이름 일부만 써도 돼요.' +
+      (orgFilterOn() ? ' 위 ‘보는 범위’를 전체로 바꾸면 다른 팀에서도 찾아요.' : '') + '</div></div></td></tr>' +
+      '</tbody></table></div></div>';
+  }
+  /** 모양 — 한 번만 넣는다. 글자 13 · 14px 만(폰 · 태블릿 입력 칸 16px 은 공용 규칙), 색은 :root 토큰 · 공용 머리 칸 값만 */
+  function sfCss() {
+    if ($('sfCss')) return;
+    var s = document.createElement('style');
+    s.id = 'sfCss';
+    s.textContent = [
+      // 도구 줄 — PC 한 줄(찾기 · 빈칸 · 정렬 · 묶기), 빨간 초점은 찾기 칸만(결재 완료 출력 찾기 .finq 와 같다)
+      // 정렬 · 묶기 칸은 테두리 색을 여기서 주지 않는다 — 공용 .field 와 같은 특이성이라 나중에 넣는 이 규칙이 공용 초점 회색(.field:focus-within)을 덮어
+      //   Tab 으로 들어가도 아무 표시가 없었다(고르기 상자 바깥선은 공용 .field select 가 지운다). 찾기 칸 빨간 초점은 특이성이 더 높아 그대로 이긴다
+      '.sfbar{display:flex;align-items:center;flex-wrap:nowrap;gap:12px;margin:0 0 12px}',
+      '.sfbar .sp{flex:1 1 0;min-width:0}',
+      '.sfbar .field{flex:none;height:42px;border-radius:var(--r-sm)}',
+      '.sfbar .sfq{flex:0 1 340px;min-width:0}',
+      '.sfbar .sfq:focus-within{border-color:var(--red);box-shadow:0 0 0 3px var(--red-50)}',
+      '.sfbar .sfq input{flex:1 1 auto;width:auto;min-width:0;align-self:stretch;font-size:14px}',
+      '.sfbar .sfqx{border:0;background:none;width:30px;height:30px;margin-right:-6px;padding:0;display:grid;place-items:center;cursor:pointer;color:var(--ink-600);flex:none}',
+      '.sfbar .sfqx svg{box-sizing:content-box;padding:5px;border-radius:999px;background:var(--ink-100)}',
+      '.sfbar .sfqx.off{visibility:hidden}',
+      '.sfbar .sfl{font-size:13px;color:var(--ink-600);white-space:nowrap}',
+      '.sfbar .sfsort select{font-size:14px;color:var(--ink-900)}',
+      '.sfbar .sfgchk{cursor:pointer;font-size:14px;color:var(--ink-800);white-space:nowrap}',
+      // 체크는 칸 세로 가운데 — 공용 .field input 의 늘이기(align-self:stretch)가 높이를 정한 체크를 칸 맨 위에 붙였다(11px 위)
+      '.sfbar .sfgchk input{width:18px;height:18px;flex:none;margin:0;accent-color:var(--red);align-self:center}',
+      // 점수 칸 — 숫자 상자(오른쪽 맞춤) + 딱지(고정 폭 42) — 등급 글 굵기가 달라도 줄마다 숫자 끝 · 딱지 시작이 같은 자리, 딱지 글 기준선 = 숫자 기준선
+      'table.sftab .sfv{display:inline-block;min-width:2.2em;margin-right:8px;text-align:right;font-weight:700;color:var(--ink-900);font-variant-numeric:tabular-nums}',
+      'table.sftab td.sfsc .st{width:42px;box-sizing:border-box;justify-content:flex-start;align-items:baseline}',
+      'table.sftab td.sfsc .st::before{align-self:center}',
+      'table.sftab .sfgl{font-size:13px;font-weight:400;color:var(--ink-600);margin-right:6px}',
+      // 정렬 머리 글 기준선 = 다른 머리 글 기준선 — 공용 숫자 머리(화살표 칸 앞 · 가운데 맞춤)는 꺼진 칸의 빈 화살표 칸이 단추 기준선이 되어
+      //   그 글만 1.8px 내려앉고, 정렬을 바꿀 때마다 켜진 머리 글이 오르내렸다
+      'table.sftab th.srt button{align-items:baseline}',
+      'table.sftab th.srt button[aria-disabled="true"]{cursor:default}',
+      'table.sftab td.orgc span:first-child{margin-top:0}',
+      'table.sftab tr.sfnone td{white-space:normal}',
+      // 빈 결과 글은 보이는 상자 폭 안에서 가운데 — 표(최소 900)가 상자보다 넓은 폭(821 ~ 1100 무렵)에서 900 폭 가운데에 놓여 글 끝이 상자 밖으로 나갔다.
+      //   폭(--sfw = 상자 안쪽 폭 - 칸 여백 24)은 sfSync 가 잰다 · 옆으로 민 상자에서도 왼쪽에 붙어 있게(sticky)
+      'table.sftab tr.sfnone .blank{position:sticky;left:12px;max-width:var(--sfw,none)}',
+      // 숨은 줄 · 맨 끝 빈 결과 줄이 있어도 보이는 줄 가운데 마지막 줄만 아랫선 없음(모르는 브라우저는 이 규칙만 버린다)
+      'table.sftab tbody tr:nth-last-child(1 of :not([hidden])) td{border-bottom:0}',
+      '@media screen and (min-width:601px){.sfbox.tall{scrollbar-gutter:stable}}',
+      // PC 표 — 칸 폭 고정(줄을 숨겨도 칸이 안 움직임) · 최소 900(진짜 1280 창에서 세로 막대 둘을 빼도 상자 안) · 점수 머리 오른쪽 여백 60 = 숫자 끝(10 + 딱지 42 + 8)
+      '@media screen and (min-width:821px){',
+      '.scroll table.sftab{table-layout:fixed;width:100%;min-width:900px}',
+      'table.sftab thead th,table.sftab tbody td{padding-left:12px;padding-right:12px}',
+      'table.sftab th.n,table.sftab td.n{padding-left:10px;padding-right:10px}',
+      'table.sftab thead th:nth-child(3){padding-right:60px}',
+      'table.sftab tr.ogrp td{padding-left:12px !important;padding-right:12px !important}',
+      'table.sftab tr.ogrp td.sfga{padding-left:10px !important;padding-right:10px !important}',
+      // 팀 머리 줄 「평균」 글은 칸 폭을 차지하지 않고 숫자 왼쪽으로 내민다 — 점수 칸(13%)에 평균 · 숫자 · 딱지가 다 안 들어가 넘치면 오른쪽 맞춤이 풀려
+      //   평균 숫자 끝이 사람 점수 끝보다 7px 오른쪽이었다(1280). 폭 0 상자 안 글은 오른쪽 끝에 붙어 왼쪽으로 넘친다(앞 칸 오른쪽 여백 안)
+      'table.sftab td.sfga .sfgl{display:inline-flex;justify-content:flex-end;width:0}',
+      // 팀 머리 줄 — 이름이 두 줄이 되어도 평균 · 등급은 이름 첫 줄 기준선(가운데 맞춤이면 두 줄 사이에 떴다). 이름 칸은 줄을 바꾼다 —
+      //   조직도에 없는 사람은 가입 때 적은 부서 글이 묶음 이름이라 길 수 있고, 줄을 안 바꾸면 평균 칸을 덮었다
+      'table.sftab tr.sfgh td{vertical-align:baseline}',
+      'table.sftab tr.sfgh td.sfgn{white-space:normal}',
+      'table.sftab th:nth-child(1){width:20%}table.sftab th:nth-child(2){width:13%}table.sftab th:nth-child(3){width:13%}',
+      'table.sftab th:nth-child(4){width:7.5%}table.sftab th:nth-child(5){width:7%}table.sftab th:nth-child(6){width:11%}',
+      'table.sftab th:nth-child(7){width:6%}table.sftab th:nth-child(8){width:7%}table.sftab th:nth-child(9){width:7%}table.sftab th:nth-child(10){width:8.5%}',
+      'table.sftab td.orgc b,table.sftab td.orgc span,table.sftab td.sfnm .lead{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '}',
+      // 821 ~ 900 — 공용 첫 칸 붙임을 이 표만 푼다(붙은 소속 칸이 이름을 가리고 흰 바탕이 줄 바탕을 덮던 것). 줄 바탕은 줄에
+      '@media screen and (min-width:821px) and (max-width:900px){',
+      '.scroll table.sftab td:first-child{position:static;background:transparent}',
+      '.scroll table.sftab th:first-child{left:auto;z-index:2}',
+      'table.sftab tbody tr.flagged{background:var(--warn-50)}',
+      'table.sftab tbody tr.ogrp{background:var(--ink-50,#F4F6F7)}',
+      'table.sftab tbody tr.clk:hover{background:var(--sunken)}',
+      '}',
+      // 900 이하 — 도구 줄 두 줄(찾기 / 정렬 · 묶기), 지우기 누름 영역 44
+      '@media screen and (max-width:900px){',
+      '.sfbar{flex-wrap:wrap;gap:8px 12px}',
+      '.sfbar .sfq{flex:1 1 100%}',
+      '.sfbar .sp{display:none}',
+      '.sfbar .sfsort{flex:1 1 auto;min-width:0}',
+      '.sfbar .sfsort select{flex:1 1 auto;min-width:0;width:100%}',
+      '.sfbar .sfqx{width:44px;height:44px;margin:-2px -12px -2px 0}',
+      '}',
+      // 820 이하 — 두 줄 카드: 1줄 이름 … 점수 + 딱지 / 2줄 팀 · 운행 N · 위험 운전 N(거리 · 과속 … 숨김)
+      '@media screen and (max-width:820px){',
+      'table.mc.sftab thead{display:none !important}',
+      'table.mc.sftab tbody tr:nth-child(1 of :not([hidden])){border-top:0}',
+      '.scroll table.mc.sftab td.sfnm{flex:0 1 auto;min-width:0;max-width:calc(100% - 96px);overflow:hidden;text-overflow:ellipsis}',
+      '.scroll table.mc.sftab td.orgc b{display:inline;font-size:13px;font-weight:400;color:inherit}',
+      '.scroll table.mc.sftab td.orgc b + span{display:none}',
+      '.scroll table.mc.sftab td.sfn{flex:0 0 64px;text-align:right}',
+      '.scroll table.mc.sftab td.sfev{flex:0 0 92px;text-align:right}',
+      // 카드는 딱지 글 끝 = 2줄 「위험 운전」 글 끝(고정 폭 42 는 글 뒤가 비어 1줄 끝이 약 10px 안쪽이었다). 등급 글 넷은 폭이 같아 숫자 끝도 카드마다 같다
+      'table.mc.sftab td.sfsc .st{width:auto}',
+      'table.mc.sftab tr.sfgh{display:flex;align-items:baseline;flex-wrap:nowrap;column-gap:10px}',
+      '.scroll table.mc.sftab tr.sfgh td.sfgn{order:1;flex:1 1 auto;min-width:0;white-space:normal}',
+      '.scroll table.mc.sftab tr.sfgh td.sfga{order:2;margin-left:auto;flex:none;font-size:14px;color:var(--ink-900)}',
+      '.scroll table.mc.sftab tr.sfgh td.sfge{display:none !important}',
+      '.scroll table.mc.sftab tr.sfnone td{flex:1 1 100%}',
+      '}',
+      // 600 이하 — 도구 줄 세 줄 격자(찾기 / 정렬 / 묶기 — 모두 전체 폭), 누름 영역 44
+      '@media screen and (max-width:600px){',
+      '.sfbar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}',
+      '.sfbar .field{height:44px;width:100%;min-width:0}',
+      '.sfbar .sfgchk input{width:20px;height:20px}',
+      '}'
+    ].join('');
+    document.head.appendChild(s);
+  }
+  /** 정렬 바꾸기 — 같은 값이면 아무것도 안 한다(다시 그리지 않음). 초점은 data-fk 로 고르기 상자 · 누른 머리 단추에 돌아온다 */
+  function sfSetSort(s) {
+    var v = SL.norm(s);
+    if (v === SF.s) return;
+    SF.s = v; sfPrefSave(); render();
+  }
+  /** 팀별로 묶기 켜고 끄기 — 기억하고 다시 그린다(초점은 data-fk 로 체크 칸에 돌아온다) */
+  function sfSetGroup(on) { SF.g = !!on; sfPrefSave(); render(); }
+  /** 찾기 맞춤 — 그린 뒤(afterPaint) · 적을 때마다 · 창 폭이 바뀐 뒤. 다시 그리지 않고 줄에 hidden 만 건다(한글 조합 · 커서 그대로).
+   *  ① 스스로 굴리는 상자(.tall)는 사람 줄 수로 — afterPaint 는 팀 머리 줄 · 빈 결과 줄까지 세어(22줄 넘음) 19 ~ 22명에서 묶기를 켜고 끌 때
+   *     상자가 펼친 목록과 680px 스크롤 상자 사이를 오갔다(navScrolls 도 이 값을 본다)
+   *  ② 목록 상자 높이를 붙잡는다 — 새 표마다 한 번 · 창 폭이 바뀐 뒤 두 높이(줄이 다 보일 때 · 빈 결과 줄만 보일 때)를 같은 작업 안에서 재고(그 사이 화면에 안 그려진다),
+   *     찾는 중이면 둘 중 큰 값을 min-height 로. 사람이 1~2명이라 빈 결과 글이 더 크면 처음부터 걸어 둔다 — 줄이 줄어도 아래 안내 글 · 쪽 길이 · 창 스크롤이 그대로
+   *  ③ 묶음 열쇠는 팀 이름 글이라 선택자로 만들지 않고 dataset 값으로만 견준다(따옴표 · 대괄호가 든 이름에서 던지지 않게) */
+  function sfSync() {
+    var t = $('inner') && $('inner').querySelector('table[data-sf]');
+    if (!t) return;
+    var box = t.closest('.scroll');
+    var P = Array.prototype.slice.call(t.querySelectorAll('tbody tr[data-person]'));
+    var G = Array.prototype.slice.call(t.querySelectorAll('tbody tr.sfgh'));
+    var X = t.querySelector('tbody tr.sfnone');
+    box.classList.toggle('tall', P.length > 22);
+    var words = SL.words(SF.q);
+    if (X) X.style.setProperty('--sfw', Math.max(0, box.clientWidth - 24) + 'px');   // 빈 결과 글 폭(재기 전에 — 글 줄 수가 높이를 정한다)
+    if (!t.__sfm || SF.mh) {
+      P.forEach(function (r) { r.hidden = false; }); G.forEach(function (r) { r.hidden = false; }); if (X) X.hidden = true;
+      box.style.minHeight = '';
+      var hAll = box.getBoundingClientRect().height;
+      P.forEach(function (r) { r.hidden = true; }); G.forEach(function (r) { r.hidden = true; }); if (X) X.hidden = false;
+      var hNone = box.getBoundingClientRect().height;
+      SF.hold = Math.max(hAll, hNone); SF.need = hNone > hAll; SF.mh = false; SF.w = innerWidth;
+      t.__sfm = 1;
+    }
+    var all = Object.create(null), seen = Object.create(null), vis = 0;
+    P.forEach(function (r) {
+      var k = r.dataset.sfgk || '', on = SL.hit(words, r.dataset.sfname);
+      r.hidden = !on;
+      all[k] = (all[k] || 0) + 1;
+      if (on) { seen[k] = (seen[k] || 0) + 1; vis++; }
+    });
+    G.forEach(function (g) {
+      var k = g.dataset.sfgk || '', n = all[k] || 0, m = seen[k] || 0, on = g.querySelector('.sfgn .on');
+      g.hidden = !m;
+      if (on) on.textContent = words.length ? n0(n) + '명 중 ' + n0(m) + '명' : n0(n) + '명';
+    });
+    if (X) X.hidden = vis > 0 || !P.length;
+    box.style.minHeight = (words.length || SF.need) ? SF.hold + 'px' : '';
+    var cnt = $('sfN');
+    if (cnt) cnt.textContent = words.length ? n0(P.length) + '명 중 ' + n0(vis) + '명' : n0(P.length) + '명';
+    var qx = $('inner').querySelector('[data-sfqx]');
+    if (qx) {
+      qx.classList.toggle('off', !SF.q);
+      if (SF.q) { qx.removeAttribute('tabindex'); qx.removeAttribute('aria-hidden'); }
+      else { qx.setAttribute('tabindex', '-1'); qx.setAttribute('aria-hidden', 'true'); }
+    }
+  }
+  /** 찾는 말 지우기(× · Esc) — focus 면 칸에 초점(× 를 눌렀을 때). 다시 그리지 않는다 */
+  function sfClear(focus) {
+    SF.q = '';
+    var i = $('sfQ');
+    if (i) { i.value = ''; if (focus) { try { i.focus({ preventScroll: true }); } catch (e) { } } }
+    sfSync();
+  }
+  // 찾기 칸 — 적는 대로 줄만 숨긴다. 스스로 굴리는 상자(PC .tall)는 찾은 줄을 맨 위부터
+  document.addEventListener('input', function (e) {
+    var el = e.target;
+    if (!el || el.id !== 'sfQ') return;
+    SF.q = el.value; sfSync();
+    var t = $('inner') && $('inner').querySelector('table[data-sf]'), b = t && t.closest('.scroll');
+    if (b && b.classList.contains('tall') && b.scrollHeight > b.clientHeight + 2) b.scrollTop = 0;
+  });
+  document.addEventListener('click', function (e) {
+    var x = e.target && e.target.closest && e.target.closest('[data-sfqx]');
+    if (x) sfClear(true);
+  });
+  // 창 폭이 바뀌면(폰 돌림 · 창 크기) 붙잡은 높이를 다시 잰다 — 카드 ↔ 표가 바뀌어도 낡은 높이가 남지 않게. 높이만 바뀌는 것(폰 주소창 · 자판)은 안 본다
+  window.addEventListener('resize', function () {
+    if (innerWidth === SF.w) return;
+    SF.w = innerWidth; SF.mh = true;
+    try { sfSync(); } catch (e) { console.warn('[안전운전 찾기]', e); }
+  });
+  // 고르기 상자 · 묶기 칸 · 표 머리(머리는 thead 안이라 사람 줄 누름 data-person 과 겹치지 않는다)
+  document.addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'sfSort') sfSetSort(e.target.value);
+    else if (e.target && e.target.id === 'sfGrp') sfSetGroup(e.target.checked);
+  });
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest && e.target.closest('[data-sfsort]');
+    if (el) sfSetSort(SL.nextSort(SF.s, el.dataset.sfsort));
+  });
 
   /* ══════════════════ 통행료 채우기 ══════════════════
      자동계산이 못 정한 것을 사람이 채우는 자리다.
@@ -5535,7 +5973,7 @@
    *  상태에 바로 적히는 칸(찾기·거르기·법인카드 칸·통행료 채우기·마감 기간 설정 — 다시 그려도 상태에서 그 값으로 그린다)은 셈하지 않는다. */
   var NAV_DIRTY = [];
   //   의견 적는 칸 · 고치기 칸(.cmt-in · .cmt-ed, 2026-11-26 묶음 D)도 — 적던 글은 CMT_DRAFT · CMT_EDIT 에 바로 적힌다(새 판 지킴은 따로 EXT.hold)
-  var NAV_MIRROR = '.cin,#qBox,#ibQ,[data-finq],[data-tfamt],#permQ,#orgQ,[data-cysf],#cysNote,#dfFrom,#dfTo,#ibD1,#ibD2,.cmt-in,.cmt-ed';
+  var NAV_MIRROR = '.cin,#qBox,#ibQ,[data-finq],[data-tfamt],#permQ,#orgQ,[data-cysf],#cysNote,#dfFrom,#dfTo,#ibD1,#ibD2,.cmt-in,.cmt-ed,#sfQ';
   document.addEventListener('input', function (e) {
     var t = e.target, inner = $('inner');
     if (!t || !t.matches || !inner || !inner.contains(t) || !t.matches('input,textarea') || /^(file|checkbox|radio|hidden|button|submit)$/.test(t.type || '')) return;
@@ -6973,6 +7411,7 @@
     apvMount();
     mselSync();             // 여러 줄 골라 지우기 — 고른 칸·띠를 다시 맞춘다(2026-10-19)
     finSyncAll();           // 결재 완료 출력 — 찾기·팀 칸 반쯤·전체 선택·묶기 단추(2026-10-23)
+    try { sfSync(); } catch (e) { console.warn('[안전운전 찾기]', e); }   // 관리 안전운전 직원별 — 찾기 맞춤 · 상자 높이 · 스크롤 상자는 사람 줄 수로(2026-12-01, 뒤 keepRestore · navKick 을 멈추지 않게)
   }
   /** 하이패스 대조 — 고른 건수·합계와 확정 버튼만 제자리에서 고쳐 쓴다. */
   function paintHpCount() {
@@ -14869,6 +15308,8 @@ window.EduGuard = {
         e.target.matches && e.target.matches('a[data-v],tr.clk,tr[data-person],tr[data-car],span[data-eduplay]')) {
       e.preventDefault(); e.target.click(); return;
     }
+    // 안전운전 직원별 찾기 — Esc 로 비우고 Enter 로 칸을 떠난다(폰 자판이 내려간다). 한글 조합 중이면 입력기 몫이라 아무것도 안 한다(2026-12-01)
+    if (e.target.id === 'sfQ' && !e.isComposing && e.keyCode !== 229 && (e.key === 'Escape' ? !!e.target.value : e.key === 'Enter')) { e.preventDefault(); if (e.key === 'Enter') e.target.blur(); else sfClear(false); return; }
     if (e.key === 'Escape') {
       // 결재 완료 출력 이름 찾기 — Esc 로 비운다(비어 있으면 아래 원래 동작, 2026-10-23)
       if (e.target.matches && e.target.matches('input[data-finq]') && e.target.value) { e.preventDefault(); finClear(e.target.dataset.finq, false); return; }

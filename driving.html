@@ -14,7 +14,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="100612acb1">
+<meta charset="utf-8"><meta name="atec-ver" content="d4ee4fdd06">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -4128,32 +4128,32 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=100612acb1"></script>
-<script src="base-merge.js?v=100612acb1"></script>
+<script src="cycle-rules.js?v=d4ee4fdd06"></script>
+<script src="base-merge.js?v=d4ee4fdd06"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=100612acb1"></script>
-<script src="hipass.js?v=100612acb1"></script>
-<script src="xlsx.js?v=100612acb1"></script>
-<script src="money-rule.js?v=100612acb1"></script>
+<script src="filer.js?v=d4ee4fdd06"></script>
+<script src="hipass.js?v=d4ee4fdd06"></script>
+<script src="xlsx.js?v=d4ee4fdd06"></script>
+<script src="money-rule.js?v=d4ee4fdd06"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=100612acb1"></script>
+<script src="toll-suggest.js?v=d4ee4fdd06"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=100612acb1"></script>
-<script src="drv-verify.js?v=100612acb1"></script>
-<script src="drv-prints.js?v=100612acb1"></script>
-<script src="drv-org.js?v=100612acb1"></script>
-<script src="drv-expense.js?v=100612acb1"></script>
+<script src="sheetpdf.js?v=d4ee4fdd06"></script>
+<script src="drv-verify.js?v=d4ee4fdd06"></script>
+<script src="drv-prints.js?v=d4ee4fdd06"></script>
+<script src="drv-org.js?v=d4ee4fdd06"></script>
+<script src="drv-expense.js?v=d4ee4fdd06"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=100612acb1"></script>
-<script src="card-erp.js?v=100612acb1"></script>
-<script src="card-sheet.js?v=100612acb1"></script>
-<script src="drv-card.js?v=100612acb1"></script>
+<script src="card-rules.js?v=d4ee4fdd06"></script>
+<script src="card-erp.js?v=d4ee4fdd06"></script>
+<script src="card-sheet.js?v=d4ee4fdd06"></script>
+<script src="drv-card.js?v=d4ee4fdd06"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=100612acb1"></script>
+<script src="drv-cycles.js?v=d4ee4fdd06"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=100612acb1"></script>
+<script src="live.js?v=d4ee4fdd06"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=100612acb1"></script>
-<script src="driving-app.js?v=100612acb1"></script>
+<script src="comments.js?v=d4ee4fdd06"></script>
+<script src="driving-app.js?v=d4ee4fdd06"></script>
 </body>
 </html>
