@@ -149,12 +149,13 @@
      되돌리지 않게. WRITE_N = 보내는 중인 쓰기 수 · WRITE_GEN = 쓰기를 보낼 때·끝날 때마다 +1.
      읽기만 하는 POST(잠금 묻기·출력 기록 요약·검증 계산·길찾기·내 계정 묻기·바뀜 표식)는 쓰기로 치지 않는다 — 모르는 POST 는 쓰기로 친다(덮는 것보다 한 번 더 받는 편이 안전).
      바뀜 표식(approval_live_mark, 2026-11-25)은 10초마다 읽는다 — 쓰기로 세면 그때마다 맡아 둔 조용한 받기(NAV_PEND)가 버려진다.
-     의견 칸에서 부를 사람 목록(approval_comment_people, 2026-11-26 묶음 D)도 읽기만 한다. */
+     의견 칸에서 부를 사람 목록(approval_comment_people, 2026-11-26 묶음 D)도 읽기만 한다.
+     관리자 보는 범위(driving_my_scope · driving_admin_scopes, 2026-12-03 scope1203)도 읽기만 한다 — 조용히 받기마다 범위를 다시 읽는다. */
   var WRITE_N = 0, WRITE_GEN = 0;
   /* 회원 탈퇴 상태(2026-12-02 계획 leave1201 Task 4 — 내 계정 「회원 탈퇴」 구역 · leaveAsk) — busy 묻는 중 · wait 0.6초 넘어 기다림 글이 보임 ·
      sending 탈퇴를 보내고 답을 기다림 · done 성공해서 쪽이 넘어가는 중 · seq 늦게 온 답 가르기 · app 앱 사용 날(확인 칸을 요구) · outLater 미뤄 둔 로그아웃 */
   var LEAVE = { busy: false, wait: false, sending: false, done: false, seq: 0, app: null, outLater: false };
-  var READ_POST = /^\/(rest\/v1\/rpc\/(expense_cycle_locked|card_cycle_locked|card_cycle_fp|approval_print_stats|approval_print_history|toll_accuracy_monthly|approval_live_mark|approval_comment_people)|functions\/v1\/(driving-verify|trip-geo))(\?|$)/;
+  var READ_POST = /^\/(rest\/v1\/rpc\/(expense_cycle_locked|card_cycle_locked|card_cycle_fp|approval_print_stats|approval_print_history|toll_accuracy_monthly|approval_live_mark|approval_comment_people|driving_my_scope|driving_admin_scopes)|functions\/v1\/(driving-verify|trip-geo))(\?|$)/;
   function isWrite(path, opt) {
     var m = String((opt && opt.method) || 'GET').toUpperCase(), p = String(path || '');
     if (m === 'GET' || m === 'HEAD' || READ_POST.test(p)) return false;
@@ -1136,14 +1137,17 @@
     }));
     var fresh = soft && STATIC_AT && Date.now() - STATIC_AT < CACHE_MS;
     var staticP = fresh ? Promise.resolve(null) : Promise.all(staticReqs(false));
+    // 관리자 보는 범위(2026-12-03 scope1203) — 공통 자료와 나란히. 3분 안 soft 이고 이미 읽었으면 그대로 · 못 읽어도 적재는 막지 않는다(scopeTake)
+    var scopeP = fresh && SCOPE && !SCOPE_ERR ? Promise.resolve(null) : scopeFetch();
 
-    Promise.all([tripsP, staticP, extP]).then(function (both) {
+    Promise.all([tripsP, staticP, extP, scopeP]).then(function (both) {
       // ★ 반드시 아무것도 대입하기 전에 버린다. 예전에는 아래 대입이 전부 끝난 뒤에
       //   가드가 있어서, 늦게 온 응답이 데이터는 덮어쓰고 다시 그리기만 건너뛰었다.
       //   그러면 머리띠는 8월분인데 숫자는 9월분인 화면이 된다(21일 마감에 서버가
       //   느려질 때 정확히 터지는 조건).
       if (seq !== LOAD_SEQ) return;
       var out = both[1];
+      scopeTake(both[3], false);
       ALL_TRIPS = both[0] || [];
       LOADED_ALL = wantAll;
       // fetchAll 은 41,000행에서 멈춘다. 닿았으면 잘렸다는 것을 숨기지 않는다.
@@ -3828,6 +3832,54 @@
         toast(endDot(j.message || '처리했어요'));
       }).catch(function () { if (btn) btn.disabled = false; toast('처리하지 못했어요. 잠시 후 다시 해 주세요.', true); });
   }
+  /* ── 권한 관리 「보는 범위」(2026-12-03 계획 scope1203 §4-2, Task 11) — 관리자 줄 권한 칸 둘째 줄에 그 관리자가 보는 범위.
+     서버 driving_admin_scopes()(전체 관리자에게만 관리자 전원 · 아니면 0줄)를 한 번 받고, 받으면 다시 그리지 않고 그 자리 글만 바꾼다(admScopePaint —
+     찾기 칸 한글 조합 · 표 스크롤 그대로). 받기 전 「…」 · 못 받음(옛 서버 404 · 오류 · 꼴 틀림 · 끊김) · 답에 없는 관리자 「—」.
+     ADMSC.who = 받은 관리자(같은 탭에서 다른 사람이 들어오면 버림) · sig = 받을 때 관리자 목록(지정 · 해제로 바뀌면 다시 받음) ·
+     rows = 아이디 → { mode, label } · undefined = 아직 · null = 못 받음 · fail · busy. */
+  var ADMSC = { who: '', sig: '', rows: undefined, fail: false, busy: false };
+  /** 관리자 목록 글 — 관리자 아이디(차례대로) | 권한 관리자 아이디. 바뀌면 다시 받는다. */
+  function admScopeSig(admins, mgrs) { return admins.slice().sort().join(',') + '|' + (mgrs || []).slice().sort().join(','); }
+  function admScopesLoad(sig) {
+    if (ADMSC.busy) return;
+    var who = myName();
+    if (ADMSC.who !== who) ADMSC = { who: who, sig: '', rows: undefined, fail: false, busy: false };
+    ADMSC.busy = true; ADMSC.sig = sig;
+    apiRetry('/rest/v1/rpc/driving_admin_scopes', { method: 'POST', body: '{}' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { return Array.isArray(j) ? j : null; }, function () { return null; })
+      .then(function (rows) {
+        if (ADMSC.who !== who) return;                   // 그새 다른 관리자 — 버린다
+        ADMSC.busy = false;
+        if (rows) {
+          var m = {};
+          rows.forEach(function (x) { if (x && typeof x.username === 'string' && typeof x.mode === 'string') m[x.username] = { mode: x.mode, label: typeof x.label === 'string' ? x.label : '' }; });
+          ADMSC.rows = m; ADMSC.fail = false;
+        } else { ADMSC.fail = true; if (ADMSC.rows === undefined) ADMSC.rows = null; }
+        admScopePaint();
+      });
+  }
+  /** 그 관리자 줄의 범위 글. role = mst(최고 관리자) · mgr(권한 관리자) · adm. 전체는 누가 왜 전체인지 괄호로(스위치 꺼짐이면 그냥 관리자도 「전체」). */
+  function admScopeText(u, role) {
+    if (ADMSC.who !== myName()) return '…';
+    var r = ADMSC.rows ? ADMSC.rows[u] : null;
+    if (!r) return ADMSC.busy || (ADMSC.rows === undefined && !ADMSC.fail) ? '…' : '—';
+    if (r.mode === 'all') return '전체' + (role === 'mst' ? '(최고 관리자)' : role === 'mgr' ? '(권한 관리자)' : '');
+    return r.label || (r.mode === 'self' ? '소속 없음' : '—');
+  }
+  /** 권한 칸 둘째 줄(관리자 줄만) — 글이 바뀌어도 칸 폭 · 줄 높이 그대로(CSS .pscope · td.pperm). */
+  function admScopeCell(u, role) {
+    var t = admScopeText(u, role);
+    return '<span class="pscope" data-psc="' + esc(u) + '" data-psr="' + role + '" title="보는 범위: ' + esc(t) + '">' + esc(t) + '</span>';
+  }
+  /** 받은 뒤 그 자리 글만 바꾼다(다시 그리지 않음). */
+  function admScopePaint() {
+    Array.prototype.forEach.call(document.querySelectorAll('#permT [data-psc]'), function (el) {
+      var t = admScopeText(el.getAttribute('data-psc'), el.getAttribute('data-psr'));
+      if (el.textContent !== t) el.textContent = t;
+      el.setAttribute('title', '보는 범위: ' + t);
+    });
+  }
   function viewPerm() {
     if (!LOADED) return head('권한 관리') + skeleton();
     var list = Object.keys(USERS).sort(function (a, b) {
@@ -3838,10 +3890,18 @@
     var admins = list.filter(function (u) { return USERS[u].is_admin; }).length;
     var MGRS = ACCT.managers || [], master = !!ACCT.is_master;
     var h = head('권한 관리', list.length + '명 · 관리자 ' + admins + '명 · 권한 관리자 ' + MGRS.length + '명');
+    // 관리자 줄 「보는 범위」(scope1203 Task 11) — 처음 · 관리자 목록이 바뀌면(지정 · 해제) 받는다. 받으면 그 자리 글만 바뀐다
+    var asig = admScopeSig(list.filter(function (u) { return USERS[u].is_admin || u === ACCT.master; }), MGRS);
+    if (!ADMSC.busy && (ADMSC.who !== myName() || ADMSC.sig !== asig)) admScopesLoad(asig);
     h += '<section class="sect"><div class="panel" style="padding:16px 20px;font-size:13px;' +
       'line-height:1.7;color:var(--ink-3)">' +
-      '<b style="color:var(--ink-2)">운행일지 관리자</b>는 전 직원의 운행, 정산, 증빙을 보고 ' +
-      '계기판을 고칠 수 있어요.<br>' +
+      // 단계 스위치가 켜졌으면(서버 driving_my_scope enforced) 관리자마다 보는 범위가 다르다 — 꺼짐이면 지금 글 그대로
+      (scopeNow().enforced
+        ? '<b style="color:var(--ink-2)">운행일지 관리자</b>는 조직도에서 자기 팀의 운행, 정산, 증빙을 보고 계기판을 고칠 수 있어요. ' +
+          '팀 칸이 빈 관리자는 사업부 전체를, 조직도에 없는 관리자는 자기 자료만 봐요. 최고 관리자와 권한 관리자는 전 직원을 봐요. ' +
+          '관리자마다 보는 범위는 권한 칸 아래에 있어요.<br>'
+        : '<b style="color:var(--ink-2)">운행일지 관리자</b>는 전 직원의 운행, 정산, 증빙을 보고 ' +
+          '계기판을 고칠 수 있어요.<br>') +
       '자리를 비운 사이 다른 사람이 권한을 주지 못하도록, 바꿀 때마다 <b>본인 비밀번호</b>를 ' +
       '한 번 더 확인해요.<br>' +
       '<b style="color:var(--ink-2)">권한 관리자</b>는 최고 관리자 계정이 지정해요. 이 화면에서 다른 직원을 관리자로 ' +
@@ -3890,9 +3950,11 @@
             var a = orgName(op), b = [op.team ? op.div : '', op.unit].filter(Boolean).join(' · ');
             return '<td class="orgc"><b data-pt="' + esc(a) + '">' + esc(a) + '</b>' + (b ? '<span data-pt="' + esc(b) + '">' + esc(b) + '</span>' : '') + '</td>';
           })() +
-          '<td>' + (u === ACCT.master ? '<span class="st bad">최고 관리자</span>'
+          // 관리자 줄은 둘째 줄에 보는 범위(scope1203 Task 11 — td.pperm · .pscope: 글이 바뀌어도 칸 폭 · 줄 높이 그대로)
+          '<td' + (roleOf(u) !== 'usr' ? ' class="pperm"' : '') + '>' + (u === ACCT.master ? '<span class="st bad">최고 관리자</span>'
             : MGRS.indexOf(u) >= 0 ? '<span class="st bad">권한 관리자</span>'
-            : x.is_admin ? '<span class="st bad">관리자</span>' : '<span class="dim">일반</span>') + '</td>' +
+            : x.is_admin ? '<span class="st bad">관리자</span>' : '<span class="dim">일반</span>') +
+            (roleOf(u) !== 'usr' ? admScopeCell(u, roleOf(u)) : '') + '</td>' +
           // 운전함 / 운전 안 함(개인경비·결재만) — 바꾸기는 줄 끝 「⋯」 메뉴에(2026-10-19 사용성 2차 #14).
           '<td style="white-space:nowrap">' + (x.uses_driving === false ? '<span class="st dim">운전 안 함</span>' : '<span class="st ok">운전함</span>') + '</td>' +
           '<td class="n ract" style="white-space:nowrap">' +
@@ -4704,9 +4766,17 @@
   function saveOrgF() { }
   var ORGP = { ref: null, users: null, people: null, map: {} };
   function orgPath(u) {
-    if (ORGP.ref !== ORG || ORGP.users !== USERS || ORGP.people !== PEOPLE) ORGP = { ref: ORG, users: USERS, people: PEOPLE, map: {} };
+    if (ORGP.ref !== ORG || ORGP.users !== USERS || ORGP.people !== PEOPLE || ORGP.s !== SCOPE) ORGP = { ref: ORG, users: USERS, people: PEOPLE, s: SCOPE, map: {} };
     if (ORGP.map[u]) return ORGP.map[u];
     var o = orgOf(u), p;
+    // 좁은 범위 관리자에게 조직도 줄이 둘 이상인 사람은 범위 안 줄의 자리로 묶는다(팀별 카드 · 보는 범위에 범위 밖 팀이 생기지 않게 — scope1203 Task 10).
+    //   범위 안 줄이 없으면 첫 줄 그대로 · 전체 · 못 읽음이면 지금 그대로(첫 줄)
+    if (o && !scopeWide()) {
+      for (var k = 0; k < ORG.length; k++) {
+        var ok = ORG[k];
+        if (ok.username === u && ok.active !== false && pathInScope({ div: ok.division || '', team: ok.team || '' })) { o = ok; break; }
+      }
+    }
     if (o) p = { div: o.division || '', team: o.team || '', unit: o.unit || '' };
     else {
       var d = String(personOf(u).dept || '').trim(), hit = null;
@@ -4735,9 +4805,139 @@
   function orgPathIn(p) {
     return (!ORGF.div || (ORGF.div === '-' ? !p.div : p.div === ORGF.div)) && (!ORGF.team || p.team === ORGF.team) && (!ORGF.unit || p.unit === ORGF.unit);
   }
+  //   결재 줄은 줄째 넘길 것 — 계정 아이디(a.username)로 넘기면 팀 관리자에게는 법인차 문서(법인차 계정은 범위 밖 · 제출자로 봄)가 빠진다
   function orgMatch(x) {
+    if (!(x && typeof x === 'object' ? scopeDoc(x) : inScope(x))) return false;   // 내 관리 범위 밖(결재자로 받은 남의 팀 문서 등)은 고른 범위와 상관없이 뺀다
     if (!orgFilterOn()) return true;
     return orgPathIn(xPath(x));
+  }
+
+  /* ══════════════════ 관리자 보는 범위 (2026-12-03 계획 scope1203 §4-1 · §4-3) ══════════════════
+     서버(driving_my_scope — 마이그레이션 20261205100000)가 정한 범위를 받아 관리 화면을 거른다. 자료는 서버가 이미 범위만 준다(RLS) —
+     여기서는 결재자로 받은 남의 팀 문서가 관리 화면에 섞이지 않게(orgMatch 첫 줄) · 보는 범위 고를 값 · 제목 · 빈 화면 글만 맞춘다.
+     mode: all(최고 · 권한 관리자 · 스위치 꺼짐 · 함수가 없는 옛 서버) · team · division · self(소속 없음 · 직원) ·
+           unknown(관리자인데 못 읽음 — 거르지 않는다 · 서버가 이미 거른 것만 오므로 새지 않는다 · 위에 한 줄).
+     범위 안 사람 = USERS(app_users 는 서버가 범위 안 + 본인만 준다 — 서버 목록과 같다) + 범위 안 조직도 줄에 이어진 아이디(탈퇴해 계정이 없는 사람의 옛 문서).
+     ★ 최고 관리자 아이디는 여기 적지 않는다 — 서버가 mode 로만 알려 준다. */
+  var SCOPE = null, SCOPE_ERR = false, SCOPE_M = null;
+  var SCOPE_MODES = ['all', 'team', 'division', 'self'];
+  var SCOPE_SAY = {
+    fail: '보는 범위를 불러오지 못했어요. 잠시 뒤 다시 해 볼게요',
+    none: '조직도에 소속이 없어서 내 자료만 보여요. 권한 관리자에게 조직도에 넣어 달라고 말해 주세요.',
+    team: '우리 팀은 이 기간에 올린 자료가 없어요.',
+    division: '우리 사업부는 이 기간에 올린 자료가 없어요.',
+    out: '내 관리 범위 밖이에요. 권한 관리자에게 부탁해 주세요.'
+  };
+  /** 서버 답 → { mode, label, divs: [사업부], teams: [[사업부, 팀]], enforced }. 꼴이 틀리면 null(못 읽음으로 친다). */
+  function scopeNorm(j) {
+    if (!j || typeof j !== 'object' || Array.isArray(j) || SCOPE_MODES.indexOf(j.mode) < 0) return null;
+    var s = function (v) { return typeof v === 'string' ? v.trim() : ''; };
+    return {
+      mode: j.mode, label: s(j.label),
+      divs: (Array.isArray(j.divs) ? j.divs : []).map(s).filter(Boolean),
+      teams: (Array.isArray(j.teams) ? j.teams : []).filter(function (x) { return Array.isArray(x) && s(x[1]); }).map(function (x) { return [s(x[0]), s(x[1])]; }),
+      enforced: j.enforced === true
+    };
+  }
+  /** 지금 범위 — 받기 전(null)은 unknown(거르지 않는다 · 자료도 아직 없다). */
+  function scopeNow() { return SCOPE || { mode: 'unknown', label: '', divs: [], teams: [], enforced: false }; }
+  /** 거르지 않는 범위인가 — 전체(all) · 못 읽음(unknown). */
+  function scopeWide() { var m = scopeNow().mode; return m === 'all' || m === 'unknown'; }
+  function scopeKey(s) { return s ? s.mode + '|' + JSON.stringify(s.divs) + '|' + JSON.stringify(s.teams) : ''; }
+  /** 그 자리(사업부 · 팀)가 범위 안인가 — 서버 driving_scope_org_ids_of 와 같은 규칙(사업부 전체 · 또는 (사업부, 팀)). */
+  function pathInScope(p) {
+    if (scopeWide()) return true;
+    var s = scopeNow(), d = (p && p.div) || '', tm = (p && p.team) || '';
+    if (!d) return false;
+    if (s.divs.indexOf(d) >= 0) return true;
+    return !!tm && s.teams.some(function (x) { return x[0] === d && x[1] === tm; });
+  }
+  /** 범위 안 조직도 줄 번호 · 그 줄에 이어진 아이디 — ORG · SCOPE 가 바뀔 때만 다시 센다(행마다 부르는 orgMatch 가 빠르게). */
+  function scopeMemo() {
+    if (SCOPE_M && SCOPE_M.org === ORG && SCOPE_M.s === SCOPE) return SCOPE_M;
+    var ids = Object.create(null), us = Object.create(null);
+    ORG.forEach(function (o) {
+      if (!o || !pathInScope({ div: o.division || '', team: o.team || '' })) return;
+      ids[o.id] = 1; if (o.username) us[o.username] = 1;
+    });
+    return (SCOPE_M = { org: ORG, s: SCOPE, ids: ids, users: us });
+  }
+  /** 그 사람(아이디)이 내 관리 범위 안인가. 전체 · 못 읽음이면 늘 참. */
+  function inScope(u) {
+    if (scopeWide()) return true;
+    if (typeof u !== 'string' || !u) return false;
+    return Object.prototype.hasOwnProperty.call(USERS, u) || !!scopeMemo().users[u];
+  }
+  /** 그 문서(결재 줄)가 내 관리 범위 안인가 — 상신자가 범위 안이거나 법인차 문서의 제출자 조직도 줄이 범위 안. 결재자(steps)로 받은 것은 세지 않는다. */
+  function scopeDoc(a) {
+    if (scopeWide()) return true;
+    if (!a || typeof a !== 'object') return false;
+    if (inScope(a.username)) return true;
+    var f = window.Filer ? window.Filer.of(a) : null;
+    return !!(f && scopeMemo().ids[f.org_id]);
+  }
+  /** 범위 읽기 — 늘 { v: 범위 } 또는 { fail: true }(멈춤 AbortError 만 던진다). 직원은 부르지 않는다(서버도 self).
+   *  함수가 없는 옛 서버(PGRST202 · 42883)면 전체 — 서버도 범위로 거르지 않는다(서버 admin-scope.ts 와 같은 판정). 코드 없는 404 · 401 · 403 · 5xx · 꼴 틀림 = 못 읽음. */
+  function scopeFetch(sg) {
+    if (!(ME && ME.is_admin)) return Promise.resolve({ v: { mode: 'self', label: '', divs: [], teams: [], enforced: false } });
+    var o = { method: 'POST', body: '{}' }, bad = function () { return { fail: true }; };
+    if (sg) o.signal = sg;
+    return apiRetry('/rest/v1/rpc/driving_my_scope', o).then(function (r) {
+      if (r.ok) return r.json().then(function (j) { var v = scopeNorm(j); return v ? { v: v } : { fail: true }; }, bad);
+      if (r.status !== 404) return { fail: true };
+      return r.json().then(function (j) {
+        return j && (j.code === 'PGRST202' || j.code === '42883') ? { v: { mode: 'all', label: '전체', divs: [], teams: [], enforced: false } } : { fail: true };
+      }, bad);
+    }, function (e) { if (e && e.name === 'AbortError') throw e; return { fail: true }; });
+  }
+  /** 받은 범위를 넣는다. res null = 받지 않음(그대로).
+   *  적재(quiet 거짓) — 못 읽으면 관리자는 unknown + 위 한 줄(SCOPE_ERR) · 직원은 self.
+   *  조용히 받기(quiet) — 못 읽으면 받아 둔 범위 그대로 · 같으면 넣지 않는다 · 바뀌었거나 못 읽던 것이 읽혔으면 true(부르는 쪽이 자료 전체를 다시 받는다 — 그 사이 서버가 주는 자료도 바뀌었다).
+   *  범위가 바뀌면 고른 범위(ORGF)를 비운다(새 범위 밖 값이 남지 않게). */
+  function scopeTake(res, quiet) {
+    if (!res) return false;
+    if (res.fail) {
+      if (!quiet) { SCOPE = { mode: ME && ME.is_admin ? 'unknown' : 'self', label: '', divs: [], teams: [], enforced: false }; SCOPE_ERR = !!(ME && ME.is_admin); }
+      return false;
+    }
+    var ch = SCOPE_ERR || scopeKey(SCOPE) !== scopeKey(res.v);
+    if (!ch && SCOPE) return false;
+    if (ch && SCOPE) ORGF = { div: '', team: '', unit: '' };
+    SCOPE = res.v; SCOPE_ERR = false;
+    return !!quiet && ch;
+  }
+  /** 관리 화면 빈 자리 글 — 소속 없는 관리자 · 범위 안에 자료 없음(우리 팀 · 우리 사업부). 전체 관리자 · 못 읽음 · 직원이면 ''(화면 글 그대로). */
+  function scopeEmpty() {
+    if (!(ME && ME.is_admin)) return '';
+    var m = scopeNow().mode;
+    return m === 'self' ? SCOPE_SAY.none : m === 'team' || m === 'division' ? SCOPE_SAY[m] : '';
+  }
+  /** 범위를 못 읽었을 때 관리 화면 위 한 줄(그 밖에는 ''). */
+  function scopeNote() {
+    if (!(ME && ME.is_admin && isAll())) return '';
+    if (SCOPE_ERR) return '<div class="hpnote warn scnote" role="status">' + ic('alert', 15) + '<span>' + esc(SCOPE_SAY.fail) + '</span></div>';
+    // 소속 없는 관리자(범위 = 본인만) — 관리 화면 위에 까닭과 할 일 한 줄(Task 10 · 범위가 바뀔 때만 생기거나 없어진다)
+    return scopeNow().mode === 'self' ? '<div class="hpnote scnote" role="status">' + ic('users', 15) + '<span>' + esc(SCOPE_SAY.none) + '</span></div>' : '';
+  }
+  /* ── 관리 화면 훑기(2026-12-03 scope1203 Task 10) — 화면이 함께 쓰는 작은 판정 · 글 ── */
+  /** 좁은 범위 관리자인가 — 팀 · 사업부 · 소속 없음. 전체(스위치 꺼짐 · 옛 서버 포함) · 못 읽음 · 받기 전 · 직원은 거짓. */
+  function scopeNarrow() {
+    var m = scopeNow().mode;
+    return !!(ME && ME.is_admin) && (m === 'team' || m === 'division' || m === 'self');
+  }
+  /** 회사 설정(안전교육 영상 · 유류단가 · 앱 설정 …) 쓰기 단추를 보일까 — 조정자 결정 §11-2: 최고 · 권한 관리자만(서버 A).
+   *  스위치 꺼짐이면 서버가 모든 관리자를 all 로 알려 줘 지금과 같다. 못 읽음이면 보인다(서버가 다시 본다). */
+  function canCompany() { return !!(ME && ME.is_admin) && !scopeNarrow(); }
+  /** 관리 화면 글의 「누구」(뒤에 한 칸) — 전체 관리자 「전체 직원 」 · 팀 · 사업부 관리자 「그 이름 」 · 소속 없음 · 못 읽음 · 받기 전 ''(「전체」 글은 전체 관리자에게만). */
+  function scopeWho() {
+    var s = scopeNow();
+    if (s.mode === 'all') return '전체 직원 ';
+    return (s.mode === 'team' || s.mode === 'division') && s.label ? esc(s.label) + ' ' : '';
+  }
+  /** 관리 화면 빈 자리 — 고른 범위 없이 팀 · 사업부 범위가 비었으면 「우리 팀은 이 기간에 올린 자료가 없어요.」, 아니면 원래 글(소속 없음은 위 한 줄이 말한다). */
+  function scopeBlank(title, desc, icon) {
+    var m = scopeNow().mode, s = isAll() && !orgFilterOn() && (m === 'team' || m === 'division') ? scopeEmpty() : '';
+    return s ? blank(s, null, icon) : blank(title, desc, icon);
   }
   /** 조직도 순서(사업부·팀이 처음 나오는 줄). 조직도에 없는 소속은 뒤로. */
   function orgRank(p) {
@@ -4787,15 +4987,28 @@
     var xu = EXT.orgUsers ? EXT.orgUsers(VIEW) : null;
     if (xu) xu.list.forEach(function (u) { seen[u] = 1; });
     else ALL_TRIPS.forEach(function (t) { if (t.start_time >= r.lo && t.start_time < r.hi) seen[t.username] = 1; });
-    var us = Object.keys(seen);
+    // 내 관리 범위 안 사람만(2026-12-03 scope1203 — 전체 관리자 · 못 읽음이면 지금 그대로)
+    var us = Object.keys(seen).filter(inScope), S = scopeNow(), wide = scopeWide(), full = S.mode === 'all';
     // 사람마다 자리 하나 + 결재 완료 문서 화면이면 그 기간 결재 줄의 제출자 자리(법인차 문서 — 제출자마다 한 번, 2026-12-01 설계 §7-17).
     //   확장 화면은 모듈이 paths 로(orgUsers), 운행일지 결재 완료 문서는 여기서. 제출자 문서가 없으면 더하는 것이 없다(지금과 같다)
-    var ps = us.map(orgPath).concat(xu ? (xu.paths || []) : VIEW === 'a_final' ? ownerPaths(APPR.filter(function (a) { return a.cycle === CYCKEY(); })) : []);
-    var cnt = function (f) { var c = {}; ps.forEach(function (p) { if (f(p)) { var v = f(p); c[v] = (c[v] || 0) + 1; } }); return c; };
+    //   결재자로 받은 남의 팀 문서(scopeDoc 거짓) · 범위 밖 제출자 자리는 넣지 않는다
+    var ps = us.map(orgPath).concat(xu ? (xu.paths || []).filter(pathInScope) : VIEW === 'a_final' ? ownerPaths(APPR.filter(function (a) { return a.cycle === CYCKEY() && scopeDoc(a); })) : []);
+    // 고를 값은 범위 안 자리에서만 — 범위 안 사람이 첫 조직도 줄을 다른 팀에 가졌어도(두 줄 직원) 그 팀은 고를 값에 안 나온다(사람 수 ps 에는 든다)
+    var po = wide ? ps : ps.filter(pathInScope);
+    var cnt = function (f) { var c = {}; po.forEach(function (p) { if (f(p)) { var v = f(p); c[v] = (c[v] || 0) + 1; } }); return c; };
     var divs = cnt(function (p) { return p.div || '-'; });
     var inDiv = function (p) { return !ORGF.div || (ORGF.div === '-' ? !p.div : p.div === ORGF.div); };
     var teams = cnt(function (p) { return inDiv(p) ? p.team : ''; });
     var units = cnt(function (p) { return inDiv(p) && (!ORGF.team || p.team === ORGF.team) ? p.unit : ''; });
+    // 잠금 — 범위가 한 사업부면 사업부 칸 · 한 팀 관리자면 팀 칸도 고를 수 없는 글 칸(고르는 칸과 같은 높이 · 폭 — CSS .olk). ORGF 는 비운 채 = 「내 범위 전체」
+    var sd = wide ? [] : S.divs.concat(S.teams.map(function (x) { return x[0]; })).filter(function (d, i, a) { return d && a.indexOf(d) === i; });
+    var lockDiv = sd.length === 1 ? sd[0] : '', lockTeam = !wide && S.mode === 'team' && S.teams.length === 1 ? S.teams[0][1] : '';
+    var dOn = ORGF.div || lockDiv;
+    // 첫 값(고르지 않음) 글 — 「전체」는 전체 관리자에게만. 그 밖에는 「내 범위 전체」 · 사업부 안이면 「사업부 전체」 · 팀 관리자는 「내 팀 전체」 · 팀을 정했으면 「팀 전체」
+    var f0 = full ? ['전체', '전체', '전체'] : ['내 범위 전체',
+      dOn && S.divs.indexOf(dOn) >= 0 ? '사업부 전체' : S.mode === 'team' || (S.mode === 'division' && dOn) ? '내 팀 전체' : '내 범위 전체',
+      ORGF.team || lockTeam ? '팀 전체' : '내 범위 전체'];
+    var lock = function (id, v) { return '<span class="olk" id="' + id + '" title="' + esc(v) + '">' + esc(v) + '</span>'; };
     var opt = function (obj, cur, all) {
       if (cur && obj[cur] == null) obj[cur] = 0;
       var ks = Object.keys(obj).sort(function (a, b) { return a.localeCompare(b, 'ko'); });
@@ -4806,11 +5019,13 @@
     var shown = orgFilterOn() ? ps.filter(orgPathIn).length : ps.length;
     return '<div class="orgbar' + (orgFilterOn() ? ' on' : '') + '" role="group" aria-label="보는 범위">' +
       '<span class="obl">' + ic('users', 14) + '보는 범위</span>' +
-      '<label class="osel"><span>사업부</span><select id="ofDiv">' + opt(divs, ORGF.div, '전체') + '</select></label>' +
+      (lockDiv ? '<span class="osel"><span>사업부</span>' + lock('ofDivLk', lockDiv) + '</span>'
+        : '<label class="osel"><span>사업부</span><select id="ofDiv">' + opt(divs, ORGF.div, f0[0]) + '</select></label>') +
       '<span class="oarr" aria-hidden="true">›</span>' +
-      '<label class="osel"><span>팀</span><select id="ofTeam"' + (Object.keys(teams).length ? '' : ' disabled') + '>' + opt(teams, ORGF.team, '전체') + '</select></label>' +
+      (lockTeam ? '<span class="osel"><span>팀</span>' + lock('ofTeamLk', lockTeam) + '</span>'
+        : '<label class="osel"><span>팀</span><select id="ofTeam"' + (Object.keys(teams).length ? '' : ' disabled') + '>' + opt(teams, ORGF.team, f0[1]) + '</select></label>') +
       '<span class="oarr" aria-hidden="true">›</span>' +
-      '<label class="osel"><span>파트·센터</span><select id="ofUnit"' + (Object.keys(units).length ? '' : ' disabled') + '>' + opt(units, ORGF.unit, '전체') + '</select></label>' +
+      '<label class="osel"><span>파트·센터</span><select id="ofUnit"' + (Object.keys(units).length ? '' : ' disabled') + '>' + opt(units, ORGF.unit, f0[2]) + '</select></label>' +
       '<span class="ocnt">' + (xu ? esc(xu.label) : '운행한 사람') + ' <b>' + n0(shown) + '</b>' + (orgFilterOn() ? ' / ' + n0(ps.length) : '') + '명</span>' +
       (orgFilterOn() ? '<button class="btn sm" id="ofClear">' + ic('close', 12) + '범위 초기화</button>' : '') +
       '</div>';
@@ -7276,8 +7491,9 @@
     var hit = TRIP_CACHE[P.tck], tmemo = hit && hit.rows === ALL_TRIPS && hit.pages ? hit.pages : null;
     var coreP = !P.core ? Promise.resolve(null) : Promise.all([
       fetchAllSig(tripsUrl(wantAll, r), { signal: sg, memo: tmemo }),
-      Promise.all(staticReqs(true, { signal: sg, noAppr: noAppr }))
-    ]).then(function (x) { return { trips: x[0], out: x[1] }; }, function (e) { return { fail: e }; });
+      Promise.all(staticReqs(true, { signal: sg, noAppr: noAppr })),
+      scopeFetch(sg)                                                      // 보는 범위도 다시 읽는다(못 읽으면 받아 둔 범위 그대로 — 공통 자료를 막지 않는다)
+    ]).then(function (x) { return { trips: x[0], out: x[1], scope: x[2] }; }, function (e) { return { fail: e }; });
     // 모듈(개인경비·법인카드) — 받는 동안 자기 상태를 건드리지 않고 { busy, commit } 을 돌려준다
     var modP = Promise.all(P.mods.map(function (m) {
       try {
@@ -7309,6 +7525,9 @@
    *  받은 글이 넣어 둔 것과 같은 조각은 그대로 둔다(fetchAllSig same) — JSON 으로 견주지 않는다(N3). 넣은 뒤 저절로 하는 일은 없다(N7). */
   function navCommit(P) {
     var ch = false, rulesNew = false, cmtCh = false;
+    // 보는 범위가 바뀌었다(조직도 · 권한 · 단계 스위치, 2026-12-03 scope1203) — 받아 온 자료도 옛 범위일 수 있어 넣지 않고 전부 다시 받는다.
+    //   여기 오는 것은 쓰는 중 · 창이 열린 중이 아닐 때뿐이다(navKick 의 navHold) — 열린 창을 닫지 않고 다음 화면 이동 때 적용된다
+    if (P.coreData && scopeTake(P.coreData.scope, true)) { loadAll(); return; }
     if (P.coreData) {
       var T = P.coreData.trips;
       // 「같은 글」은 출발 때 운행 목록(= 지금 목록 — 목록을 바꾸는 적재는 위에서 걸렀다)과 같다는 뜻
@@ -9884,7 +10103,8 @@
       var r = cycleRange(c), key = cycKey(c);
       var list = TRIPS.filter(function (t) { var s = Number(t.start_time); return s >= r.lo && s < r.hi; });
       var T = totals(list, { range: r, who: all ? null : mine, allUsers: all });
-      var ap = APPR.filter(function (a) { return a.cycle === key && (all || a.username === mine); });
+      // 관리자 결재 숫자는 orgMatch 로 — 결재자로 받은 남의 팀 문서 · 고른 범위 밖 문서는 세지 않는다(scope1203 Task 10 · 운행 합계는 applyScope 가 이미 그 범위)
+      var ap = APPR.filter(function (a) { return a.cycle === key && (all ? orgMatch(a) : a.username === mine); });
       return { c: c, key: key, T: T, ap: ap };
     });
     var sum = { n: 0, km: 0, fuel: 0, toll: 0, park: 0, cost: 0, unk: 0 };
@@ -9894,10 +10114,10 @@
     var maxCost = rows.reduce(function (m, x) { return Math.max(m, x.T.cost); }, 0);
     var withData = rows.filter(function (x) { return x.T.n || x.T.cost; }).length;
 
-    var h = head(all ? '전체 기간 요약' : '기간 요약',
+    var h = head(all ? scopeTitle('기간 요약') : '기간 요약',
       esc(viewName()) + ' · ' + esc(viewSpan()) + ' · <b>조회 전용</b>');
     h += '<div class="hero fade"><div class="eyebrow"><span class="dot"></span>' + n0(rows.length) + '개 기간 합계' +
-      (all ? ' · 전 직원' : '') + '</div>' +
+      (all && scopeWho() ? ' · ' + scopeWho().trim() : '') + '</div>' +
       '<p class="verdict">업무용 비용 <em>' + won(sum.cost) + '</em></p><div class="facts">' +
       fact('운행', n0(sum.n) + '<small>건</small>', km(sum.km) + 'km') +
       fact('유류비', won(sum.fuel), '거리 × 분기·지역 단가') +
@@ -10008,7 +10228,7 @@
     // 본인 마감 화면의 제목 줄은 homeA 가 그린다(오른쪽에 지금 단계 단추 — 2026-10-20 디자인 v2). 여기서는 그 위·아래 띠만 모은다.
     var h = !isAll() ? '' : head('현황',
       orgFilterOn() ? esc(orgScopeName()) + ' ' + Object.keys(USERS).filter(function (u) { return USERS[u].uses_driving !== false && orgMatch(u); }).length + '명'
-        : '전체 직원 ' + Object.keys(USERS).filter(function (u) { return USERS[u].uses_driving !== false; }).length + '명');
+        : scopeWho() + Object.keys(USERS).filter(function (u) { return USERS[u].uses_driving !== false; }).length + '명');
 
     // 공지 띠 「통행료·주차비 영수증 필수」(2026-10-15 2차 — 닫으면 이 브라우저에 기억)
     // 반려된 기간이면 반려 사유가 맨 위(공지·계기판 안내보다 먼저, 2026-10-16 3차) — 「내역 없음」 효력이면 「다시 상신하세요」 없이(2026-11-02)
@@ -10775,7 +10995,7 @@
       job.users = ready.map(function (x) { return x.u; });
       var stName = { none: '상신 전', withdrawn: '상신 전(회수됨)', rejected: '반려' };
       // nomail — 회사 메일이 없어도 앱 알림은 간다(알림 3판 2026-12-02 · 서버 notifyRoute) — 까닭 이름에 그것을 적는다
-      var why = { today: '오늘 이미 보냄', nomail: '회사 메일 없음(앱 알림만)', left: '조직도에 없음', submitted: '이미 상신', nodata: '이 기간 자료 없음', error: '확인하지 못함', limit: '시간당 상한' };
+      var why = { today: '오늘 이미 보냄', nomail: '회사 메일 없음(앱 알림만)', left: '조직도에 없음', submitted: '이미 상신', nodata: '이 기간 자료 없음', error: '확인하지 못함', limit: '시간당 상한', scope: '내 관리 범위 밖', optout: '결재 차례 알림만 받음' };
       var whoOf = function (u) { var o = orgPath(u); return [orgName(o), o.unit].filter(Boolean).join(' · '); };
       var groups = {};
       skip.forEach(function (x) { (groups[x.r] = groups[x.r] || []).push(nameOf(x.u)); });
@@ -11003,7 +11223,8 @@
     });
     var r = cycleRange(CYC), now = Date.now(), closed = now >= r.hi;
     var drivers = Object.keys(USERS).filter(function (u) { return USERS[u].uses_driving !== false && orgMatch(u); }).length;
-    var h = head('현황', (orgFilterOn() ? esc(orgScopeName()) + ' ' : '전체 직원 ') + n0(drivers) + '명 · 이 기간 운행한 사람 ' + n0(rows.length) + '명');
+    // 「전체 직원」은 전체 관리자만 — 팀 · 사업부 관리자는 그 이름(scopeWho, scope1203 Task 10)
+    var h = head('현황', (orgFilterOn() ? esc(orgScopeName()) + ' ' : scopeWho()) + n0(drivers) + '명 · 이 기간 운행한 사람 ' + n0(rows.length) + '명');
 
     // ── 맨 위(2026-10-20 D2 시안 P_Status): 상신 현황 쌓은 막대 → 챙길 사람(팀즈 알림) · 팀별 결재 완료 ──
     //   예전 큰 제목(「결재 완료 N명 · 결재 중 · 반려 · 미상신」)과 두 색 막대는 「상신 현황」으로 옮겼다(같은 네 갈래 · 회수는 미상신).
@@ -11056,7 +11277,7 @@
   }
   /** 현황 표 — 소속별로 묶고(팀 합계), 사람마다 상신 상태 · 검증 · 금액 · 인쇄. */
   function statusTable(rows, V) {
-    if (!rows.length) return blank('집계할 운행이 없어요.', null, 'users');
+    if (!rows.length) return scopeBlank('집계할 운행이 없어요.', null, 'users');
     // 2026-10-16 3차: 1280 폭에서 표(1068px)가 칸(954px)을 넘었다 — 운행·거리를 한 칸으로, 「통행료 미확정」은 「미확정」, 단추 칸은 줄을 바꿀 수 있게.
     var cols = 11;
     var stCell = function (x) {
@@ -11292,7 +11513,7 @@
       if (FILT.q) on.push('‘' + FILT.q + '’ 검색');
       if (FILT.chip && FILT.chip !== 'all') on.push('점검 항목');
       var allN = TRIPS.length;                 // 아무 조건 없이 이 기간(보는 범위)의 운행
-      if (!allN) return blank('이 기간에 운행 기록이 없어요.', null, 'list');
+      if (!allN) return (isAll() ? scopeBlank : blank)('이 기간에 운행 기록이 없어요.', null, 'list');
       var clr = function (label) { return '<button class="btn sm" id="btnClearFilt">' + esc(label) + '</button>'; };
       if (on.length) {
         return blankAct(on.join(' · ') + ' 조건에 맞는 운행이 없어요.', '조건을 풀면 이 기간 운행 ' + n0(allN) + '건을 모두 볼 수 있어요.', 'list', clr('전체 보기'));
@@ -13966,7 +14187,8 @@ window.EduGuard = {
       (o[2] || []).forEach(function (t) { (by[t.username] = by[t.username] || []).push(t); });
       (o[1] || []).forEach(function (u) {
         var un = u.username;
-        if (!un || have[un]) return;
+        // 내 관리 범위 안 사람만(서버 edu_targets 넣기도 범위 밖은 42501 — 한 사람 때문에 묶음 전체가 거절되지 않게, scope1203 Task 10)
+        if (!un || have[un] || !inScope(un)) return;
         var a = eduAverageOf(by[un] || []);
         if (eduIsTarget(a.avg, a.n)) rows.push({ month: month, username: un, avg_score: a.avg, trip_count: a.n });
       });
@@ -15246,7 +15468,7 @@ window.EduGuard = {
   function taccErr(status, j) {
     var code = j && typeof j.message === 'string' ? j.message : '', pg = j && j.code;
     if (status === 401) return '로그인이 만료됐어요. 다시 로그인해 주세요.';
-    if (code === 'NOT_ALLOWED' || status === 403) return '통행료 정확도를 볼 권한이 없어요. 운행일지 관리자만 볼 수 있어요.';
+    if (code === 'NOT_ALLOWED' || status === 403) return '통행료 정확도를 볼 권한이 없어요. 최고 관리자와 권한 관리자만 볼 수 있어요.';
     if (status === 404 || pg === 'PGRST202') return '서버에 아직 통행료 정확도가 없어요. 서버 준비가 끝난 뒤 다시 열어 주세요.';
     return '통행료 정확도를 불러오지 못했어요.';
   }
@@ -15284,6 +15506,11 @@ window.EduGuard = {
   function viewTollAcc() {
     // 제목 아래 줄은 불러오는 중·오류·자료 모두 같은 글(달 수는 「달마다」 머리에)
     var top = head('통행료 정확도', '하이패스 이용내역과 견준 결과');
+    // 회사 전체 숫자 — 좁은 범위 관리자는 서버를 부르지 않고 안내만(조정자 결정 §11-4 · 서버 toll_accuracy_monthly 도 NOT_ALLOWED · 메뉴도 감춤)
+    if (scopeNarrow()) {
+      return top + '<section class="sect"><div class="panel" style="padding:34px 24px;text-align:center">' +
+        '<div style="font-weight:700;margin-bottom:6px" role="status">통행료 정확도는 회사 전체 숫자라 최고 관리자와 권한 관리자만 볼 수 있어요.</div></div></section>';
+    }
     if (TACC_ST.rows === undefined) {
       if (!TACC_ST.busy) taccLoad();
       return top + skeleton();
@@ -15343,9 +15570,14 @@ window.EduGuard = {
     return h + (EDU_ADM.tab === 'status' ? eduAdmStatus() : eduAdmVideos());
   }
   function eduAdmVideos() {
-    var add = '<button class="btn pri sm" data-eduadd>＋ 영상 등록</button>';
-    if (!EDUV.length) return sect('영상', '0편', add, blank('등록된 교육 영상이 없어요.', '회차마다 유튜브 영상을 등록해 주세요.', 'play'));
-    return sect('영상', EDUV.length + '편', add, '<div class="panel"><div class="scroll" data-rows><table id="eduVT"><thead><tr>' +
+    // 영상 등록 · 수정 · 삭제는 회사 설정 쓰기 — 최고 · 권한 관리자만(조정자 결정 §11-2 · 서버 edu_videos 쓰기도 A). 좁은 범위면 단추 자리만 남긴다
+    //   (보이지 않는 같은 단추 — 머리 줄 · 표 줄 높이 그대로, scope1203 Task 10)
+    var can = canCompany();
+    var ghost = function (cls, t) { return '<span class="btn ' + cls + '" style="visibility:hidden" aria-hidden="true">' + t + '</span>'; };
+    var add = can ? '<button class="btn pri sm" data-eduadd>＋ 영상 등록</button>' : ghost('pri sm', '＋ 영상 등록');
+    if (!EDUV.length) return sect('영상', '0편', add, blank('등록된 교육 영상이 없어요.', can ? '회차마다 유튜브 영상을 등록해 주세요.' : '권한 관리자가 영상을 등록하면 여기에 보여요.', 'play'));
+    return (can ? '' : '<div class="anote">영상 등록 · 수정은 최고 관리자와 권한 관리자만 할 수 있어요. 시청 현황은 그대로 볼 수 있어요.</div>') +
+      sect('영상', EDUV.length + '편', add, '<div class="panel"><div class="scroll" data-rows><table id="eduVT"><thead><tr>' +
       '<th>회차</th><th>제목</th><th class="n"></th></tr></thead><tbody>' +
       EDUV.map(function (v) {
         return '<tr data-eduvrow="' + esc(v.id) + '"><td class="dim" style="white-space:nowrap">' + esc(v.month) + ' 회차' +
@@ -15353,8 +15585,8 @@ window.EduGuard = {
           '<td><span class="lead">' + esc(v.title) + '</span>' +
           '<div class="dim" style="font-size:12px;word-break:break-all">youtube.com/watch?v=' + esc(v.youtube_id) + '</div>' +
           (v.description ? '<div class="dim" style="font-size:12px">' + esc(v.description) + '</div>' : '') + '</td>' +
-          '<td class="n" style="white-space:nowrap"><button class="btn sm" data-eduedit="' + esc(v.id) + '">수정</button> ' +
-          '<button class="btn sm" data-edudel="' + esc(v.id) + '" style="color:var(--red)">삭제</button></td></tr>';
+          '<td class="n" style="white-space:nowrap">' + (can ? '<button class="btn sm" data-eduedit="' + esc(v.id) + '">수정</button> ' +
+          '<button class="btn sm" data-edudel="' + esc(v.id) + '" style="color:var(--red)">삭제</button>' : ghost('sm', '수정') + ' ' + ghost('sm', '삭제')) + '</td></tr>';
       }).join('') + '</tbody></table></div></div>');
   }
   /** 영상 등록·수정 창. v 가 없으면 등록(대상 회차 기본 = 이번 회차). 앱 VideoFormDialog 와 같은 칸·같은 검사. */
@@ -15465,7 +15697,8 @@ window.EduGuard = {
       return '<option value="' + esc(m) + '"' + (m === sel ? ' selected' : '') + '>' + esc(m) + ' 회차</option>';
     }).join('') + '</select></label>';
     var note = !vids.length
-      ? '<div class="eduwarn" role="alert">⚠ 이 회차에 등록된 영상이 없어요. ‘영상 관리’에서 ' + esc(sel) + ' 회차 영상을 등록해 주세요.</div>'
+      ? '<div class="eduwarn" role="alert">⚠ 이 회차에 등록된 영상이 없어요. ' + (canCompany() ? '‘영상 관리’에서 ' + esc(sel) + ' 회차 영상을 등록해 주세요.'
+        : '권한 관리자에게 ' + esc(sel) + ' 회차 영상 등록을 부탁해 주세요.') + '</div>'
       : '<div class="dim" style="font-size:12px;margin-bottom:12px">영상 ' + vids.length + '개 · 직전 평가기간(21~20일) 평균 ' + EDU_THRESHOLD + '점 미만 대상</div>';
     var h = '<div class="bar">' + pick + '</div>' + note;
     var clean = st.length > 0 && vids.length > 0 && !left;
@@ -16913,7 +17146,15 @@ window.EduGuard = {
   /** 지금 화면이 전사 범위인가. 화면 안에서 '이름 칸을 보일까' 같은 판단에 쓴다. */
   function isAll() { return ADMIN_VIEWS.indexOf(VIEW) >= 0; }
   /** 같은 화면을 개인/전사로 쓰므로 제목으로 범위를 드러낸다. */
-  function scopeTitle(t) { return isAll() ? '전체 ' + t : t; }
+  //   관리 화면 제목은 보는 범위로(2026-12-03 scope1203) — 전체 관리자 「전체 ○○」 · 팀 · 사업부 관리자 「그 이름 ○○」 · 소속 없음 「내 ○○」 ·
+  //   받기 전 · 못 읽음은 그냥 「○○」(「전체」 글은 전체 관리자에게만)
+  function scopeTitle(t) {
+    if (!isAll()) return t;
+    var s = scopeNow();
+    if (s.mode === 'all') return '전체 ' + t;
+    if ((s.mode === 'team' || s.mode === 'division') && s.label) return s.label + ' ' + t;
+    return s.mode === 'self' ? '내 ' + t : t;
+  }
   /** 지금 화면 범위에 맞게 TRIPS·EVID 를 채운다. */
   function applyScope() {
     if (isAll()) {
@@ -16957,6 +17198,13 @@ window.EduGuard = {
       var at = oj >= 0 ? oj + 6 : 0;
       if (html.indexOf('<nav class="vtabs"', at) === at) at = html.indexOf('</nav>', at) + 6;   // 탭 줄 바로 아래
       html = html.slice(0, at) + orgBarHtml() + html.slice(at);
+    }
+    // 보는 범위를 못 읽었으면(관리 화면만) 머리 · 탭 줄 바로 아래(보는 범위 줄 위)에 한 줄(2026-12-03 scope1203)
+    var sno = scopeNote();
+    if (sno) {
+      var si = html.indexOf('<div class="phead">'), sj = si >= 0 ? html.indexOf('</div>', si) : -1, sat = sj >= 0 ? sj + 6 : 0;
+      if (html.indexOf('<nav class="vtabs"', sat) === sat) sat = html.indexOf('</nav>', sat) + 6;
+      html = html.slice(0, sat) + sno + html.slice(sat);
     }
     var sn = STEP_OF[VIEW];
     // 하이패스 대조·직접 채우기는 영수증 › 통행료 차례 안의 화면이다 — 맨 아래는 「통행료로 돌아가기」 하나(2026-10-14 사용자).
@@ -17163,6 +17411,8 @@ window.EduGuard = {
     // 운전 안 하는 사람은 결재함·개인경비·내 계정만 — 다른 화면 주소로 와도 그리로 돌린다.
     var nd = noDriving();
     document.body.classList.toggle('nodrv', nd);
+    // 좁은 범위 관리자(팀 · 사업부 · 소속 없음) — 회사 전체 숫자 메뉴(a.sfull — 통행료 정확도)를 감춘다(scope1203 Task 10 · 서버도 막음)
+    document.body.classList.toggle('scope-narrow', scopeNarrow());
     if (nd && NODRV_VIEWS.indexOf(VIEW) < 0) {
       VIEW = ndLanding(); ND_AUTO = !LOADED;
       // 운행일지 화면에서 개인경비로 돌린 것이다 — 기간도 개인경비의 이번 기간으로(20일에 지난 기간에 떨어지지 않게, 2026-10-08).
@@ -19548,6 +19798,16 @@ window.EduGuard = {
       //   orgCell · orgGroups · orgMatch · fin.row · fin.match · fin.order 는 계정 아이디 대신 결재 줄도 받는다(그 문서의 사람으로). 모듈은 C.ownerLabel 이 있을 때만 줄을 넘긴다
       ownerName: ownerName, ownerLabel: ownerLabel, ownerPath: ownerPath, ownerPaths: ownerPaths,
       orgCell: orgCell, orgGroups: orgGroups, orgGroupRow: orgGroupRow, orgMatch: orgMatch, orgPath: orgPath, orgName: orgName, myAppr: myAppr, apprOf: apprOf,
+      // 관리자 보는 범위(2026-12-03 scope1203) — 범위(사본 { mode, label, divs, teams, enforced, err }) · 사람(아이디) · 문서(결재 줄 — 상신자 · 법인차 제출자,
+      //   결재자 갈래는 세지 않음) · 자리 · 관리 화면 제목 · 빈 화면 글 · 글 모음(fail · none · team · division · out). orgMatch 는 첫 줄에서 이미 범위를 본다.
+      //   모듈은 없으면(앞 판 본체) 거르지 않는다(서버가 이미 거른다)
+      scope: function () {
+        var s = scopeNow();
+        return { mode: s.mode, label: s.label, divs: s.divs.slice(), teams: s.teams.map(function (x) { return x.slice(); }), enforced: s.enforced, err: SCOPE_ERR };
+      },
+      inScope: inScope, scopeDoc: scopeDoc, pathInScope: pathInScope, scopeTitle: scopeTitle, scopeEmpty: scopeEmpty, scopeSay: SCOPE_SAY,
+      //   관리 화면 훑기(Task 10) — 좁은 범위인가 · 회사 설정 쓰기 단추를 보일까 · 「누구」 글 · 빈 화면(우리 팀은 …)
+      scopeNarrow: scopeNarrow, canCompany: canCompany, scopeWho: scopeWho, scopeBlank: scopeBlank,
       cycleRange: cycleRange, cycleName: cycleName, cycleSpan: cycleSpan,
       // 기간 엔진(2026-10-20 연말 마감) — 모듈은 기간을 CR(cycle-rules.js)로 센다. 키 글자 → 이름·범위, 갈래 글자 → kind
       CR: CR, cycKey: cycKey, parseCyc: parseCyc, keyName: keyName, keyShort: keyShort, keyRange: keyRange, keySpan: keySpan,

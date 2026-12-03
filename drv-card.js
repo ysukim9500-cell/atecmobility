@@ -2345,13 +2345,16 @@
     if (x.nOpen) out.push('<span class="st warn">상신 전 ' + n0(x.nOpen) + '줄</span>');
     return out.join(' ');
   }
+  /** 내 관리 범위 안 사람 · 문서(2026-12-03 scope1203 Task 10) — 결재자로 받은 남의 팀 문서의 사람 · 자리가 「보는 범위」 고를 값에 들지 않게. 앞 판 본체(손잡이 없음)면 거르지 않는다. */
+  function inScopeU(u) { return !C.inScope || C.inScope(u); }
+  function scopeDocA(a) { return !C.scopeDoc || C.scopeDoc(a); }
   function orgUsers(view) {
     if (ADMIN_C.indexOf(view) < 0) return null;
     var x = ITEMS[itemKey(true, C.state().CYCKEY)];
-    var has = Object.keys(peopleOf((x && x.rows) || []));
-    if (view === 'ca_people') return { label: '등록 직원', list: Object.keys(C.state().USERS || {}).concat(has) };
+    var has = Object.keys(peopleOf((x && x.rows) || [])).filter(inScopeU);
+    if (view === 'ca_people') return { label: '등록 직원', list: Object.keys(C.state().USERS || {}).filter(inScopeU).concat(has) };
     // 결재 완료 문서는 그 기간 결재 줄의 제출자 자리도 고를 값에(법인차 문서 — 2026-12-01 설계 §7-17). 앞 판 driving-app.js 는 paths 를 보지 않는다
-    if (view === 'ca_final' && C.ownerPaths) return { label: '카드 내역이 있는 사람', list: has, paths: C.ownerPaths(cycAppr()) };
+    if (view === 'ca_final' && C.ownerPaths) return { label: '카드 내역이 있는 사람', list: has, paths: C.ownerPaths(cycAppr().filter(scopeDocA)) };
     return { label: '카드 내역이 있는 사람', list: has };
   }
   function adminRows() {
@@ -2415,7 +2418,7 @@
             '<td class="n rbtn" style="white-space:nowrap">' +
             (x.n ? '<button class="btn sm" data-cperson="' + esc(x.u) + '">내역</button>' : '') + '</td></tr>';
         }).join('');
-      }).join('') + '</tbody></table></div></div>' : C.blank('이 기간에 카드 내역이 있는 사람이 없어요.', null, 'users'));
+      }).join('') + '</tbody></table></div></div>' : (C.scopeBlank || C.blank)('이 기간에 카드 내역이 있는 사람이 없어요.', null, 'users'));
     h += '<div class="anote">결재 상태 확인, 결재 완료 문서 다운로드, 관리자 반려, 정정 열기는 ‘결재 완료 문서’에서 해요.</div>';
     return h;
   }

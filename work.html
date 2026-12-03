@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="ff0ddfeda3">
+<meta charset="utf-8"><meta name="atec-ver" content="96e717a682">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=ff0ddfeda3"></script>
-<script src="base-merge.js?v=ff0ddfeda3"></script>
+<script src="cycle-rules.js?v=96e717a682"></script>
+<script src="base-merge.js?v=96e717a682"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=ff0ddfeda3"></script>
+<script src="login-mail.js?v=96e717a682"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=ff0ddfeda3"></script>
-<script src="admin-watch.js?v=ff0ddfeda3"></script>
+<script src="live.js?v=96e717a682"></script>
+<script src="admin-watch.js?v=96e717a682"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -265,6 +265,9 @@ body.wkhold .pick{visibility:hidden}
 .pcard .phd{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--ink)}
 .pcard .phd h2{margin:0;font-size:17px;font-weight:800}
 .pcard .phd h2 em{font-style:normal;color:var(--red);font-variant-numeric:tabular-nums}
+/* 챙길 것 제목 옆 센 범위(2026-12-03 scope1203 — 「우리 팀 기준」). 빈칸이면 자리 없음 · 칸을 보이기 전에 넣는다 */
+.pcard .phd h2 small{margin-left:8px;font-size:13px;font-weight:600;color:var(--grey);white-space:nowrap}
+.pcard .phd h2 small:empty{display:none}
 .pcard .phd > span{font-size:13px;color:var(--grey)}
 .plist{list-style:none;margin:0;padding:0}
 .trw{display:grid;grid-template-columns:96px minmax(0,1fr) 144px 128px;column-gap:16px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line-2)}
@@ -611,7 +614,7 @@ footer .wrap{font-size:13px}
   <main class="wrap pick">
     <!-- 2026-10-20 디자인 v2(P_Portal): 맨 위 인사 한 줄 + 오늘 할 일 · 마감 일정 → 그 아래 시스템 칸(그대로, 단계 막대만 더함) -->
     <div class="hello"><h1 id="helloT">오늘 할 일</h1><p class="sub" id="helloS"></p></div>
-    <section class="pcard pwatch" id="watch" aria-labelledby="watchT" hidden><div class="phd"><h2 id="watchT">챙길 것 <em id="watchN"></em></h2><span id="watchAt"></span></div><ul class="plist" id="watchList"></ul></section>
+    <section class="pcard pwatch" id="watch" aria-labelledby="watchT" hidden><div class="phd"><h2 id="watchT">챙길 것 <em id="watchN"></em><small id="watchB"></small></h2><span id="watchAt"></span></div><ul class="plist" id="watchList"></ul></section>
     <div class="notice" id="signupNote" hidden>
       <span id="signupNoteT"></span><span class="sp"></span>
       <a class="btn" href="driving.html#/perm" style="height:34px;font-size:13px">가입 승인하기</a>
@@ -1849,7 +1852,7 @@ footer .wrap{font-size:13px}
   function watchReset() {
     var sec = $('watch'), note = $('signupNote');
     sec.hidden = true;
-    ['watchList', 'watchN', 'watchAt'].forEach(function (id) { $(id).textContent = ''; });
+    ['watchList', 'watchN', 'watchAt', 'watchB'].forEach(function (id) { $(id).textContent = ''; });
     if (sec.nextElementSibling !== note) note.parentNode.insertBefore(sec, note);
   }
   function watchStart(sg) {
@@ -1881,6 +1884,8 @@ footer .wrap{font-size:13px}
         '<span class="tbtns">' + (r.b ? '<a class="btn" href="' + escH(r.b.href) + '">' + escH(r.b.text) + '</a>' : '') + '</span></li>';
     }).join('');
     $('watchN').textContent = String(v.n);
+    // 팀 · 사업부 · 소속 없는 관리자면 센 범위(scope1203 — 칸을 보이기 전에 넣어 자리 그대로) · 전체 관리자 · 옛 답은 빈칸
+    $('watchB').textContent = v.basis || '';
     $('watchAt').textContent = '관리자에게만 보여요' + (v.at ? ' · ' + v.at + ' 기준' : '') + (v.partial ? ' · 일부를 받지 못했어요' : '');
     if (late) $('watchLate').appendChild(sec);
     sec.hidden = false;

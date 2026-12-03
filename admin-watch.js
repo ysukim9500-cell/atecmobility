@@ -2,6 +2,7 @@
    admin-watch.js — 관리자 「챙길 것」 칸의 줄 글 (2026-12-02)
    ---------------------------------------------------------------------------
    · view(panel, signups, o) — 서버 approval-act admin_watch 답(숫자 · 기간 키 · 날짜만) + 가입 신청 수 → 칸에 그릴 줄.
+       답의 scope 가 team · division · self 면 basis(칸 제목 옆 작은 글 「우리 팀 기준」 …) — 전체 · 옛 답이면 basis 없음(2026-12-03 scope1203).
        차례 = 가입 승인 → 서버 줄 차례(운행일지 · 개인경비 · 법인카드 · 결재 대기 · 아침 알림 · 안전교육 · 유류단가).
        답이 없거나(null) · ok 가 참이 아니거나 · 판(v)이 1 이 아니면 서버 줄은 없는 것으로. 모르는 줄(k)은 건너뛴다(앞으로 늘어날 때).
    · 작은 도구 short · md · dd · ddc — 포털(work.html)의 기간 이름 · 날짜 · D-day 글자와 같은 글자.
@@ -16,6 +17,8 @@
   var SYS = { driving: '운행일지', expense: '개인경비', card: '법인카드' };
   var CLOSE = { driving: 'a_status', expense: 'xa_close', card: 'ca_close' };
   var FINAL = { driving: 'a_final', expense: 'xa_final', card: 'ca_final' };
+  // 서버 답 scope(관리자 보는 범위 · 2026-12-03 scope1203) → 칸 제목 옆 작은 글. all 은 글 없음
+  var BASIS = { team: '우리 팀 기준', division: '우리 사업부 기준', self: '내 자료 기준' };
   var KEY_RE = /^(\d{4})-(\d{2})(b?)$/;
   var YMD_RE = /^\d{4}-(\d{2})-(\d{2})$/;
 
@@ -106,7 +109,11 @@
     var lines = good && Array.isArray(panel.lines) ? panel.lines : [];
     for (var i = 0; i < lines.length; i++) { var r = lineRow(lines[i], drv); if (r) rows.push(r); }
     var ok = good && Array.isArray(panel.lines);
-    return { n: rows.length, at: ok ? kstHm(panel.at) : '', partial: ok && panel.partial === true, rows: rows };
+    var out = { n: rows.length, at: ok ? kstHm(panel.at) : '', partial: ok && panel.partial === true, rows: rows };
+    // 센 범위(2026-12-03 scope1203 — 서버 답 scope) — 좁은 범위 관리자면 칸 제목 옆 작은 글. 전체 · 옛 답(scope 없음) · 모르는 값이면 basis 칸 없음
+    var b = ok && Object.prototype.hasOwnProperty.call(BASIS, panel.scope) ? BASIS[panel.scope] : '';
+    if (b) out.basis = b;
+    return out;
   }
 
   return { view: view, short: short, md: md, dd: dd, ddc: ddc };

@@ -40,6 +40,17 @@
   var Q = '';                                   // 사람 찾기
   var OF = '';                                  // 정리할 것 걸러 보기: '' | 'noacct'(계정 없음) | 'nomail'(메일 없음)
 
+  /** 조직도 · 결재란(결재선 지정)을 고칠 수 있나 — 최고 · 권한 관리자만(2026-12-03 scope1203 사용자 결정 3 · 서버 정책도 같음).
+   *  본체 C.canCompany 가 좁은 범위 관리자(팀 · 사업부 · 소속 없음)면 거짓 — 단계 스위치 꺼짐 · 범위를 못 읽음이면 모든 관리자 참(지금 그대로).
+   *  거짓이면 읽기 전용: 단추 자리만 · 위에 한 줄 · 숨김 표 · 팀즈 상태 표(전체 관리자 전용)를 읽지 않음. 앞 판 본체(손잡이 없음)면 관리자 그대로. */
+  function canEdit() { var S = C.state(); return !!(S.ME && S.ME.is_admin) && (C.canCompany ? !!C.canCompany() : true); }
+  /** 범위를 받았나(또는 못 읽음으로 끝났나) — 주소로 바로 들어오면 onGo 가 적재보다 먼저 돌아 범위가 아직 unknown 이다. 그때는 숨김 · 팀즈 상태 표를 기다린다
+   *  (팀 관리자에게 서버가 거절하는 표를 부르고 알림을 띄우지 않게 — 적재 뒤 viewOrg 가 읽는다). 앞 판 본체(C.scope 없음)면 늘 참. */
+  function scopeReady() { if (!C.scope) return true; var s = C.scope() || {}; return s.mode !== 'unknown' || !!s.err; }
+  /** 읽기 전용 화면의 단추 자리 — 보이지 않는 같은 단추(같은 태그 · class · 글이라 상자 크기 · 줄 높이 · 칸 폭 그대로 — span 이면 1px 남짓 좁았다).
+   *  data-* 가 없어 누름 처리기가 받지 않고, 보이지 않아 누르거나 초점이 갈 수 없다(tabindex -1 · aria-hidden 도). */
+  function ghost(cls, t) { return '<button type="button" class="btn ' + cls + '" tabindex="-1" style="visibility:hidden" aria-hidden="true">' + t + '</button>'; }
+  var RO_NOTE = '조직도와 결재란은 권한 관리자만 고칠 수 있어요. 고칠 곳이 있으면 권한 관리자에게 말해 주세요.';
   /** 법인차(공용) 계정인가 — 본체의 법인차 표(C.isCar, 2026-12-01). 앞 판 본체면 없다 → 아무도 법인차가 아니다(예전 그대로). */
   function carAcct(u) { return !!(C.isCar && C.isCar(u)); }
   /** 조직도 어디에도 안 이어진 앱 계정(가입 대기·거절은 뺀다) — car 참이면 법인차 계정만, 거짓이면 법인차를 뺀 것. */
@@ -117,7 +128,8 @@
     return p;
   }
   /** 'on' = 숨김을 켜고 끌 수 있음 · 'no' = 옛 서버(단추 · 딱지 없음) · 'wait' = 아직 못 받음(자리만 잡고 감춤). */
-  function hideState() { return EXTRA.hideOk ? 'on' : EXTRA.miss ? 'no' : 'wait'; }
+  // 읽기 전용(좁은 범위 관리자)은 숨김 표를 읽지 않는다 — 옛 서버(no)처럼 단추 · 딱지 없이 수는 지금 셈(2026-12-03 scope1203)
+  function hideState() { return !canEdit() ? 'no' : EXTRA.hideOk ? 'on' : EXTRA.miss ? 'no' : 'wait'; }
   function hidOn(list, ref) { return !!(EXTRA.hideOk && EXTRA.hide[list] && EXTRA.hide[list][String(ref)]); }
   /** 안 이어진 계정(법인차 아님)을 보이는 것 · 숨긴 것으로, 법인차는 따로. */
   function unlinkedSplit(S) {
@@ -365,6 +377,8 @@
       '.admtag.ohid{color:var(--ink-700);background:var(--ink-100);vertical-align:baseline}' +
       '.ohid.off{visibility:hidden}' +
       '.otile .d{min-height:3em}' +
+      // 읽기 전용 타일(div — 2026-12-03 scope1203): 누를 수 없음을 손 모양 · 테두리로
+      '.otile.ro{cursor:default}.otile.ro:not(.warn):hover{border-color:var(--ink-200)}' +
       '#panel .ph > div:has(.ounlsub){min-width:0}' +
       '#panel .ph .s .ounlsub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '.omain td .ohide{display:grid;width:max-content;margin-top:6px}' +
@@ -442,8 +456,8 @@
     ch.over = false; ch.nOv = nOv; ch.mem = mem.length;
     return ch;
   }
-  /** 결재선을 지정할 수 있는가 — 운행일지 관리자이고 서버에 표가 있을 때만. */
-  function canLov() { var S = C.state(); return !!(S.ME && S.ME.is_admin && C.lineOvOk()); }
+  /** 결재선을 지정할 수 있는가 — 조직도를 고칠 수 있는 관리자(canEdit — 최고 · 권한 관리자, 2026-12-03)이고 서버에 표가 있을 때만. */
+  function canLov() { var S = C.state(); return !!(S.ME && S.ME.is_admin && C.lineOvOk()) && canEdit(); }
   /** 결재선 한 줄(이름만) — 표 칸에 넣는다. */
   function lineText(steps) {
     return steps.map(function (s) { return C.nameOf(s.approver) + '(' + s.box + ')'; }).join(' → ');
@@ -535,9 +549,11 @@
     var S = C.state();
     if (!S.LOADED) return C.head('조직도') + C.skeleton();
     orgMarkCss();
+    // 읽기 전용(좁은 범위 관리자 — 2026-12-03 scope1203): 고치기 단추는 자리만 · 숨김 표 · 팀즈 상태 표는 읽지 않는다
+    var ro = !canEdit();
     // 숨김 표는 처음 한 번만 여기서 받는다(그 뒤로는 들어올 때 onGo — 찾기 칸에 칠 때마다 다시 그려도 받지 않는다)
     extraWho();
-    if (!EXTRA.at && !EXTRA.loading && !EXTRA.tried) loadExtra();
+    if (!ro && scopeReady() && !EXTRA.at && !EXTRA.loading && !EXTRA.tried) loadExtra();
     var st = hideState();
     var org = S.ORG;
     // 앱 계정이 있는데 자동 결재선을 다 못 채우는 사람(까닭이 하나라도 있음) — 관리자가 직책·계정을 맞춰야 한다.
@@ -545,6 +561,8 @@
     // 머리 줄에 「앱 계정 연결 N명」은 뺐다 — 아래 「앱 계정 없는 사람」 칸과 같은 숫자를 두 번 보였다(2026-10-15 화면 정리).
     var h = C.head('조직도', n0(org.length) + '명' +
       (short.length ? ' · 결재선을 다 못 채우는 사람 ' + n0(short.length) + '명' : ''));
+    // 읽기 전용 한 줄 — 범위가 바뀔 때만 생기거나 없어진다(그때는 자료 전체를 다시 받는다)
+    if (ro) h += '<div class="anote orro" role="note">' + RO_NOTE + '</div>';
 
     // ── 왼쪽: 부서 나무 ──
     var tree = {}, order = [], first = {};
@@ -632,8 +650,13 @@
       return '<button class="otile' + (on ? ' on' : '') + (n && warn ? ' warn' : '') + '" ' + attr + '>' +
         '<b>' + n0(n) + '<small>명</small></b><span class="t">' + t + '</span><span class="d">' + d + '</span></button>';
     };
+    // 읽기 전용이면 「연결되지 않은 계정」은 누를 수 없는 같은 상자(div — 계정 잇기 창 없음 · 수 · 색 그대로)
+    var roTile = function (n, t, d) {
+      return '<div class="otile ro' + (n ? ' warn' : '') + '"><b>' + n0(n) + '<small>명</small></b><span class="t">' + t + '</span><span class="d">' + d + '</span></div>';
+    };
     right += '<div class="otiles">' +
-      tile('data-ounl', false, sp.vis.length, '조직도에 연결되지 않은 계정', unlDesc(sp.vis.length, sp.hid.length), true) +
+      (ro ? roTile(sp.vis.length, '조직도에 연결되지 않은 계정', sp.vis.length ? '권한 관리자가 조직도에 연결해요.' : unlDesc(0, 0))
+        : tile('data-ounl', false, sp.vis.length, '조직도에 연결되지 않은 계정', unlDesc(sp.vis.length, sp.hid.length), true)) +
       tile('data-of="noacct"', OF === 'noacct', nNoAcct, '앱 계정 없는 사람', '결재자로 고를 수 없어요. 가입하면 연결해 주세요.', false) +
       // 설명은 팀즈 · 메일 · 앱 알림 어느 모드에서도 맞는 말(2026-12-02 알림 3판 — 예전 「팀즈 알림(결재 차례·반려)을 받지 못해요.」)
       tile('data-of="nomail"', OF === 'nomail', nNoMail, '회사 메일 없는 사람', NOMAIL_D, true) +
@@ -647,7 +670,7 @@
       '<div class="sp" style="flex:1"></div>' +
       // 조직도 엑셀(2026-12-02 사용자가 고른 기능 — 지금 보이는 사람 · 열 그대로, 숨김 열 포함)
       '<button class="btn sm" data-oxlsx>엑셀로 내려받기</button>' +
-      '<button class="btn sm pri" data-oadd>＋ 사람 추가</button></div>';
+      (ro ? ghost('sm pri', '＋ 사람 추가') : '<button class="btn sm pri" data-oadd>＋ 사람 추가</button>') + '</div>';
     // 폰·태블릿(≤820)은 사람마다 한 덩이(rcard) — 가로 스크롤 표에서 보이는 이름 칸 옆으로 안 보이는 소속·결재선 칸이 줄을 98~147px 로 늘려 빈 띠가 생겼다(2026-10-28 로봇)
     right += people.length ? '<div class="panel"><div class="scroll" data-rows><table class="rcard"><thead><tr>' +
       '<th>이름</th><th>직급</th><th>직책</th><th>소속</th><th>담당 업무</th><th>앱 계정 · 메일</th><th>결재선</th><th></th></tr></thead><tbody>' +
@@ -683,20 +706,21 @@
               }).join('') + '</ol>' : '<span class="dim">비움</span>') +
               (need(ln) ? '<span class="st warn" title="' + esc(why) + '">' + need(ln) + '칸 직접</span>'
                 : ln.notes.length ? '<span class="st" title="' + esc(why) + '">지정 무효 ' + ln.notes.length + '칸</span>' : '') +
-              (canLov() ? '<button class="btn sm olov-btn" data-olov="' + esc(o.username) + '" aria-label="' + esc(o.name) + ' 결재선 지정">결재선 지정</button>' : '') +
+              (canLov() ? '<button class="btn sm olov-btn" data-olov="' + esc(o.username) + '" aria-label="' + esc(o.name) + ' 결재선 지정">결재선 지정</button>'
+                : ro && C.lineOvOk() ? ghost('sm olov-btn', '결재선 지정') : '') +
               '</td>';
           })() +
           // 「내리기」는 고치기 창 안에 있다 — 줄마다 두면 표가 넘쳐 잘리고, 「고치기」 옆이라 잘못 누르기 쉽다.
-          '<td class="n" style="white-space:nowrap"><button class="btn sm" data-oedit="' + o.id + '" aria-label="' +
-          esc(o.name) + ' 수정">수정</button></td></tr>';
+          '<td class="n" style="white-space:nowrap">' + (ro ? ghost('sm', '수정') : '<button class="btn sm" data-oedit="' + o.id + '" aria-label="' +
+          esc(o.name) + ' 수정">수정</button>') + '</td></tr>';
       }).join('') + '</tbody></table></div></div>'
       : '<div class="panel"><div class="blank"><div class="t">' + (q ? '찾는 사람이 없어요.' : '이 부서에 사람이 없어요.') + '</div></div></div>';
 
     // ★ <aside> 를 쓰지 않는다 — 좌측 메뉴(aside)의 폭·고정 위치·좁은 화면 감춤 규칙을 그대로 물려받는다.
     // data-keep — 찾기 칸 다시 그리기 등 같은 화면을 다시 그려도 부서 나무 스크롤이 그대로(2026-12-02)
     h += '<div class="orgwrap"><nav class="otree" aria-label="부서" data-keep="otree">' + left + '</nav><div class="omain">' + right + '</div></div>';
-    h += '<div class="anote">앱 계정이 없는 사람은 상신 창에서 결재자로 찾을 수 없어요. ' +
-      '먼저 앱에서 가입하게 한 뒤 ‘수정’에서 계정을 연결해 주세요. 퇴사하거나 이동한 사람은 직원 정보 수정 창의 ‘조직도에서 제외’로 감추세요. 기록은 남아요.</div>';
+    h += '<div class="anote">앱 계정이 없는 사람은 상신 창에서 결재자로 찾을 수 없어요. ' + (ro ? '가입한 뒤 권한 관리자가 조직도에 연결해요.</div>' :
+      '먼저 앱에서 가입하게 한 뒤 ‘수정’에서 계정을 연결해 주세요. 퇴사하거나 이동한 사람은 직원 정보 수정 창의 ‘조직도에서 제외’로 감추세요. 기록은 남아요.</div>');
     return h;
   }
 
@@ -795,7 +819,7 @@
   function fail(r, what) {
     return r.text().then(function (t) {
       var msg = r.status === 401 || r.status === 403 || /row-level security|permission/i.test(t)
-        ? '권한이 없어요. 운행일지 관리자만 고칠 수 있어요.' : what + '. 잠시 후 다시 해 주세요.';
+        ? '권한이 없어요. 조직도는 권한 관리자만 고칠 수 있어요.' : what + '. 잠시 후 다시 해 주세요.';
       console.error(what, r.status, t);
       throw new Error(msg);
     });
@@ -1118,6 +1142,8 @@
       window.scrollTo(0, py);
       return;
     }
+    // 읽기 전용(좁은 범위 관리자 — 2026-12-03 scope1203)이면 고치기 누름은 모두 무시(단추는 자리만이지만 개발 도구 · 남은 창으로 눌러도). 걸러 보기 · 엑셀은 그대로
+    if (!canEdit() && e.target.closest('[data-ounl],[data-ohide],[data-olink],[data-oadd],[data-oedit],#oTsBtn,#oSave,[data-ooff],#oOffGo,[data-olov],#lovSave,#lovClear,[data-lovall],#lovAllGo')) return;
     if (e.target.closest('[data-ounl]')) { openUnlinked(); return; }
     // 숨기기 · 숨김 풀기(2026-12-02) — 아직 못 받았으면(owait) 감춘 단추라 무시
     if ((el = e.target.closest('[data-ohide]'))) { if (!el.classList.contains('owait')) runHide(el); return; }
@@ -1195,7 +1221,7 @@
   return { views: { org: viewOrg }, admin: ['org'], dirty: dirty, onCycle: function () { },
     // 조직도에 들어올 때 숨김 표를 받는다 — 처음 · 60초 지남 · 지난번 실패 · 관리자가 바뀜(2026-12-02)
     onGo: function (v) {
-      if (v !== 'org') return;
+      if (v !== 'org' || !canEdit() || !scopeReady()) return;      // 읽기 전용은 숨김 · 팀즈 상태 표를 읽지 않는다 · 범위를 받기 전이면 viewOrg 가 받은 뒤 읽는다(2026-12-03 scope1203)
       extraWho();
       if (!EXTRA.at || EXTRA.fail || Date.now() - EXTRA.at > 60000) loadExtra();
     } };
