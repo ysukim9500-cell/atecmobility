@@ -2027,6 +2027,10 @@
      한쪽을 고치면 앱(Kotlin·Swift)도 같이 고친다 — 같은 사람의 의무·진도가 앱과 웹에서 다르면 안 된다. */
   var EDU_START_DAY = 21;          // 앱 EduMonth.CYCLE_START_DAY
   var EDU_THRESHOLD = 80;          // 앱 EDU_TARGET_THRESHOLD — 직전 평가기간 평균이 이보다 낮으면 의무 대상
+  var EDU_MIN_TRIPS = 3;           // 그리고 그 기간 자동 기록 3건 이상(2026-12-03 사용자 결정 · 앱 4.2.3 EduLogic · 서버 지킴이와 같다)
+  var EDU_MIN_KM = 100;            // 그리고 그 기간 자동 기록 100km 이상
+  /** 대상 기준 한 줄(관리 화면 안내) — 앱 4.2.3 관리 설명과 같은 글. */
+  var EDU_RULE_NOTE = '지난 기간 평균 ' + EDU_THRESHOLD + '점 미만이면서 자동 기록 ' + EDU_MIN_TRIPS + '건 이상 · ' + EDU_MIN_KM + 'km 이상 달린 사람이 대상이에요.';
   function eduKeyAt(ms) {
     var d = kd(ms), y = d.getUTCFullYear(), m = d.getUTCMonth() + 1;
     if (d.getUTCDate() < EDU_START_DAY) { m--; if (m < 1) { m = 12; y--; } }
@@ -14125,18 +14129,21 @@ window.EduGuard = {
 
   /* ── 이번 회차 대상자 스냅샷(edu_targets) — 앱과 같은 계산·같은 쓰기(2026-10-14) ──
      앱은 직원이 앱을 열 때 본인 것(eduEnsureSelfTarget), 관리자가 교육 관리를 열 때 전 직원 것(eduEnsureMonthTargets)을
-     만든다. 직전 평가기간(전달 21일~이번 달 20일) **자동 기록만**의 거리 가중 평균이 80점 미만이면 대상.
+     만든다. 직전 평가기간(전달 21일~이번 달 20일) **자동 기록만**의 거리 가중 평균이 80점 미만(반올림 정수 비교)이면서
+     그 기간 자동 기록 3건 이상 · 100km 이상이면 대상(2026-12-03 — 서버 지킴이 20261206110000 이 같은 수 · km 를 다시 세어 거른다).
      최초 기록이 이긴다(ignore-duplicates, 이후 불변) — 웹이 먼저 써도 앱이 쓸 값과 같다(같은 safeScore·safeAvg).
      서버 규칙(20261008160000 edu_targets_app_insert): 본인 행이거나 관리자. */
   var EDU_TRIP_COLS = 'username,start_time,distance_km,is_manual,overspeed_count,rapid_accel_count,rapid_decel_count,' +
     'school_zone_overspeed_count,sustained_overspeed_count,harsh_corner_count';
-  /** 운행 목록 → { avg: 거리 가중 평균(없으면 −1), n: 자동 운행 수 }. 앱 eduAverageOf. */
+  /** 운행 목록 → { avg: 거리 가중 평균(없으면 −1), n: 자동 운행 수, km: 자동 운행 km 합 }. 앱 eduAverageOf. */
   function eduAverageOf(list) {
     var pairs = list.filter(function (t) { return !t.is_manual; })
       .map(function (t) { return [safeScore(t), Number(t.distance_km) || 0]; });
-    return { avg: pairs.length ? safeAvg(pairs) : -1, n: pairs.length };
+    var km = pairs.reduce(function (a, p) { return a + p[1]; }, 0);
+    return { avg: pairs.length ? safeAvg(pairs) : -1, n: pairs.length, km: km };
   }
-  function eduIsTarget(avg, n) { return n > 0 && avg >= 0 && avg < EDU_THRESHOLD; }
+  /** 대상 = 평균(반올림 정수) 80 미만 · 자동 기록 3건 이상 · 100km 이상. 앱 EduLogic.isTarget(avg, count, km). */
+  function eduIsTarget(avg, n, km) { return n >= EDU_MIN_TRIPS && km >= EDU_MIN_KM && avg >= 0 && avg < EDU_THRESHOLD; }
   function eduInsertTargets(rows) {
     if (!rows.length) return Promise.resolve(false);
     return apiRetry('/rest/v1/edu_targets?on_conflict=month,username', {
@@ -14168,7 +14175,7 @@ window.EduGuard = {
       '&deleted_at=is.null&select=' + EDU_TRIP_COLS + '&order=start_time.desc,id.desc')
       .then(function (list) {
         var a = eduAverageOf(list || []);
-        if (!eduIsTarget(a.avg, a.n)) return false;
+        if (!eduIsTarget(a.avg, a.n, a.km)) return false;
         return eduInsertTargets([{ month: month, username: me, avg_score: a.avg, trip_count: a.n }]);
       })
       .then(function (ins) { if (ins) eduReload(); })
@@ -14196,7 +14203,7 @@ window.EduGuard = {
         // 내 관리 범위 안 사람만(서버 edu_targets 넣기도 범위 밖은 42501 — 한 사람 때문에 묶음 전체가 거절되지 않게, scope1203 Task 10)
         if (!un || have[un] || !inScope(un)) return;
         var a = eduAverageOf(by[un] || []);
-        if (eduIsTarget(a.avg, a.n)) rows.push({ month: month, username: un, avg_score: a.avg, trip_count: a.n });
+        if (eduIsTarget(a.avg, a.n, a.km)) rows.push({ month: month, username: un, avg_score: a.avg, trip_count: a.n });
       });
       return eduInsertTargets(rows);
     }).then(function (ins) { if (ins) eduReload(); })
@@ -15705,7 +15712,7 @@ window.EduGuard = {
     var note = !vids.length
       ? '<div class="eduwarn" role="alert">⚠ 이 회차에 등록된 영상이 없어요. ' + (canCompany() ? '‘영상 관리’에서 ' + esc(sel) + ' 회차 영상을 등록해 주세요.'
         : '권한 관리자에게 ' + esc(sel) + ' 회차 영상 등록을 부탁해 주세요.') + '</div>'
-      : '<div class="dim" style="font-size:12px;margin-bottom:12px">영상 ' + vids.length + '개 · 직전 평가기간(21~20일) 평균 ' + EDU_THRESHOLD + '점 미만 대상</div>';
+      : '<div class="dim" style="font-size:12px;margin-bottom:12px">영상 ' + vids.length + '개 · ' + EDU_RULE_NOTE + '</div>';
     var h = '<div class="bar">' + pick + '</div>' + note;
     var clean = st.length > 0 && vids.length > 0 && !left;
     h += '<div class="hero fade"><div class="eyebrow"><span class="dot"' + (clean ? ' style="background:var(--ok)"' : '') + '></span>' +
@@ -15720,7 +15727,7 @@ window.EduGuard = {
       '<div class="fact"><div class="k">전체 평균 진행률</div><div class="v" id="eduNA">' + overall + '<small>%</small></div>' +
       (st.length && vids.length ? '<div class="sub">수료율 ' + Math.floor(doneN * 100 / st.length) + '%</div>' : '') + '</div>' +
       '</div><div class="track' + (overall >= 100 ? ' ok' : '') + '"><i style="width:' + Math.min(100, overall) + '%"></i></div></div>';
-    if (!st.length) return h + blank('이 달의 교육 대상자가 없어요.', '직전 평가기간 평균 ' + EDU_THRESHOLD + '점 미만인 직원이 대상이에요.', 'cap');
+    if (!st.length) return h + blank('이 달의 교육 대상자가 없어요.', EDU_RULE_NOTE, 'cap');
     h += sect('대상자', st.length + '명', '', '<div class="panel"><div class="scroll" data-rows><table id="eduST"><thead><tr>' +
       '<th>소속</th><th>이름</th><th class="n">전월</th><th>진행률</th><th>상태</th><th>영상별</th></tr></thead><tbody>' +
       st.map(function (x) {
