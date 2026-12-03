@@ -719,6 +719,9 @@
     S.ORG.forEach(function (x) { if (x.username && (!o || x.id !== o.id)) used[x.username] = 1; });
     var accts = Object.keys(S.PEOPLE).filter(function (u) { return !used[u]; })
       .sort(function (a, b) { return C.nameOf(a).localeCompare(C.nameOf(b), 'ko'); });
+    // ★ 지금 이어진 계정이 목록에 없어도(지운 계정 · 다른 줄에도 이어진 계정) 그 값을 고른 채 보인다(2026-12-03 메일 로그인) —
+    //   예전에는 「없음」이 골라진 채 열려, 다른 칸만 고쳐 저장해도 아이디가 지워졌다.
+    var curGone = !!(v.username && accts.indexOf(v.username) < 0);
     var fld = function (label, body, hint, forId) {
       return '<div class="frow"><label class="flab"' + (forId ? ' for="' + forId + '"' : '') + '>' + label + '</label><div class="fbody">' + body +
         (hint ? '<div class="fhint">' + hint + '</div>' : '') + '</div></div>';
@@ -743,6 +746,7 @@
       // 팀즈 알림(2026-12-02 웹 2차) — 저장된 메일이 회사 메일이고 상태 표를 읽었을 때만. 단추는 「저장」과 따로 바로 바뀐다.
       (tsb ? fld('팀즈 알림', tsb) : '') +
       fld('앱 계정', '<select class="inp" id="oUser"><option value="">없음 (아직 가입 전)</option>' +
+        (curGone ? '<option value="' + esc(v.username) + '" selected>(지금 계정) ' + esc(v.username) + '</option>' : '') +
         accts.map(function (u) {
           var pp = S.PEOPLE[u] || {};
           return '<option value="' + esc(u) + '"' + (v.username === u ? ' selected' : '') + '>' +
@@ -755,9 +759,24 @@
       '<button class="btn pri" id="oSave" data-id="' + (o ? o.id : '') + '">' + (o ? '저장' : '추가') + '</button>');
     var nm = $('oName'); if (nm && !o) nm.focus();
     P_INIT = personSig();
+    P_ORIG = o ? { id: String(o.id), updated_at: o.updated_at || null, row: personRow() } : null;
   }
   /** 사람 창에 지금 들어 있는 값(고친 것이 있는지 견주는 데 쓴다). */
   var P_INIT = '';
+  /** 고치기 창을 연 때의 줄 — { id, updated_at(연 때 값 · 저장 조건), row(창 칸 값) }. 저장은 바뀐 칸만 보낸다(2026-12-03 메일 로그인 — 그사이 자동 연결된 아이디를 덮지 않게). */
+  var P_ORIG = null;
+  /** 창 칸 값을 저장할 줄 꼴로(savePerson 과 같은 규칙). */
+  function personRow() {
+    var val = function (i) { return String(($(i) || {}).value || '').trim(); };
+    var row = {
+      name: val('oName'), division: val('oDiv'), team: val('oTeam'), unit: val('oUnit'),
+      rank: val('oRank'), role: val('oRole'), duty: val('oDuty'), email: val('oEmail').toLowerCase() || null,
+      username: val('oUser') || null, outsourced: !!($('oOut') || {}).checked
+    };
+    // 팀 없이 파트만 있는 구조(예: 용인공장 › 자재파트)는 팀 자리에 적는다 — 나무가 두 갈래로 갈리지 않게.
+    if (row.unit && !row.team && row.division) { row.team = row.unit; row.unit = ''; }
+    return row;
+  }
   function personSig() {
     return ['oName', 'oDiv', 'oTeam', 'oUnit', 'oRank', 'oRole', 'oDuty', 'oEmail', 'oUser'].map(function (i) {
       return String(($(i) || {}).value || '');
@@ -782,33 +801,41 @@
     });
   }
   function savePerson(id) {
-    var val = function (i) { return String(($(i) || {}).value || '').trim(); };
-    var row = {
-      name: val('oName'), division: val('oDiv'), team: val('oTeam'), unit: val('oUnit'),
-      rank: val('oRank'), role: val('oRole'), duty: val('oDuty'), email: val('oEmail').toLowerCase() || null,
-      username: val('oUser') || null, outsourced: !!($('oOut') || {}).checked,
-      updated_by: C.myName(), updated_at: new Date().toISOString()
-    };
+    var row = personRow();
     if (!row.name) { C.toast('이름을 넣어 주세요.', true); $('oName').focus(); return; }
     if (row.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email)) { C.toast('메일 주소 형식이 맞지 않아요.', true); $('oEmail').focus(); return; }
     if (!row.division) { C.toast('사업부를 넣어 주세요.', true); $('oDiv').focus(); return; }
-    if (row.unit && !row.team && row.division) {
-      // 팀 없이 파트만 있는 구조(예: 용인공장 › 자재파트)는 팀 자리에 적는다 — 나무가 두 갈래로 갈리지 않게.
-      row.team = row.unit; row.unit = '';
+    // 고치기는 바뀐 칸만 보내고, 연 때의 updated_at 이 그대로일 때만 쓴다(2026-12-03 메일 로그인 — 창을 연 사이 메일 가입 · 등록이 이 줄에 계정을
+    //   저절로 이었으면 그 아이디를 덮지 않는다). 0줄이면 그사이 누가 고친 것 — 목록을 다시 받아 보여 준다.
+    var orig = id && P_ORIG && P_ORIG.id === String(id) ? P_ORIG : null, send = row;
+    if (id && orig) {
+      send = {};
+      Object.keys(row).forEach(function (k) { if (row[k] !== orig.row[k]) send[k] = row[k]; });
+      if (!Object.keys(send).length) { C.closePanel(); return; }          // 바꾼 칸이 없다
     }
+    send.updated_by = C.myName(); send.updated_at = new Date().toISOString();
     var btn = $('oSave'); if (btn) btn.disabled = true;
     var S = C.state();
     if (!id) {
       var same = S.ORG.filter(function (x) { return x.division === row.division && x.team === row.team && x.unit === row.unit; });
-      row.sort = same.reduce(function (m, x) { return Math.max(m, x.sort || 0); }, 0) + 1;
+      send.sort = same.reduce(function (m, x) { return Math.max(m, x.sort || 0); }, 0) + 1;
     }
+    var cond = orig ? (orig.updated_at ? '&updated_at=eq.' + encodeURIComponent(orig.updated_at) : '&updated_at=is.null') : '';
     var req = id
-      ? C.apiRetry('/rest/v1/driving_org?id=eq.' + encodeURIComponent(id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(row) })
-      : C.apiRetry('/rest/v1/driving_org', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(row) });
-    req.then(function (r) { if (!r.ok) return fail(r, '저장하지 못했어요'); })
-      .then(reloadOrg)
-      .then(function () { C.closePanel(); C.toast(id ? '고쳤어요.' : row.name + ' 님을 추가했어요.'); C.render(); })
-      .catch(function (e) { if (btn) btn.disabled = false; C.toast((e && e.message) || '저장하지 못했어요. 잠시 후 다시 해 주세요.', true); });
+      ? C.apiRetry('/rest/v1/driving_org?id=eq.' + encodeURIComponent(id) + cond, { method: 'PATCH', headers: { Prefer: orig ? 'return=representation' : 'return=minimal' }, body: JSON.stringify(send) })
+      : C.apiRetry('/rest/v1/driving_org', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(send) });
+    req.then(function (r) {
+      if (!r.ok) return fail(r, '저장하지 못했어요');
+      if (!orig) return true;
+      return r.json().then(function (rows) { return Array.isArray(rows) && rows.length > 0; }, function () { return true; });
+    }).then(function (wrote) {
+      return reloadOrg().then(function () {
+        C.closePanel();
+        if (wrote === false) C.toast('그사이 다른 분이 이 사람을 고쳤어요. 목록을 다시 불러왔으니 확인해 주세요.', true);
+        else C.toast(id ? '고쳤어요.' : row.name + ' 님을 추가했어요.');
+        C.render();
+      });
+    }).catch(function (e) { if (btn) btn.disabled = false; C.toast((e && e.message) || '저장하지 못했어요. 잠시 후 다시 해 주세요.', true); });
   }
   function askOff(id) {
     var S = C.state(), o = S.ORG.filter(function (x) { return String(x.id) === String(id); })[0];

@@ -29,6 +29,14 @@
     } catch (e) { return null; }
   }
   function me() { try { return JSON.parse(ss(K_ME) || 'null'); } catch (e) { return null; } }
+  /** 저장된 프로필(drv_me)을 다시 읽어 받은 칸만 덮어 쓴다(2026-12-03 메일 로그인) — whoami(메일 칸)와 profiles(권한)가 엇갈려 와도 서로 지우지 않게.
+   *  지금 화면이 쓰는 ME 도 같은 칸을 맞춘다. 저장본이 없으면 아무것도 안 한다(work.html meMerge 와 같은 규칙). */
+  function meMerge(patch) {
+    var m = me(); if (!m || !patch) return null;
+    for (var k in patch) if (Object.prototype.hasOwnProperty.call(patch, k)) { m[k] = patch[k]; if (ME && ME.username === m.username) ME[k] = patch[k]; }
+    ss(K_ME, JSON.stringify(m));
+    return m;
+  }
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -152,7 +160,8 @@
     if (m === 'GET' || m === 'HEAD' || READ_POST.test(p)) return false;
     // expense-ai op status(1순위 AI 엔진·안 읽은 사진 묻기)도 읽기만 한다(2026-11-03 — AI 엔진 표시가 검증·올리기 화면에서 미리 묻는다)
     if (/^\/functions\/v1\/expense-ai(\?|$)/.test(p) && /^\{"op":"status"[,}]/.test(String((opt && opt.body) || ''))) return false;
-    return !(/^\/functions\/v1\/driving-account(\?|$)/.test(p) && /"action"\s*:\s*"(whoami|signups|leave_check)"/.test(String((opt && opt.body) || '')));
+    // 권한 관리 메일 목록(mail_list, 2026-12-03 메일 로그인)도 읽기만 한다 — 쓰기로 세면 그 화면에 들어올 때 조용한 받기(NAV_PEND)가 밀린다
+    return !(/^\/functions\/v1\/driving-account(\?|$)/.test(p) && /"action"\s*:\s*"(whoami|signups|leave_check|mail_list)"/.test(String((opt && opt.body) || '')));
   }
   function writeDone() {
     WRITE_N = Math.max(0, WRITE_N - 1); WRITE_GEN++;
@@ -548,20 +557,24 @@
   function doLogin() {
     var b = $('loginBtn');
     var u = $('u').value.trim(), p = $('p').value;
-    if (!u || !p) { loginErr('아이디와 비밀번호를 입력해 주세요.'); return; }
+    if (!u || !p) { loginErr('메일 주소나 아이디, 비밀번호를 넣어 주세요.'); return; }
     b.disabled = true; b.textContent = '확인하는 중…'; $('lmsg').hidden = true;
     fetch(SB + '/functions/v1/driving-auth', {
       method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: u, password: p })
-    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
       .then(function (res) {
         b.disabled = false; b.textContent = '로그인';
         if (!res.ok || !res.j || !res.j.ok) {
-          var msg = (res.j && res.j.error) || '로그인하지 못했어요.';
-          // ★ 같은 사이트의 다른 도구(통합관제 등)에 저장된 **이메일**을 브라우저가 이 칸에 자동으로
-          //   채워, 앱 아이디 대신 이메일로 로그인하다 막히는 일이 실제로 있었다(2026-09-23).
-          //   앱 아이디에 '@' 가 들어간 사람도 있어 막지는 않고, 실패했을 때만 짚어 준다.
-          if (u.indexOf('@') > 0) msg = endDot(msg) + ' 이메일이 아니라 앱에서 쓰는 아이디를 넣었는지 확인해 주세요.';
+          // 메일 로그인(2026-12-03 §2-7 (1) · (6)) — 포털 로그인 칸(work.html)과 같은 웹 글. 401 은 메일 · 아이디 어느 쪽이 틀렸는지 말하지 않는다 ·
+          //   메일을 등록한 계정이 아이디로 오면 MAIL_ONLY + 가린 메일 · 대기 · 거절은 해요체 웹 글 · 그 밖은 서버 글 + 마침표.
+          //   예전의 「@」 덧붙임(메일 대신 앱 아이디를 넣으라던 글)은 뺐다 — 이제 메일로도 로그인한다.
+          var j = res.j || {}, msg;
+          if (res.status === 401) msg = '메일 주소, 아이디 또는 비밀번호가 맞지 않아요.';
+          else if (res.status === 403 && j.code === 'MAIL_ONLY') msg = endDot(j.error || '메일 주소로 로그인해 주세요') + (j.hint ? ' 등록한 메일: ' + j.hint : '');
+          else if (j.code === 'PENDING') msg = '가입 승인을 기다리고 있어요. 관리자가 승인하면 로그인할 수 있어요.';
+          else if (j.code === 'REJECTED') msg = '가입 신청이 승인되지 않았어요. 관리자에게 문의해 주세요.';
+          else msg = endDot(j.error || '로그인하지 못했어요');
           loginErr(msg); return;
         }
         ss(K_AT, res.j.access_token); ss(K_RT, res.j.refresh_token);
@@ -593,17 +606,20 @@
     return apiRetry('/rest/v1/profiles?select=perms,status,name&id=eq.' + encodeURIComponent(uid) + '&limit=1')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (rows) {
-        var p = rows && rows[0], m = me();
-        if (!p || !m) return;
-        m.perms = Array.isArray(p.perms) ? p.perms : [];
-        m.is_admin = m.perms.indexOf('driving_admin') >= 0;
-        if (p.name) m.name = p.name;
-        ss(K_ME, JSON.stringify(m));
+        var p = rows && rows[0];
+        if (!p || !me()) return;
+        // 받은 칸만 덮어 쓴다(meMerge — 그새 whoami 가 넣은 메일 칸을 지우지 않게, 2026-12-03)
+        var perms = Array.isArray(p.perms) ? p.perms : [], patch = { perms: perms, is_admin: perms.indexOf('driving_admin') >= 0 };
+        if (p.name) patch.name = p.name;
+        meMerge(patch);
       }).catch(function () { });
   }
 
   function enter() {
-    if (!me()) return;
+    var m0 = me();
+    if (!m0) return;
+    // 메일 로그인 문지기(2026-12-03 §2-7 (6)) — 자료를 받기 전에. 메일을 아직 등록하지 않았으면 포털 메일 등록 창으로 보내고 멈춘다.
+    if (mailGate(m0)) { $('login').style.display = 'none'; return; }
     $('login').style.display = 'none';
     $('app').style.display = 'block';
     buildCycleSelect();
@@ -616,6 +632,8 @@
       .then(function (a) {
         if (a && a.ok) {
           ACCT = a;
+          // 메일 칸(새 서버 · 스위치 켬일 때만 온다) — 저장본에 합치고 「내 계정」 상자를 다시 그린다(상자 높이는 상태와 상관없이 같다 — 자리 0px)
+          if (typeof a.mail_state === 'string') { meMerge(mailFields(a)); mailPaint(); }
           document.body.classList.toggle('is-master', !!a.can_manage_admin);
           // 주소가 권한 관리 화면이었으면 이제 들어갈 수 있다(프로필이 먼저 오면 마감 현황으로 떨어졌다). 마감 기간 설정(cycset)도 같은 사람만(2026-10-20).
           if (want0 && (want0.view === 'perm' || (want0.view === 'cycset' && VIEWS.cycset)) && VIEW !== want0.view && a.can_manage_admin && ME) {
@@ -2054,12 +2072,15 @@
       .every(function (v) { return (pct[v.id] || 0) >= 100; });
   }
   function myName() { return (ME && (ME.username || ME.app_username)) || ''; }
+  /** 지금 로그인 이름(2026-12-03 메일 로그인) — 로그인 메일을 등록했으면 그 메일, 아니면 아이디. 숨은 아이디 칸 · 「지금 로그인한 … 계정」 글에만 쓴다(자료의 주인은 늘 아이디 — myName). */
+  function loginName() { return (ME && ME.login_mail) || myName(); }
   /** 「본인 비밀번호」 칸 바로 앞에 두는 숨은 아이디 칸(2026-10-16 4차).
    *  이것이 없으면 크롬 비밀번호 관리자가 창 안의 다른 글 칸(직원에게 줄 새 비밀번호·본부 등)을 아이디로 알고,
    *  창이 닫힌 뒤 화면을 옮기면 「로그인 성공」으로 보고 비밀번호 저장·유출 경고 창을 띄웠다. 그 창이 떠 있는 동안
-   *  화면의 단추가 모두 반응하지 않았다(검증로봇: 비밀번호 초기화 → 조직도). 아이디를 알려 주면 이미 로그인한 계정으로 본다. */
+   *  화면의 단추가 모두 반응하지 않았다(검증로봇: 비밀번호 초기화 → 조직도). 아이디를 알려 주면 이미 로그인한 계정으로 본다.
+   *  값 = 지금 로그인 이름(loginName — 메일을 등록했으면 메일, 2026-12-03) — 브라우저가 저장한 「메일 + 비밀번호」가 비밀번호를 바꿀 때 같이 바뀌게. */
   function mineUserField() {
-    return '<input type="text" name="username" autocomplete="username" value="' + esc(myName()) + '" hidden readonly tabindex="-1" aria-hidden="true">';
+    return '<input type="text" name="username" autocomplete="username" value="' + esc(loginName()) + '" hidden readonly tabindex="-1" aria-hidden="true">';
   }
   /** 메뉴 숫자 = 앱 홈 배너의 의무 건수(이월 포함). 의무 대상이 아니면 0. */
   function eduTodo() {
@@ -2985,6 +3006,9 @@
         '<div class="fhint">바뀌면 관리자에게 알려 주세요. 바꿔 드려요.</div>') +
       '</tbody></table></div>');
 
+    // 로그인 메일(2026-12-03 §2-7 (5)) — 서버가 메일 칸을 줄 때만(옛 서버 · 스위치 꺼짐이면 구역째 없다 — 지금 화면과 같다)
+    if (mailNow().show) h += sect('로그인 메일', null, '', mailBox());
+
     h += sect('결재 서명', null, '', signPanel());
 
     h += sect('비밀번호 바꾸기', null, '',
@@ -3007,6 +3031,86 @@
         (hint ? '<div class="fhint">' + hint + '</div>' : '') + '</div></div>';
     }
   }
+
+  /* ── 로그인 메일(2026-12-03 — 계획 email1201 §2-7 (5) (6) · Task 11) ──
+     · mailNow: 프로필(drv_me — 로그인 응답 · whoami 를 meMerge)의 메일 칸. mail_state 가 없으면(옛 서버 · 스위치 꺼짐) show false — 상자도 문지기도 없다.
+     · mailBox: 다섯 상태(verified · needed · keep/car · keep/keep · keep/left)를 **한 칸에 겹쳐** 그리고 지금 상태만 보인다(나머지는 visibility:hidden · aria-hidden).
+       그래서 상자 높이 = 가장 긴 상태의 높이 — 어느 상태든 같고, 늦게 온 whoami 가 다른 상태를 가져와도 상자 · 아래 칸이 움직이지 않는다.
+       단추 둘도 한 칸에 겹친다(단추가 없는 상태도 그 자리를 남긴다 — 글 폭이 상태마다 같아 줄바꿈도 같다). 숨은 겹은 Tab 목록에서 빠진다.
+       메일 줄은 「이 화면에서 본 가장 긴 메일」(지금 메일 · 조직도 회사 메일 포함) 겹을 하나 더 숨겨 둬 메일이 바뀌어도 줄 수가 줄지 않는다.
+     · 단추 → 포털 메일 등록 창(work.html#mail · 등록 / 바꾸기 모드). 끝나거나 [취소]면 next(지금 내 계정 주소)로 돌아온다.
+     · mailGate: 운행일지 쪽 문지기 — 포털 mlNeed 와 글자까지 같은 식. 넘기기 전에 work_mail_hop 을 남기고, 30초 안에 넘겼는데 그 뒤 창이 안 떴으면
+       (= 창을 모르는 옛 포털 캐시가 곧바로 돌려보냄) 넘기지 않고 들어간다. ‘나중에 하기’ · 넘김 표시는 sessionStorage — 로그아웃(sessionEnd)이 지운다. */
+  var ML_T = {
+    ok: '확인됨',
+    verified: '웹에서는 이 메일로 로그인해요. 비밀번호를 잊으면 로그인 화면의 ‘비밀번호 찾기’에서 이 메일로 다시 정해요. 휴대폰 앱은 지금처럼 쓰면 돼요.',
+    neededT: '아직 메일을 등록하지 않았어요.', needed: '메일을 등록하면 웹에서 메일 주소로 로그인하고, 비밀번호를 잊어도 스스로 다시 정할 수 있어요.',
+    carT: '법인차 계정은 아이디로 로그인해요.', car: '여러 사람이 같이 쓰는 계정이라 메일을 등록하지 않아요. 비밀번호는 관리자에게 문의해 주세요.',
+    keepT: '이 계정은 아이디로 로그인해요.', keep: '관리자가 메일 없이 쓰도록 정한 계정이에요.',
+    left: '조직도에서 빠진 계정이라 메일을 등록하지 않아요. 문의는 관리자에게 해 주세요.',
+    change: '메일 바꾸기', add: '메일 등록'
+  };
+  var ML_GHOST = '';      // 이 화면에서 본 가장 긴 메일(줄 수를 지키는 숨은 겹 — 위 설명)
+  /** 메일 칸 일곱(서버 profile · whoami 와 같은 이름) — 받은 칸만 */
+  function mailFields(j) {
+    var o = {};
+    ['login_mail', 'mail_state', 'mail_why', 'mail_required', 'mail_org', 'mail_since', 'mail_priv'].forEach(function (k) { if (j && k in j) o[k] = j[k]; });
+    return o;
+  }
+  function mailNow() {
+    var m = ME || me() || {}, st = m.mail_state;
+    var show = st === 'verified' || st === 'needed' || st === 'keep';
+    return { show: show, state: show ? st : '', why: show ? String(m.mail_why || '') : '', mail: show ? String(m.login_mail || '') : '' };
+  }
+  function mailBox() {
+    var n = mailNow(); if (!n.show) return '';
+    var m = ME || me() || {};
+    [n.mail, String(m.mail_org || '')].forEach(function (x) { if (x.length > ML_GHOST.length) ML_GHOST = x; });
+    var k = n.state === 'keep' ? (n.why === 'car' || n.why === 'left' ? n.why : 'keep') : n.state;
+    // 긴 메일은 @ · 점 뒤에서 먼저 줄을 바꾼다(<wbr> — 조직도 메일 칸과 같은 꼴). 그래도 긴 조각은 어디서든 끊긴다(.mll overflow-wrap)
+    var vt = function (mail) { return '<b>' + esc(mail).replace(/([@.])/g, '$1<wbr>') + '</b> <span class="st ok">' + ML_T.ok + '</span>'; };
+    var lay = function (key, title, desc) {
+      var on = key === k;
+      return '<div class="mll' + (on ? ' on' : '') + '" data-mll="' + key + '"' + (on ? '' : ' aria-hidden="true"') + '>' +
+        '<div class="mlt">' + title + '</div><div class="mld">' + esc(desc) + '</div></div>';
+    };
+    var btn = function (go, label, on) {
+      return '<button class="btn' + (on ? ' mlon' : '') + '" data-mailgo="' + go + '"' + (on ? '' : ' tabindex="-1" aria-hidden="true"') + '>' + label + '</button>';
+    };
+    return '<div class="panel mlbox" id="mlBox" data-mlstate="' + k + '"><div class="mlstack">' +
+      lay('verified', vt(k === 'verified' ? n.mail : ''), ML_T.verified) +
+      lay('needed', '<b>' + ML_T.neededT + '</b>', ML_T.needed) +
+      lay('car', '<b>' + ML_T.carT + '</b>', ML_T.car) +
+      lay('keep', '<b>' + ML_T.keepT + '</b>', ML_T.keep) +
+      lay('left', '<b>' + ML_T.keepT + '</b>', ML_T.left) +
+      '<div class="mll" data-mll="ghost" aria-hidden="true"><div class="mlt">' + vt(ML_GHOST) + '</div><div class="mld">' + esc(ML_T.verified) + '</div></div>' +
+      '</div><div class="mlbtns">' + btn('change', ML_T.change, k === 'verified') + btn('add', ML_T.add, k === 'needed') + '</div></div>';
+  }
+  /** whoami 로 메일 칸이 바뀌었을 때 — 「내 계정」 상자만 바꿔 끼운다(높이는 같다). 상자가 없던 화면(처음으로 칸이 온 옛 저장본)은 다음 그림(render)이 그린다 */
+  function mailPaint() {
+    var b = $('mlBox'); if (!b || VIEW !== 'account') return;
+    if (!mailNow().show) return;
+    var w = document.createElement('div'); w.innerHTML = mailBox();
+    if (w.firstChild) b.parentNode.replaceChild(w.firstChild, b);
+  }
+  /** 포털 mlNeed(work.html)와 글자까지 같은 식 — 꼭 등록(mail_required)이어도 ‘나중에 하기’ 표시가 이긴다 */
+  function mlNeed(m) { return !!m && m.mail_state === 'needed' && ss('work_mail_later') !== m.username; }
+  /** 운행일지 문지기 — 넘기면 true(부른 쪽은 멈춘다). 30초 안에 넘겼고 그 뒤 창이 안 떴으면 넘기지 않는다(왕복 멈춤) */
+  function mailGate(m) {
+    if (!mlNeed(m)) return false;
+    var now = Date.now(), hop = +ss('work_mail_hop') || 0, shown = +ss('work_mail_shown') || 0;
+    if (hop && now - hop >= 0 && now - hop < 30000 && !(shown > hop)) return false;
+    ss('work_mail_hop', String(now));
+    // 돌아올 곳 = 지금 주소(hashOf() 는 아직 기본값이다 — 깊은 주소를 잃지 않게). 주소가 없으면 운행일지 첫 화면(#/)
+    var h = location.hash || '';
+    toPortal(/^#\/[A-Za-z0-9_\/~-]*$/.test(h) ? h : '#/');
+    return true;
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest && e.target.closest('[data-mailgo]');
+    if (!b || !b.closest('#mlBox') || getComputedStyle(b).visibility === 'hidden') return;
+    toPortal(hashOf(), '#mail');
+  });
 
   /* ── 회원 탈퇴(2026-12-02 계획 leave1201 Task 4) ──
      내 계정 맨 아래 구역 → 「회원 탈퇴」 → 서버에 탈퇴할 수 있는지 먼저 묻는다(leave_check — 읽기만) → 까닭이 있으면 막힘 창, 없으면 확인 창
@@ -3393,23 +3497,27 @@
   function signupSect() {
     if (SIGNUPS === null) { loadSignups(); return ''; }
     if (!SIGNUPS.length) return '';
+    // 메일 로그인(2026-12-03 §2-7 (7)) — 칸 이름 「메일」 · 본인 메일함으로 확인한 주소(mail_verified)에 딱지 「확인됨」 · 아래 글. 옛 서버(MAILS false)는 예전 그대로
+    var ml = mailsOn();
     return sect('가입 신청', SIGNUPS.length + '건', '',
       '<div class="panel"><div class="scroll" data-rows><table class="rcard"><thead><tr>' +
-      '<th>이름</th><th>아이디</th><th>부서 · 직급</th><th>회사 메일</th><th>업무용 차량</th><th>신청</th><th></th></tr></thead><tbody>' +
+      '<th>이름</th><th>아이디</th><th>부서 · 직급</th><th>' + (ml ? '메일' : '회사 메일') + '</th><th>업무용 차량</th><th>신청</th><th></th></tr></thead><tbody>' +
       SIGNUPS.map(function (x) {
         var busy = SIGNUP_BUSY === x.username;
         return '<tr><td><span class="lead">' + esc(x.name || '') + '</span></td>' +
           '<td class="mono">' + esc(x.username) + '</td>' +
           '<td class="dim">' + esc([x.dept, x.position].filter(Boolean).join(' · ') || '—') + '</td>' +
-          '<td class="dim">' + esc(x.email || '—') + '</td>' +
+          '<td class="dim">' + esc(x.email || '—') + (ml && x.mail_verified === true ? ' <span class="st ok">확인됨</span>' : '') + '</td>' +
           '<td class="dim">' + (x.uses_driving === false ? '운전 안 함(개인경비·결재만)' : '운전함') + '</td>' +
           '<td class="dim">' + (x.signup_at ? md(Date.parse(x.signup_at)) : '—') + '</td>' +
           '<td class="n ract" style="white-space:nowrap">' +
           '<button class="btn sm pri" data-signup="' + esc(x.username) + '" data-ok="1"' + (busy ? ' disabled' : '') + '>승인</button> ' +
           '<button class="btn sm" data-signup="' + esc(x.username) + '" data-ok="0"' + (busy ? ' disabled' : '') + '>거절</button></td></tr>';
       }).join('') + '</tbody></table></div></div>' +
-      '<div class="anote">업무 결재 포털에서 들어온 신청으로, 승인하면 그 아이디로 포털, 운행일지 웹, 앱에 로그인할 수 있어요. ' +
-      '적힌 회사 메일은 <b>본인 확인 전</b>이에요. 승인할 때 <b>조직도의 누구인지</b> 고르면 바로 결재자로 고를 수 있어요.</div>');
+      (ml ? '<div class="anote">‘확인됨’은 본인 메일함으로 인증번호를 받아 확인한 주소예요. 표시가 없는 메일은 <b>본인 확인 전</b>이에요. ' +
+          '승인할 때 <b>조직도의 누구인지</b> 고르면 바로 결재자로 고를 수 있어요.</div>'
+        : '<div class="anote">업무 결재 포털에서 들어온 신청으로, 승인하면 그 아이디로 포털, 운행일지 웹, 앱에 로그인할 수 있어요. ' +
+          '적힌 회사 메일은 <b>본인 확인 전</b>이에요. 승인할 때 <b>조직도의 누구인지</b> 고르면 바로 결재자로 고를 수 있어요.</div>'));
   }
   /** 가입 승인 때 이을 조직도 후보 — 아직 계정이 안 이어진 사람. 이름이 같은 사람을 맨 앞에. */
   function signupOrgOptions(x) {
@@ -3441,7 +3549,9 @@
     // 창 맨 위 구분선은 머리 줄 밑줄과 겹쳐 빈 줄처럼 보였다(내 계정과 같게 뺀다, 2026-10-19)
     $('pBody').innerHTML = '<div class="form" style="border-top:0;margin-top:0"><div class="anote">' + esc(x.name || u) + ' 님의 가입 신청을 <b>' +
       (ok ? '승인' : '거절') + '</b>할까요?' +
-      (ok ? ' 승인하면 이 아이디로 포털, 운행일지 웹, 앱에 로그인할 수 있어요.' +
+      // 메일 가입(본인 메일함으로 확인한 주소)은 웹은 메일 · 앱은 아이디로 로그인한다(2026-12-03 §2-7 (7))
+      (ok ? (x.mail_verified === true ? ' 승인하면 이 메일 주소로 포털과 운행일지 웹에 로그인하고, 앱에서는 아이디로 로그인해요.'
+          : ' 승인하면 이 아이디로 포털, 운행일지 웹, 앱에 로그인할 수 있어요.') +
           (x.uses_driving === false ? ' <b>업무용 차량을 운전하지 않는 분</b>이라 개인경비·결재함만 보여요.' : '')
         : ' 거절하면 이 아이디로는 로그인할 수 없고, 적어 낸 차량번호는 비워요.') + '</div>' +
       // ★ 결재자로 고를 수 있게 하려면 조직도에 이어야 한다(결재자 = 조직도에 있고 계정이 이어진 사람, 2026-10-02 결정).
@@ -3455,12 +3565,13 @@
         '<div class="frow"><label class="flab" for="suRole">직책</label><div class="fbody"><input class="inp" id="suRole" maxlength="30" placeholder="예) 팀장 · 센터장 (결재란에 찍힘)"></div></div>' +
         '<div class="frow"><label class="flab" for="suRank">직급</label><div class="fbody"><input class="inp" id="suRank" maxlength="30" value="' + esc(x.position || '') + '"></div></div>' +
         // 결재 알림이 팀즈로 먼저, 팀즈로 못 받으면 이 주소로 메일이 간다(알림 3판 2026-12-02) — 신청서의 메일은 본인 확인이 안 된 값이라 관리자가 보고 확정한다(R9).
-        '<div class="frow"><label class="flab" for="suOMail">알림 메일</label><div class="fbody"><input class="inp" id="suOMail" maxlength="80" value="' + esc(x.email || '') + '" placeholder="아이디@atecmobility.com">' +
+        //   회사 도메인 메일일 때만 미리 채운다(외부 메일은 빈칸 — 아래 검사가 회사 메일만 받는다, 2026-12-03 메일 로그인)
+        '<div class="frow"><label class="flab" for="suOMail">알림 메일</label><div class="fbody"><input class="inp" id="suOMail" maxlength="80" value="' + esc(coMail(x.email) ? x.email : '') + '" placeholder="아이디@atecmobility.com">' +
         '<div class="fhint">결재 알림이 팀즈로 먼저 가고, 팀즈로 못 받으면 이 주소로 메일이 가요. <b>본인 회사 메일이 맞는지</b> 확인하고, 모르면 비워 두세요.</div></div></div>' +
         '</div></div></div>' : '') +
       '<div class="frow"><label class="flab" for="suMine">본인 비밀번호</label><div class="fbody">' +
       mineUserField() + '<input class="inp" type="password" id="suMine" autocomplete="current-password">' +
-      '<div class="fhint">지금 로그인한 <b>' + esc(myName()) + '</b> 계정의 비밀번호를 입력해 주세요.</div></div></div></div>';
+      '<div class="fhint">지금 로그인한 <b>' + esc(loginName()) + '</b> 계정의 비밀번호를 입력해 주세요.</div></div></div></div>';
     $('pFoot').innerHTML = '<span style="flex:1"></span><button class="btn" data-close>취소</button>' +
       '<button class="btn pri" id="btnSignupGo" data-u="' + esc(u) + '" data-ok="' + (ok ? '1' : '0') + '">' + (ok ? '승인' : '거절') + '</button>';
     $('panel').classList.add('open');
@@ -3482,7 +3593,7 @@
     if (orgPick === 'new') {
       var tv = function (id) { return (($(id) || {}).value || '').trim(); };
       newOrg = { division: tv('suDiv'), team: tv('suTeam'), role: tv('suRole'), rank: tv('suRank'), email: tv('suOMail').toLowerCase() };
-      if (newOrg.email && !/^[a-z0-9._-]+@atecmobility\.com$/.test(newOrg.email)) { toast('알림 메일은 @atecmobility.com 주소만 쓸 수 있어요. 모르면 비워 두세요.', true); $('suOMail').focus(); return; }
+      if (newOrg.email && !coMail(newOrg.email)) { toast('알림 메일은 @' + coDomain() + ' 주소만 쓸 수 있어요. 모르면 비워 두세요.', true); $('suOMail').focus(); return; }
       if (!newOrg.division) { toast('조직도에 새로 넣으려면 사업부를 입력해 주세요.', true); $('suDiv').focus(); return; }
     }
     var go = $('btnSignupGo'); if (go) go.disabled = true;
@@ -3535,6 +3646,188 @@
             : '조직도에 연결하지 못했어요. 이미 다른 계정이 연결됐을 수 있으니 ‘조직도’에서 직접 연결해 주세요.';
       }).catch(function () { return '조직도에 연결하지 못했어요. ‘조직도’에서 직접 연결해 주세요.'; });
   }
+  /** 회사 메일 도메인 — 조직도(외주가 아닌 줄) 메일에서 가장 많은 도메인, 없으면 atecmobility.com. 가입 승인 창 「알림 메일」 미리 채움과 검사가 같이 쓴다. */
+  function coDomain() {
+    var n = {}, best = '', bn = 0;
+    ORG.forEach(function (o) {
+      if (o.outsourced || !o.email) return;
+      var d = String(o.email).trim().toLowerCase().split('@')[1];
+      if (!d) return;
+      n[d] = (n[d] || 0) + 1;
+      if (n[d] > bn) { bn = n[d]; best = d; }
+    });
+    return best || 'atecmobility.com';
+  }
+  function coMail(m) {
+    var s = String(m || '').trim().toLowerCase(), d = '@' + coDomain();
+    return s.length > d.length && s.slice(-d.length) === d && /^[a-z0-9._-]+$/.test(s.slice(0, -d.length));
+  }
+
+  /* ── 메일 로그인 — 권한 관리(2026-12-03 메일 로그인 §2-7 (7) · 계획 email1201 Task 12) ──
+     MAILS: null 아직 · false 옛 서버(내 프로필에 메일 칸이 없음 — 칸 · 둘째 줄 · 넷째 거르기 · ⋯ 항목을 그리지 않는다 · 예전 표 그대로) ·
+       { failed: true } 못 받음(자리는 그대로 두고 「–」) · { list: {아이디: {email, verified_at}}, keep: {아이디: 이유}, left: {아이디: 1}, recent: [...], required_from }.
+     받기는 권한 관리에 처음 들어올 때 한 번 — mail_list(읽기만 · isWrite) + 조직도에서 빠진 줄(활성 줄이 없는 계정 = 「아이디로만(조직도에서 빠짐)」, 서버
+       login_mail_state 와 같은 기준). 받으면 그 화면이면 다시 그린다(가입 신청과 같은 꼴 — keepSave 가 찾기 칸 초점 · 스크롤을 지킨다).
+     상태 차례도 login_mail_state 와 같다: 법인차 → 등록 메일 → 조직도에서 빠짐 → 아이디로만 표시 → 메일 없음.
+     자리 0px: 받기 전에도 칸 · 둘째 줄 · 수 자리(「–」 · 고정 폭)를 다 그려 두고 글만 바뀐다. */
+  var MAILS = null, MAILS_BUSY = false, MAIL_ADM = null;
+  var MAIL_WHY = { test: '심사용', outsourced: '외주', other: '기타' };
+  var MAIL_WHY_LONG = [['test', '스토어 심사용 시험 계정'], ['outsourced', '메일 없는 외주'], ['other', '기타']];
+  var MAIL_ACT = { signup_auto: '바로 가입', org_link: '조직도 연결', signup_pending: '승인 대기 가입' };
+  /** 이 화면에 메일 로그인을 그리나 — 내 프로필에 메일 칸(whoami)이 없으면 옛 서버로 보고 그리지 않는다. */
+  function mailsOn() {
+    if (MAILS === null && !(ME && typeof ME.mail_state === 'string')) MAILS = false;
+    return MAILS !== false;
+  }
+  function mailsReady() { return !!(MAILS && !MAILS.failed); }
+  function loadMails() {
+    if (MAILS !== null || MAILS_BUSY || !ACCT.can_manage_admin) return;
+    MAILS_BUSY = true;
+    var lst = apiRetry('/functions/v1/driving-account', { method: 'POST', body: JSON.stringify({ action: 'mail_list' }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }, function () { return null; }); })
+      .catch(function () { return null; });
+    var off = apiRetry('/rest/v1/driving_org?select=username,active&active=eq.false&username=not.is.null')
+      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    Promise.all([lst, off]).then(function (x) {
+      MAILS_BUSY = false;
+      var j = x[0] && x[0].ok ? x[0].j : null;
+      if (!j || j.ok !== true || j.mail !== 1) MAILS = { failed: true };
+      else {
+        var m = { list: {}, keep: {}, left: {}, recent: Array.isArray(j.recent) ? j.recent : [], required_from: j.required_from ? String(j.required_from).slice(0, 10) : null };
+        (Array.isArray(j.list) ? j.list : []).forEach(function (a) { if (a && a.username && a.email) m.list[a.username] = { email: String(a.email), verified_at: a.verified_at || '' }; });
+        (Array.isArray(j.keep) ? j.keep : []).forEach(function (k) { if (k && k.username) m.keep[k.username] = String(k.reason || 'other'); });
+        (Array.isArray(x[1]) ? x[1] : []).forEach(function (o) { if (o && o.username) m.left[o.username] = 1; });
+        MAILS = m;
+      }
+      if (VIEW === 'perm') render();
+    });
+  }
+  /** 그 계정의 메일 상태 — { pm: '1' 등록 메일 · '0' 메일 없음 · 'k' 아이디로만 · '' 모름, t: 둘째 줄 글, mail: 등록 메일 } */
+  function mailOf(u) {
+    if (MAILS === null) return { pm: '', t: '…', mail: '' };
+    if (!mailsReady()) return { pm: '', t: '–', mail: '' };
+    if (isCar(u)) return { pm: 'k', t: '아이디로만(법인차)', mail: '' };
+    var a = MAILS.list[u];
+    if (a) return { pm: '1', t: a.email, mail: a.email };
+    if (MAILS.left[u] && !ORG.some(function (o) { return o.username === u; })) return { pm: 'k', t: '아이디로만(조직도에서 빠짐)', mail: '' };
+    if (MAILS.keep[u]) return { pm: 'k', t: '아이디로만(' + (MAIL_WHY[MAILS.keep[u]] || MAIL_WHY.other) + ')', mail: '', keep: true };
+    return { pm: '0', t: '메일 없음', mail: '' };
+  }
+  /** 「메일 로그인」 칸(가입 신청 앞) — 첫 그림부터 같은 모양 · 받기 전 수 · 상태 글은 「–」. 꼭 등록할 날은 최고 관리자만 바꾼다(권한 관리자는 글만). */
+  function mailSect() {
+    if (!mailsOn()) return '';
+    loadMails();
+    var ok = mailsReady(), c = { k: '–', n: '–', e: '–' };
+    if (ok) {
+      c = { k: 0, n: 0, e: 0 };
+      Object.keys(USERS).forEach(function (u) { var p = mailOf(u).pm; if (p === '1') c.k++; else if (p === 'k') c.e++; else c.n++; });
+    }
+    var num = function (v) { return '<span class="mlcnt">' + (typeof v === 'number' ? n0(v) : esc(v)) + '</span>'; };
+    var req = ok ? MAILS.required_from : null;
+    var st = !ok ? '–' : req ? req + '부터 메일을 등록해야 쓸 수 있어요.' : '꺼져 있어요. 직원이 메일 등록을 미룰 수 있어요.';
+    return '<section class="sect" id="mlSect"><div class="hd"><h2>메일 로그인</h2><div class="sp"></div></div><div class="panel mlpanel">' +
+      '<div class="mlstat">메일로 로그인 ' + num(c.k) + '명 · 아직 ' + num(c.n) + '명 · 아이디로만 ' + num(c.e) + '명</div>' +
+      (ACCT.is_master ? '<div class="mlreq"><label class="mlrl" for="mlReqDate">꼭 등록할 날</label>' +
+        '<input class="inp" type="date" id="mlReqDate" value="' + esc(req || '') + '"' + (ok ? '' : ' disabled') + '>' +
+        '<span class="mlrb"><button class="btn sm" id="mlReqSave"' + (ok ? '' : ' disabled') + '>저장</button>' +
+        '<button class="btn sm" id="mlReqOff"' + (ok && req ? '' : ' disabled') + '>끄기</button></span></div>' : '') +
+      '<div class="mlreqst" id="mlReqSt" role="status" aria-live="polite">' + esc(st) + '</div>' +
+      '<div class="mlrecent"><span>최근 메일 가입 · 조직도 연결 (14일) ' + num(ok ? MAILS.recent.length : '–') + '건</span>' +
+      '<button class="btn sm" id="mlRecent"' + (ok ? '' : ' disabled') + '>보기</button></div>' +
+      '</div></section>';
+  }
+  /** 최근 메일 가입 · 조직도 연결(14일) — 옆 창 표(관리자가 잘못 이어진 것을 찾는 곳). 칸을 펼치지 않아 아래가 밀리지 않는다. */
+  function openMailRecent() {
+    if (!mailsReady()) return;
+    var rows = MAILS.recent;
+    var nm = function (u) {
+      if (USERS[u]) return nameOf(u);
+      var s = (SIGNUPS || []).filter(function (x) { return x.username === u; })[0];
+      return s && s.name ? s.name : '—';
+    };
+    openPanel('최근 메일 가입 · 조직도 연결', '최근 14일 · ' + n0(rows.length) + '건',
+      rows.length
+        ? '<div class="scroll"><table class="rcard mlrtab"><thead><tr><th>날짜</th><th>이름</th><th>아이디</th><th>메일</th><th>무엇</th></tr></thead><tbody>' +
+          rows.map(function (x) {
+            var t = Date.parse(x.at);
+            return '<tr><td class="dim">' + (isFinite(t) ? ymd(t) : '—') + '</td><td><span class="lead">' + esc(nm(x.username)) + '</span></td>' +
+              '<td class="dim">' + esc(x.username || '—') + '</td><td class="dim mlrmail">' + esc(x.email || '—') + '</td><td>' + esc(MAIL_ACT[x.action] || x.action || '—') + '</td></tr>';
+          }).join('') + '</tbody></table></div>' +
+          '<div class="anote">조직도 연결은 메일로 가입하거나 등록할 때 조직도의 같은 회사 메일 줄에 저절로 이은 것이에요. 잘못 이어졌으면 ‘조직도’에서 고쳐 주세요.</div>'
+        : '<div class="blank" style="padding:28px 0"><div class="t">최근 14일 동안 메일 가입이나 조직도 연결이 없어요.</div></div>',
+      '<span style="flex:1"></span><button class="btn" data-close>닫기</button>', true);
+  }
+  /** 메일 로그인 관리 확인 창 — kind: release(해제) · keep_on(아이디로만 표시) · keep_off(표시 끄기) · required(꼭 등록할 날 — date, null 이면 끔). 본인 비밀번호를 받는다. */
+  function openMailAdmin(kind, target, date) {
+    if (!mailsReady()) return;
+    var nm = target ? nameOf(target) : '', mo = target ? mailOf(target) : null, t, go;
+    var body = '<div class="form" style="border-top:0;margin-top:0">';     // 창 맨 위 빈 구분선 없음(권한 창과 같게)
+    if (kind === 'release') {
+      t = '메일 로그인 해제'; go = '해제';
+      body += '<div class="anote">' + esc(nm) + ' 님의 로그인 메일을 <b>해제</b>할까요? 해제하면 아이디로 로그인하고, 다음 로그인 때 메일을 다시 등록해요. 메일: ' + esc(mo.mail) + '</div>';
+    } else if (kind === 'keep_on') {
+      t = '아이디로만 로그인하게 표시'; go = '표시';
+      // 조직도 줄이 외주면 「메일 없는 외주」를 미리 고른다
+      var out = ORG.some(function (o) { return o.username === target && o.outsourced; });
+      body += '<div class="anote">' + esc(nm) + ' 님을 <b>아이디로만 로그인하는 계정</b>으로 표시할까요? 표시하면 메일을 등록하라는 창이 뜨지 않아요.</div>' +
+        '<div class="frow"><label class="flab" for="maWhy">이유</label><div class="fbody"><select class="inp" id="maWhy">' +
+        '<option value=""' + (out ? '' : ' selected') + '>고르세요</option>' +
+        MAIL_WHY_LONG.map(function (w) { return '<option value="' + w[0] + '"' + (out && w[0] === 'outsourced' ? ' selected' : '') + '>' + esc(w[1]) + '</option>'; }).join('') +
+        '</select></div></div>';
+    } else if (kind === 'keep_off') {
+      t = '아이디로만 표시 끄기'; go = '끄기';
+      body += '<div class="anote">' + esc(nm) + ' 님의 ‘아이디로만’ 표시를 <b>끌까요</b>? 끄면 다음 로그인 때 메일을 등록하게 돼요.</div>';
+    } else {
+      t = date ? '꼭 등록할 날 저장' : '꼭 등록 끄기'; go = date ? '저장' : '끄기';
+      body += date ? '<div class="anote"><b>' + esc(date) + '</b>부터 메일을 등록하지 않은 직원은 메일을 등록해야 계속 쓸 수 있어요.</div>'
+        : '<div class="anote">끄면 직원이 메일 등록을 미룰 수 있어요.</div>';
+    }
+    body += '<div class="frow"><label class="flab" for="maMine">본인 비밀번호</label><div class="fbody">' +
+      mineUserField() + '<input class="inp" type="password" id="maMine" autocomplete="current-password">' +
+      '<div class="fhint">지금 로그인한 <b>' + esc(loginName()) + '</b> 계정의 비밀번호를 입력해 주세요.</div></div></div></div>';
+    MAIL_ADM = { kind: kind, target: target || null, date: date || null };
+    openPanel(t, target ? nm + ' (' + target + ')' : '권한 관리', body,
+      '<span style="flex:1"></span><button class="btn" data-close>취소</button><button class="btn pri" id="btnMailAdmGo">' + go + '</button>');
+    var f = $('maMine'); if (f) f.focus();
+  }
+  /** 꼭 등록할 날 [저장] · [끄기] — 날짜를 먼저 화면에서 본다(요청 0번). */
+  function openMailRequired(off) {
+    if (!mailsReady() || !ACCT.is_master) return;
+    var d = off ? null : String(($('mlReqDate') || {}).value || '');
+    if (!off && !/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast('날짜를 골라 주세요.', true); var f = $('mlReqDate'); if (f) f.focus(); return; }
+    openMailAdmin('required', null, d);
+  }
+  function mailAdminGo() {
+    var a = MAIL_ADM; if (!a) return;
+    var pw = ($('maMine') || {}).value || '', why = a.kind === 'keep_on' ? (($('maWhy') || {}).value || '') : '';
+    if (a.kind === 'keep_on' && !why) { toast('이유를 골라 주세요.', true); $('maWhy').focus(); return; }
+    if (!pw) { toast('본인 비밀번호를 넣어 주세요.', true); $('maMine').focus(); return; }
+    var body = { action: 'mail_admin', kind: a.kind, password: pw };
+    if (a.kind === 'required') body.date = a.date; else body.target = a.target;
+    if (why) body.reason = why;
+    var btn = $('btnMailAdmGo'); if (btn) btn.disabled = true;     // 글은 그대로(폭 고정) — 끄기만
+    apiRetry('/functions/v1/driving-account', { method: 'POST', body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }, function () { return { ok: false, j: null }; }); })
+      .then(function (res) {
+        if (btn) btn.disabled = false;
+        var j = res.j || {};
+        if (!res.ok || j.ok !== true) {
+          // 서버 LATER(DB 오류) 글은 「메일을 보낼 수 없어요」라 이 화면에 맞지 않는다 — 이 화면 글로
+          toast(j.code === 'LATER' || !j.error ? '처리하지 못했어요. 잠시 후 다시 해 주세요.' : endDot(j.error), true);
+          var f = $('maMine'); if (j.code === 'BAD_PASSWORD' && f) { f.value = ''; f.focus(); }
+          return;
+        }
+        if (mailsReady()) {
+          if (a.kind === 'release') delete MAILS.list[a.target];
+          else if (a.kind === 'keep_on') MAILS.keep[a.target] = why;
+          else if (a.kind === 'keep_off') delete MAILS.keep[a.target];
+          else MAILS.required_from = a.date;
+        }
+        MAIL_ADM = null;
+        closePanel(); render();
+        toast(endDot(j.message || '처리했어요'));
+      }).catch(function () { if (btn) btn.disabled = false; toast('처리하지 못했어요. 잠시 후 다시 해 주세요.', true); });
+  }
   function viewPerm() {
     if (!LOADED) return head('권한 관리') + skeleton();
     var list = Object.keys(USERS).sort(function (a, b) {
@@ -3553,19 +3846,28 @@
       '한 번 더 확인해요.<br>' +
       '<b style="color:var(--ink-2)">권한 관리자</b>는 최고 관리자 계정이 지정해요. 이 화면에서 다른 직원을 관리자로 ' +
       '지정·해제하고 비밀번호를 초기화할 수 있어요. 최고 관리자 계정이나 다른 ‘권한 관리자’ 계정은 권한도 비밀번호도 바꿀 수 없어요.</div></section>';
+    h += mailSect();                        // 메일 로그인(2026-12-03) — 옛 서버면 ''
     h += signupSect();
+    // 메일 로그인 — 아이디 칸 둘째 줄 · 넷째 거르기 「메일 없음」 · ⋯ 항목(옛 서버면 예전 표 그대로)
+    var ml = mailsOn();
+    if (!ml && PERMF === 'nomail') PERMF = '';
+    var MO = {};
+    list.forEach(function (u) { MO[u] = ml ? mailOf(u) : null; });
     // 찾기·거르기(2026-10-07) — 치는 즉시 표가 좁혀진다(다시 그리지 않고 줄만 감춤 → 한글 조합이 안 끊긴다).
     var roleOf = function (u) {
       return u === ACCT.master ? 'mst' : MGRS.indexOf(u) >= 0 ? 'mgr' : USERS[u].is_admin ? 'adm' : 'usr';
     };
     var cntR = function (r) { return list.filter(function (u) { var k = roleOf(u); return r === 'adm' ? k !== 'usr' : k === r; }).length; };
+    var segs = [['', '전체', list.length], ['adm', '관리자', cntR('adm')], ['usr', '일반', cntR('usr')]];
+    // 「메일 없음」 수는 받기 전 「–」 — 숫자 자리 폭이 고정이라(.mlcnt) 받은 뒤에도 거르기 줄이 그대로다
+    if (ml) segs.push(['nomail', '메일 없음', mailsReady() ? list.filter(function (u) { return MO[u].pm === '0'; }).length : '–']);
     var bar = '<div class="permbar">' +
       '<label class="field permq">' + ic('search', 15) +
-      '<input id="permQ" autocomplete="off" placeholder="이름 · 아이디 · 소속(팀·센터·사업부)으로 찾기" value="' + esc(PERMQ) + '" aria-label="직원 찾기">' +
+      '<input id="permQ" autocomplete="off" placeholder="' + (ml ? '이름 · 아이디 · 메일 · 소속으로 찾기' : '이름 · 아이디 · 소속(팀·센터·사업부)으로 찾기') + '" value="' + esc(PERMQ) + '" aria-label="직원 찾기">' +
       '<button class="permx" id="permX" aria-label="검색어 초기화"' + (PERMQ ? '' : ' hidden') + '>' + ic('close', 12) + '</button></label>' +
-      '<div class="seg">' + [['', '전체', list.length], ['adm', '관리자', cntR('adm')], ['usr', '일반', cntR('usr')]].map(function (c) {
+      '<div class="seg">' + segs.map(function (c) {
         return '<button class="' + (PERMF === c[0] ? 'on' : '') + '" data-permf="' + c[0] + '" aria-pressed="' + (PERMF === c[0]) + '">' +
-          c[1] + ' <span class="c">' + n0(c[2]) + '</span></button>';
+          c[1] + ' <span class="c' + (c[0] === 'nomail' ? ' mlcnt' : '') + '">' + (typeof c[2] === 'number' ? n0(c[2]) : c[2]) + '</span></button>';
       }).join('') + '</div>' +
       '<span class="permcnt" id="permCnt"></span></div>';
     h += sect('직원', '<span id="permN">' + list.length + '명</span>', '', bar +
@@ -3573,11 +3875,16 @@
       '<th>이름</th><th>아이디</th><th>소속</th><th>권한</th><th>업무용 차량</th><th></th></tr></thead><tbody>' +
       list.map(function (u) {
         var x = USERS[u], op = orgPath(u), oo = orgOf(u) || {};
-        var hay = [x.name || '', u, x.dept || '', op.div, op.team, op.unit, oo.rank || '', oo.role || '', x.position || ''].join(' ').toLowerCase();
-        return '<tr data-pq="' + esc(hay) + '" data-pr="' + roleOf(u) + '">' +
+        var mo = MO[u];
+        var hay = [x.name || '', u, x.dept || '', op.div, op.team, op.unit, oo.rank || '', oo.role || '', x.position || '', mo ? mo.mail : ''].join(' ').toLowerCase();
+        return '<tr data-pq="' + esc(hay) + '" data-pr="' + roleOf(u) + '"' + (mo ? ' data-pm="' + mo.pm + '"' : '') + '>' +
           // 법인차(공용) 계정은 이름 옆 딱지 「법인차」(2026-12-01 — 법인차 표 CAR 로만 판단, 계정 이름은 안 본다). 찾기 형광펜이 이름 칸만 다시 그리게 딱지는 그 밖에
           '<td><span class="lead" data-pt="' + esc(x.name || u) + '">' + esc(x.name || u) + '</span>' + (isCar(u) ? carTag() : '') + '</td>' +
-          '<td class="dim" data-pt="' + esc(u) + '">' + esc(u) + '</td>' +
+          // 메일 로그인이면 아이디 칸이 두 줄 — 첫 줄 아이디 · 둘째 줄 .pmail(등록 메일 · 메일 없음 · 아이디로만(…) · 받는 중 … · 못 받음 –). 칸(.pidc)은 data-pt 를
+          //   그대로 두되(줄 찾기) 형광펜은 안쪽 두 줄만 다시 그린다(permFilter). 둘째 줄 형광펜은 등록 메일일 때만
+          (mo ? '<td class="dim pidc" data-pt="' + esc(u) + '"><span class="pid" data-pt="' + esc(u) + '">' + esc(u) + '</span>' +
+              '<span class="pmail"' + (mo.mail ? ' data-pt="' + esc(mo.mail) + '"' : '') + '>' + esc(mo.t) + '</span></td>'
+            : '<td class="dim" data-pt="' + esc(u) + '">' + esc(u) + '</td>') +
           (function () {
             // 소속 칸도 찾은 글자에 형광펜이 들어가게 data-pt 를 단다(orgCell 과 같은 모양).
             var a = orgName(op), b = [op.team ? op.div : '', op.unit].filter(Boolean).join(' · ');
@@ -3597,6 +3904,12 @@
               it.push(['data-perm="' + esc(u) + '" data-on="' + (x.is_admin ? '0' : '1') + '"', x.is_admin ? '관리자 해제' : '관리자 지정']);
               if (master) it.push(['data-permmgr="' + esc(u) + '" data-on="' + (MGRS.indexOf(u) >= 0 ? '0' : '1') + '"', MGRS.indexOf(u) >= 0 ? '권한 관리자 해제' : '권한 관리자 지정']);
               it.push(['data-pwreset="' + esc(u) + '"', '비밀번호 초기화', true]);
+              // 메일 로그인(2026-12-03) — 받은 뒤에만. 해제(등록 메일 줄 · 위험) · 아이디로만 표시(메일 없는 줄) · 표시 끄기(표시된 줄). 법인차 · 조직도에서 빠진 줄은 없음
+              if (mo && mailsReady()) {
+                if (mo.pm === '1') it.push(['data-mailrel="' + esc(u) + '"', '메일 로그인 해제', true]);
+                else if (mo.pm === '0') it.push(['data-mailkeep="' + esc(u) + '"', '아이디로만 로그인하게 표시']);
+                else if (mo.keep) it.push(['data-mailunkeep="' + esc(u) + '"', '아이디로만 표시 끄기']);
+              }
             }
             it.push(['data-drvset="' + esc(u) + '" data-on="' + (x.uses_driving === false ? '1' : '0') + '"', x.uses_driving === false ? '운전함으로 바꾸기' : '운전 안 함으로 바꾸기']);
             // 법인차 표시 켜기 · 끄기(2026-12-01) — 운전 항목처럼 모든 줄(본인 · 고정 계정도). data-on = 바꿀 값
@@ -3699,11 +4012,13 @@
     };
     Array.prototype.forEach.call(t.querySelectorAll('tbody tr[data-pq]'), function (tr) {
       var r = tr.dataset.pr;
-      var okF = !PERMF || (PERMF === 'adm' ? r !== 'usr' : r === PERMF);
+      // 「메일 없음」(2026-12-03) — 받은 메일 상태가 '0' 인 줄만(받기 전에는 고를 줄이 없다)
+      var okF = !PERMF || (PERMF === 'adm' ? r !== 'usr' : PERMF === 'nomail' ? tr.dataset.pm === '0' : r === PERMF);
       var okQ = words.every(function (w) { return tr.dataset.pq.indexOf(w) >= 0; });
       tr.hidden = !(okF && okQ);
       if (!tr.hidden) n++;
-      Array.prototype.forEach.call(tr.querySelectorAll('[data-pt]'), function (c) { c.innerHTML = mark(c.dataset.pt); });
+      // 두 줄 아이디 칸(.pidc)은 칸째 다시 쓰지 않는다 — 안쪽 아이디 · 메일 줄이 따로 형광펜을 받는다
+      Array.prototype.forEach.call(tr.querySelectorAll('[data-pt]'), function (c) { if (!c.classList.contains('pidc')) c.innerHTML = mark(c.dataset.pt); });
     });
     var none = t.querySelector('.permnone'); if (none) none.hidden = n > 0;
     var c = $('permN'); if (c) c.textContent = (q || PERMF ? n0(n) + ' / ' : '') + n0(t.querySelectorAll('tbody tr[data-pq]').length) + '명';
@@ -3735,7 +4050,7 @@
     }
     body += '<div class="frow"><label class="flab" for="rsMine">본인 비밀번호</label><div class="fbody">' +
       mineUserField() + '<input class="inp" type="password" id="rsMine" autocomplete="current-password">' +
-      '<div class="fhint">지금 로그인한 <b>' + esc(myName()) + '</b> 계정의 비밀번호를 입력해 주세요.</div>' +
+      '<div class="fhint">지금 로그인한 <b>' + esc(loginName()) + '</b> 계정의 비밀번호를 입력해 주세요.</div>' +
       '</div></div></div>';
     $('pBody').innerHTML = body;
     $('pFoot').innerHTML = '<span style="flex:1"></span>' +
@@ -16969,6 +17284,14 @@ window.EduGuard = {
     // 법인차 표시 켜기 · 끄기(2026-12-01 — 권한 관리 「⋯」)
     if ((el = e.target.closest('[data-carset]'))) { openCarSet(el.dataset.carset, el.dataset.on === '1'); return; }
     if ((el = e.target.closest('#btnCarSetGo'))) { if (!el.disabled) runCarSet(el.dataset.target, el.dataset.on === '1'); return; }
+    // 메일 로그인(2026-12-03 — 권한 관리 「⋯」 해제 · 아이디로만 · 꼭 등록 날 · 최근 목록)
+    if ((el = e.target.closest('[data-mailrel]'))) { openMailAdmin('release', el.dataset.mailrel); return; }
+    if ((el = e.target.closest('[data-mailkeep]'))) { openMailAdmin('keep_on', el.dataset.mailkeep); return; }
+    if ((el = e.target.closest('[data-mailunkeep]'))) { openMailAdmin('keep_off', el.dataset.mailunkeep); return; }
+    if ((el = e.target.closest('#btnMailAdmGo'))) { if (!el.disabled) mailAdminGo(); return; }
+    if (e.target.closest('#mlReqSave')) { openMailRequired(false); return; }
+    if (e.target.closest('#mlReqOff')) { openMailRequired(true); return; }
+    if (e.target.closest('#mlRecent')) { openMailRecent(); return; }
     if ((el = e.target.closest('[data-pwreset]'))) {
       openPermConfirm('pw', el.dataset.pwreset, false); return;
     }
@@ -17486,9 +17809,10 @@ window.EduGuard = {
   });
   $('loginBtn').addEventListener('click', doLogin);
   /** 로그인은 업무 결재 포털(work.html)에서 한다(2026-10-06). next = 로그인 뒤 돌아올 운행일지 화면(#/…). */
-  function toPortal(next) {
+  /** frag = '#mail' 이면 주소 끝에 붙인다(포털이 로그인 메일 등록 · 바꾸기 창을 연다 — 2026-12-03). 그 밖의 값은 버린다. */
+  function toPortal(next, frag) {
     var n = /^#\/[A-Za-z0-9_\/~-]*$/.test(next || '') ? next : '';   // ~ = 기간 범위 주소(2026-08~2026-10)
-    location.replace('work.html' + (n ? '?next=' + encodeURIComponent(n) : ''));
+    location.replace('work.html' + (n ? '?next=' + encodeURIComponent(n) : '') + (frag === '#mail' ? '#mail' : ''));
   }
   function signOut(e) {
     var click = !!(e && e.type === 'click');
@@ -17507,6 +17831,8 @@ window.EduGuard = {
     ss(K_AT, null); ss(K_RT, null); ss(K_ME, null);
     // 메뉴 갈래도 지운다(2026-10-08) — 같은 탭에서 다른 사람이 로그인하면 앞사람의 갈래(개인경비)로 열리지 않게.
     try { sessionStorage.removeItem('drv_navmode'); } catch (e2) { }
+    // 로그인 메일 ‘나중에 하기’ · 넘김 표시(2026-12-03) — 다음 사람(같은 탭 다시 로그인)에게 남기지 않는다(포털 leave 도 같은 셋을 지운다)
+    ss('work_mail_later', null); ss('work_mail_hop', null); ss('work_mail_shown', null);
     tabMemClear();
     toPortal(next);
   }

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>개인정보 수집 · 이용 안내 · ATEC 업무 결재 포털</title>
+<meta name="description" content="업무 결재 포털의 메일 가입과 메일 로그인 등록에서 모으는 개인정보와 쓰는 곳을 알려 드려요">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<!--
+  개인정보 수집 · 이용 안내 (2026-12 · 계획 email1201 Task 15)
+  · 로그인 없이 열리는 공개 안내 한 판. 메일 가입 창 · 메일 등록 창의 [보기]가 새 탭으로 연다.
+  · 맨 위 판 이름은 web/login-mail.js 의 PRIVACY_VER · 서버 _shared/login-mail.ts 의 PRIVACY_VER 와 같아야 한다
+    (web/test/login-mail.test.mjs 가 견줌). 글을 바꾸면 세 곳의 판 이름을 함께 올린다 — 옛 판 화면의 동의는 서버가 막는다.
+  · 2026-12 판 글은 운영 책임자가 2026-12-03 확인했다(「이대로」). 이 리포는 공개다 — 실명 · 실제 메일 · 자료를 넣지 않는다.
+  · 색 · 글꼴은 work.html 과 같은 토큰. 글자 크기 · 줄 간격은 정해 둔 단계만(typescale.test.js).
+-->
+<style>
+:root{
+  --red:#D70051; --red-700:#A3003D; --red-50:#FCEEF3;
+  --ink:#111111; --ink-2:#2F3941; --grey:#5A666F; --grey-2:#6B7882; --line:#D9D9D9; --line-2:#ECEEF0;
+  --bg:#FFFFFF; --soft:#F6F6F7; --ok:#0C7A57; --warn:#96620A; --warn-50:#FCF5E9;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,system-ui,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic","Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);
+  word-break:keep-all;overflow-wrap:anywhere;-webkit-text-size-adjust:100%;font-variant-numeric:tabular-nums}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.wrap{max-width:760px;margin:0 auto;padding-inline:24px}
+.top{border-bottom:1px solid var(--line-2)}
+.top .wrap{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-block:10px}
+.top .nm{font-size:14px;font-weight:700;color:var(--ink-2)}
+.top a{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:700;color:var(--ink-2);text-decoration:none}
+.top a:hover{color:var(--red)}
+main{padding-block:32px 56px}
+.ver{display:inline-block;margin:0 0 12px;padding:4px 10px;background:var(--warn-50);color:var(--warn);font-size:13px;font-weight:700;line-height:1.4}
+h1{margin:0 0 12px;font-size:24px;line-height:1.4;font-weight:800}
+.lead{margin:0 0 28px;font-size:15px;line-height:1.7;color:var(--ink-2)}
+section{padding:20px 0;border-top:1px solid var(--line-2)}
+h2{margin:0 0 8px;font-size:17px;line-height:1.4;font-weight:800}
+p,li{font-size:15px;line-height:1.7;color:var(--ink-2)}
+p{margin:0}
+ul{margin:0;padding-left:20px}
+li+li{margin-top:4px}
+.note{margin-top:28px;padding:16px;background:var(--soft);font-size:14px;line-height:1.6;color:var(--grey)}
+@media (max-width:480px){
+  .wrap{padding-inline:16px}
+  main{padding-block:24px 40px}
+  h1{font-size:20px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <span class="nm">ATEC 업무 결재 포털</span>
+    <a href="work.html">포털로 가기</a>
+  </div>
+</header>
+<main class="wrap">
+  <p class="ver" id="privVer">판: 2026-12</p>
+  <h1>개인정보 수집 · 이용 안내</h1>
+  <p class="lead">메일로 가입하거나 로그인 메일을 등록할 때 아래 내용에 동의해야 해요. 무엇을 모으고 어디에 쓰는지 알려 드려요.</p>
+
+  <section aria-labelledby="s1">
+    <h2 id="s1">1. 모으는 것</h2>
+    <ul>
+      <li>이름, 아이디, 로그인 메일, 부서, 직급</li>
+      <li>운행, 경비, 법인카드 자료와 증빙 사진</li>
+      <li>접속 기록: 로그인 시각, 잘못 넣은 횟수</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="s2">
+    <h2 id="s2">2. 쓰는 곳</h2>
+    <ul>
+      <li>로그인과 본인 확인</li>
+      <li>결재와 정산</li>
+      <li>알림(메일, 팀즈, 앱)</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="s3">
+    <h2 id="s3">3. 보관</h2>
+    <p>계정이 있는 동안 보관해요. 회원 탈퇴하면 바로 모두 지워요. 다만 회사가 법으로 보관해야 하는 정산 자료는 회사 규정에 따라요.</p>
+  </section>
+
+  <section aria-labelledby="s4">
+    <h2 id="s4">4. 다른 곳에 주는지</h2>
+    <p>다른 곳에 주지 않아요. 메일 발송은 회사 메일 서버를 쓰고, 회사 밖 메일 주소로 보낼 때만 메일 발송 업체를 거쳐요.</p>
+  </section>
+
+  <section aria-labelledby="s5">
+    <h2 id="s5">5. 동의하지 않으면</h2>
+    <p>동의하지 않으면 메일 가입과 메일 로그인 등록을 할 수 없어요. 아이디 가입 신청은 관리자에게 요청할 수 있어요.</p>
+  </section>
+
+  <section aria-labelledby="s6">
+    <h2 id="s6">6. 묻고 싶은 것</h2>
+    <p>묻고 싶은 것은 운행일지 관리자에게 알려 주세요.</p>
+  </section>
+
+  <p class="note">글이 바뀌면 판 이름이 바뀌고, 다음 가입이나 메일 등록 때 다시 동의를 받아요.</p>
+</main>
+</body>
+</html>
