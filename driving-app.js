@@ -4108,7 +4108,11 @@
     } else {
       body += '<div class="anote">' + esc(nm) + ' 님을 <b>' +
         (enabled ? '운행일지 관리자로 지정' : '관리자에서 해제') + '</b>할까요?' +
-        (enabled ? ' 전 직원의 운행, 정산, 증빙을 보고 계기판을 고칠 수 있게 돼요.' : '') +
+        // 단계 스위치가 켜졌으면(scope1203) 그냥 관리자는 조직도의 자기 팀만 본다 — 위 안내 칸과 같은 판정(scopeNow().enforced). 꺼짐이면 예전 글
+        (!enabled ? '' : scopeNow().enforced
+          ? ' 조직도에서 속한 팀의 운행, 정산, 증빙만 보고 계기판을 고칠 수 있어요. ' +
+            (ACCT.is_master ? '전 직원을 보려면 권한 관리자로 지정해 주세요.' : '전 직원을 보는 권한 관리자는 최고 관리자가 지정해요.')
+          : ' 전 직원의 운행, 정산, 증빙을 보고 계기판을 고칠 수 있게 돼요.') +
         '</div>';
     }
     body += '<div class="frow"><label class="flab" for="rsMine">본인 비밀번호</label><div class="fbody">' +
@@ -13653,10 +13657,12 @@
     var done = at(a.closed_at), full = PR ? PR.badge(kind, a) : '';
     if (!full) return { l1: '<span class="st ok">결재 완료</span>', l2: done ? done + ' 완료' : '', tip: tip };
     var s = PR.stat(kind, a.id), i = full.indexOf('>');
-    var last = s && s.n ? '마지막 ' + (PR.kst ? PR.kst(s.last_at) : at(s.last_at)) + ((s.last_name || s.last_by) ? ' ' + (s.last_name || s.last_by) : '') : done ? done + ' 완료' : '';
+    // 둘째 줄 — 마지막으로 출력한 사람 · 날짜(「홍길동 · 12.03」). 예전 「마지막 12.03 17:58 홍길동」은 칸(PC 104px)보다 길어 이름이 「…」로 잘렸다(permfix1203) —
+    //   이름을 앞에 두고 시각은 title 로. 이름이 아주 길 때만 「…」. 출력 전이면 결재 완료 시각. title = 결재 완료 시각 · 마지막 출력 시각 · 사람 전부
+    var who = s && s.n ? String(s.last_name || s.last_by || '') : '', when = s && s.n ? (PR.kst ? PR.kst(s.last_at) : at(s.last_at)) : '';
+    var last = s && s.n ? (who ? who + ' · ' : '') + String(when).split(' ')[0] : done ? done + ' 완료' : '';
     return { l1: full.slice(0, i + 1).replace(/class="prb( [a-z]+)?"/, function (m, k) { return 'class="prb' + (k || '') + ' fbpr"'; }) + (s && s.n ? '출력 ' + n0(s.n) + '회' : '미출력') + '</button>',
-      // 둘째 줄 — 마지막 출력 시각 · 사람(예전 긴 딱지 「출력 N회 · 마지막 MM.DD HH:MM 이름」의 뒤쪽) · 출력 전이면 결재 완료 시각. 전체 결재 완료 시각은 title
-      l2: last, tip: tip + (s && s.n && tip ? ' · 마지막 출력 ' + last.slice(4) : '') };
+      l2: last, tip: s && s.n ? [tip, ('마지막 출력 ' + when + (who ? ' ' + who : '')).trim()].filter(Boolean).join(' · ') : tip };
   }
   /** 진행 막대 + 글 — 완료 · 결재 중 · 반려 · 상신 전(현황과 같은 넷) */
   function fbBar(c) {
@@ -15744,7 +15750,8 @@ window.EduGuard = {
   function viewHipass() {
     if (!LOADED) return head(isAll() ? '하이패스 비교 (전체)' : '하이패스 비교') + skeleton();
     var h = head(isAll() ? '하이패스 비교 (전체)' : '하이패스 이용내역',
-      isAll() ? '하이패스 이용내역 PDF로 전 직원 통행료를 확정해요.'
+      // 팀 · 사업부 관리자는 그 이름(scopeWho — 「전 직원」 글은 전체 관리자에게만, permfix1203) · 못 읽음 · 소속 없음은 「누구」 없이
+      isAll() ? '하이패스 이용내역 PDF로 ' + (scopeNow().mode === 'all' ? '전 직원 ' : scopeWho()) + '통행료를 확정해요.'
               : 'PDF를 올리면 통과 시각으로 맞는 운행을 찾아 줘요. 확정하면 그날 통행료 증빙이 돼요.');
     if (isMulti()) return singleOnly(isAll() ? '하이패스 비교 (전체)' : '하이패스 비교', '하이패스 비교');
 
