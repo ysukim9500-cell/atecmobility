@@ -646,6 +646,7 @@
       // 기다리는 사이 서버 기간 설정이 바뀌었으면 처음 보일 기간을 새 규칙으로(주소에 기간이 있으면 그것 — applyHash)
       if (JSON.stringify(CR.raw()) !== rules0 && !(h0 && h0.a)) CYC = defCyc(VIEW);
       if (h0) applyHash(h0);
+      if (h0 && h0.doc) docGo(h0.doc);    // 알림 주소의 문서 꼬리 — 다 받아 그린 뒤 그 문서를 연다(아래 replaceState 가 꼬리를 지운다)
       // 경로·질의를 함께 적는다 — '#…' 만 넘기면 <base> 가 있는 쪽에서는 그 기준으로 풀려 경로가 바뀐다.
       try { history.replaceState(null, '', location.pathname + location.search + hashOf()); } catch (e) { }
       loadAll();
@@ -903,12 +904,15 @@
     try { location.hash = h; } catch (e) { }
     setTimeout(function () { HASH_LOCK = false; }, 0);
   }
-  /** 주소에서 화면·기간을 읽는다. 못 읽으면 null. */
+  /** 주소에서 화면·기간을 읽는다. 못 읽으면 null.
+   *  끝의 문서 꼬리 「/<driving|expense|card><번호>」(알림 3판 2026-12-02 — 알림 단추가 그 문서로, 서버 approval-act/kinds.ts docTail)는 doc 으로 —
+   *  #/inbox/driving7 · #/inbox/2026-10/expense12 · #/close/2026-10/driving7. 꼬리는 주소에 남기지 않는다(hashOf 에 없음 · 읽은 뒤 바꿔 씀). */
   function readHash() {
-    var m = /^#\/([a-z_]+)(?:\/(\d{4}-\d{1,2}b?)(?:~(\d{4}-\d{1,2}b?))?)?$/.exec(location.hash || '');
+    var m = /^#\/([a-z_]+)(?:\/(\d{4}-\d{1,2}b?)(?:~(\d{4}-\d{1,2}b?))?)?(?:\/(driving|expense|card)([1-9]\d{0,14}))?$/.exec(location.hash || '');
     if (!m) return null;
     var a = m[2] ? parseCyc(m[2]) : null, b = m[3] ? parseCyc(m[3]) : null;
-    return { view: OLD_VIEWS[m[1]] || m[1], a: a, b: b };          // 예전 관리 화면 주소는 「현황」으로
+    return { view: OLD_VIEWS[m[1]] || m[1], a: a, b: b,           // 예전 관리 화면 주소는 「현황」으로
+      doc: m[4] ? { kind: m[4], id: Number(m[5]) } : null };
   }
 
   /* ══════════════════ 데이터 적재 ══════════════════
@@ -3450,9 +3454,9 @@
         '<div class="frow"><label class="flab" for="suTeam">팀</label><div class="fbody"><input class="inp" id="suTeam" maxlength="60" value="' + esc(x.dept || '') + '"></div></div>' +
         '<div class="frow"><label class="flab" for="suRole">직책</label><div class="fbody"><input class="inp" id="suRole" maxlength="30" placeholder="예) 팀장 · 센터장 (결재란에 찍힘)"></div></div>' +
         '<div class="frow"><label class="flab" for="suRank">직급</label><div class="fbody"><input class="inp" id="suRank" maxlength="30" value="' + esc(x.position || '') + '"></div></div>' +
-        // 팀즈 결재 알림이 이 주소로 간다 — 신청서의 메일은 본인 확인이 안 된 값이라 관리자가 보고 확정한다(R9).
+        // 결재 알림이 팀즈로 먼저, 팀즈로 못 받으면 이 주소로 메일이 간다(알림 3판 2026-12-02) — 신청서의 메일은 본인 확인이 안 된 값이라 관리자가 보고 확정한다(R9).
         '<div class="frow"><label class="flab" for="suOMail">알림 메일</label><div class="fbody"><input class="inp" id="suOMail" maxlength="80" value="' + esc(x.email || '') + '" placeholder="아이디@atecmobility.com">' +
-        '<div class="fhint">팀즈 결재 알림이 이 주소로 가요. <b>본인 회사 메일이 맞는지</b> 확인하고, 모르면 비워 두세요.</div></div></div>' +
+        '<div class="fhint">결재 알림이 팀즈로 먼저 가고, 팀즈로 못 받으면 이 주소로 메일이 가요. <b>본인 회사 메일이 맞는지</b> 확인하고, 모르면 비워 두세요.</div></div></div>' +
         '</div></div></div>' : '') +
       '<div class="frow"><label class="flab" for="suMine">본인 비밀번호</label><div class="fbody">' +
       mineUserField() + '<input class="inp" type="password" id="suMine" autocomplete="current-password">' +
@@ -8773,6 +8777,45 @@
     };
     setTimeout(align, 40);
   }
+  /** 알림 주소의 문서 꼬리(알림 3판 2026-12-02 더한 범위 ① — readHash 의 doc { kind: driving|expense|card, id })로 그 문서를 연다.
+   *  결재함이면 그 문서의 갈래 결재함에서 그 카드로 가고(알림 종 noteOpen 과 같은 길 — 갈래 · 전체 기간 · NOTE.focus) 「문서 보기」를 펼친다.
+   *  결재함에 그 카드가 없으면(없는 번호 · 볼 수 없는 문서 · 그 갈래 모듈이 없음) 한 줄 안내와 결재함만.
+   *  결재함이 아닌 화면(#/close/2026-10/driving7 — 반려된 내 운행일지)은 그 기간 그 화면이 곧 그 문서 자리라 화면 · 기간만(applyHash).
+   *  later — 기간이 바뀌어 다시 받는 중이면 받아 그린 뒤에. 아직 안 받았으면 늘 그 뒤에. */
+  function docGo(d, later) {
+    var run = function () {
+      if (VIEW !== 'inbox' || !d) return;
+      var kind = d.kind === 'driving' ? '' : d.kind, kd = kindDef(kind);
+      var sys = !kind ? 'd' : kd ? (kd.mode || 'x') : '';
+      var a = sys ? apprFind(d.id, kind) : null, key = (kind || 'd') + ':' + d.id;
+      if (a) {
+        if (!noDriving() || sys !== 'd') NAV_MODE = sys;     // 운전 안 하는 사람의 운행일지 문서는 개인경비 결재함 아래 칸에 있다(noteOpen 과 같다)
+        INBOX_F = 'all'; INBOX_ALLCYC = true; INBOX_Q = ''; INBOX_D1 = ''; INBOX_D2 = '';
+        try { sessionStorage.setItem(apvSsKey(kind, d.id), '1'); } catch (e) { }   // 「문서 보기」를 펼친 채로 그린다(사람이 누른 것과 같은 기억)
+      }
+      // 결재함 A안 — 다른 문서로 간다: 보던 문서를 알림 없이 비운다(알림 종 noteOpen 과 같다 — 그대로 두면 「빠져서 닫았어요」가 잘못 뜬다)
+      if (ibOn() && INBOX_SEL && INBOX_SEL !== key) { ibBack(); INBOX_SEL = ''; IB_SWPEND = false; ibSync(); }
+      render();
+      // 결재함 A안 — 찾기는 그린 줄이 아니라 결재함 목록으로(ibFind — 요약을 받는 중인 내 차례 문서도 든다) · 있으면 문서 칸에 연다(뼈대로 열렸다가 받은 뒤 채워짐) ·
+      //   그 뒤 600ms 아래 줄 누름 막기(noteOpen 과 같다). 옛 카드 길(아래)은 ?inbox=old 에서만.
+      if (ibOn()) {
+        if (!a || !ibFind(key)) { toast('그 문서를 찾지 못해 결재함을 열었어요.'); return; }
+        ibOpen(key, 'note'); IB_SWITCH_AT = Date.now(); IB_SWPEND = false;
+        NOTE.focus = key; NOTE.focusUntil = Date.now() + 6000;
+        noteFocusCard();
+        return;
+      }
+      // 내 차례 카드는 검증 요약을 받기 전에는 자리표시라(turnGroups) 그 목록에 들었는지로 본다 — 받은 뒤 다시 그릴 때 noteFocusCard 가 그 카드로 간다.
+      //   그 밖의 카드는 바로 그려지므로 그려졌는지로 본다(전체 기간 · 80건 상한 · 운행일지 기록 20건 상한까지 viewInbox 그대로).
+      var SP = a ? inboxSplit() : null;
+      var turn = !!SP && (SP.mine.indexOf(a) >= 0 || SP.ndMine.indexOf(a) >= 0);
+      if (!a || !(turn || document.querySelector('.acard[data-akey="' + key + '"]'))) { toast('그 문서를 찾지 못해 결재함을 열었어요.'); return; }
+      // 바깥(팀즈 · 메일 · 앱)에서 처음 여는 길이라 요약이 늦게 올 수 있다 — 알림 종(2.5초)보다 길게 그 카드를 따라간다(사용자가 움직이면 noteFocusCard 가 그만둔다)
+      NOTE.focus = key; NOTE.focusUntil = Date.now() + 6000;
+      noteFocusCard();
+    };
+    if (!LOADED || later) ONLOAD.push(run); else run();
+  }
   /** 승인 취소·반려를 할 수 있는가(2026-10-19 사용자 — 세 결재 시스템 공통). 서버 approval-act kinds.ts recallRejectPlan 과 같은 판정:
    *  결재 중 · 지금 차례 바로 앞 칸이 내 칸이고 내가 승인 · 지금 차례 칸은 아직 처리 전. 다음 분이 결재하면 단추가 사라진다. */
   function canRecall(a) {
@@ -10385,7 +10428,8 @@
           (all ? '처음 ' + FOLLOW_N + '명만 보기' : n0(people.length) + '명 모두 보기') + ic('chev', 14) + '</button>' : '')
       : '<div class="d2empty">' + ic('check', 15) + '챙길 사람이 없어요. ' + (opt.none || '이 기간 자료가 있는 사람은 모두 상신했어요') + '.</div>';
     return '<section class="sect d2top ' + (opt.wide ? 'd2s12' : 'd2s8') + '" aria-labelledby="d2fh-' + kind + '"><div class="panel d2pad">' + hd + body +
-      '<div class="d2note">알림은 팀즈 개인 채팅으로 한 사람씩 가고(조직도의 회사 메일 계정), 한 사람에게는 하루 한 번만 가요. 보내기 전에 받는 사람과 글을 보여 드려요.</div>' +
+      // 알림 3판(2026-12-02 웹 2차): 팀즈 먼저 · 팀즈로 못 받으면 회사 메일 · 회사 메일이 없으면 앱 알림만(서버 notifyRoute)
+      '<div class="d2note">알림은 한 사람씩 팀즈와 앱으로 가고, 팀즈로 못 받는 분은 회사 메일로 받아요. 한 사람에게는 하루 한 번만 가요. 보내기 전에 받는 사람과 글을 보여 드려요.</div>' +
       '</div></section>';
   }
   function remindCall(payload) {
@@ -10413,12 +10457,13 @@
       var flow = res.j.flow !== false;
       job.users = ready.map(function (x) { return x.u; });
       var stName = { none: '상신 전', withdrawn: '상신 전(회수됨)', rejected: '반려' };
-      var why = { today: '오늘 이미 보냄', nomail: '회사 메일 없음', left: '조직도에 없음', submitted: '이미 상신', nodata: '이 기간 자료 없음', error: '확인하지 못함', limit: '시간당 상한' };
+      // nomail — 회사 메일이 없어도 앱 알림은 간다(알림 3판 2026-12-02 · 서버 notifyRoute) — 까닭 이름에 그것을 적는다
+      var why = { today: '오늘 이미 보냄', nomail: '회사 메일 없음(앱 알림만)', left: '조직도에 없음', submitted: '이미 상신', nodata: '이 기간 자료 없음', error: '확인하지 못함', limit: '시간당 상한' };
       var whoOf = function (u) { var o = orgPath(u); return [orgName(o), o.unit].filter(Boolean).join(' · '); };
       var groups = {};
       skip.forEach(function (x) { (groups[x.r] = groups[x.r] || []).push(nameOf(x.u)); });
       var hourly = Number(res.j.hourly) || 0;      // 서버가 쓰는 시간당 상한(결재 알림과 함께) — 화면이 숫자를 지어내지 않는다
-      var body = '<div class="anote" style="margin-top:0">조직도의 회사 메일 계정으로 팀즈 개인 채팅을 <b>한 사람씩</b> 보내고, 한 사람에게는 <b>하루 한 번</b>만 가요. ' +
+      var body = '<div class="anote" style="margin-top:0">팀즈와 앱 알림을 <b>한 사람씩</b> 보내고(팀즈로 못 받는 분은 회사 메일로), 한 사람에게는 <b>하루 한 번</b>만 가요. ' +
         (hourly ? '결재 알림과 합쳐 한 시간에 ' + n0(hourly) + '건까지라' : '결재 알림과 합쳐 시간당 보낼 수 있는 수가 정해져 있어') +
         ', 한꺼번에 많이 보내면 결재 알림이 늦어질 수 있어요.</div>' +
         (flow ? '' : '<div class="awarn">' + ic('alert', 15) + '<span>팀즈 알림이 설정되지 않아 지금은 보낼 수 없어요. 관리자에게 문의해 주세요.</span></div>') +
@@ -10432,7 +10477,7 @@
           return esc((why[k] || k) + ' ' + groups[k].length + '명(' + groups[k].join(', ') + ')');
         }).join(' · ') + '</div>' : '') +
         (more ? '<div class="d2rmskip">한 번에 ' + MAX + '명까지 보내요. 나머지 ' + n0(more) + '명은 보낸 뒤 다시 눌러 주세요.</div>' : '') +
-        (ready.length ? '<div class="d2rmh">보낼 글 <span class="dim">' + esc(nameOf(ready[0].u)) + ' 님에게 갈 글이에요. 사람마다 이유와 건수만 달라요.</span></div>' +
+        (ready.length ? '<div class="d2rmh">보낼 글 <span class="dim">' + esc(nameOf(ready[0].u)) + ' 님에게 갈 글이에요. 사람마다 이유와 건수만 달라요. 팀즈 카드와 메일에는 이 내용이 칸으로 들어가요.</span></div>' +
           '<pre class="d2rmtext" id="d2rmFirst">' + esc(ready[0].text || '') + '</pre>' : '');
       openPanel('팀즈 알림 보내기', sub, body, '<span style="flex:1"></span><button class="btn" data-close>취소</button>' +
         '<button class="btn pri" id="btnRemindGo"' + (ready.length && flow ? '' : ' disabled') + '>' + sendIco(15) + (ready.length ? n0(ready.length) + '명에게 보내기' : '보낼 사람 없음') + '</button>');
@@ -16551,13 +16596,17 @@ window.EduGuard = {
     }
     closePanel();
     var oldV = OLD_VIEWS[(/^#\/([a-z_]+)/.exec(location.hash || '') || [])[1]];
-    if (applyHash(h)) { loadAll({ soft: true }); if (oldV) writeHash(); return; }
+    // 문서 꼬리(알림 3판 2026-12-02)는 읽은 뒤 꼬리 없는 주소로 바꿔 쓴다 — 방문 기록을 늘리지 않고 hashchange 도 다시 일으키지 않는다
+    var cut = function () { if (h.doc) { try { history.replaceState(null, '', location.pathname + location.search + hashOf()); } catch (e) { } } };
+    if (applyHash(h)) { loadAll({ soft: true }); if (oldV) writeHash(); cut(); if (h.doc) docGo(h.doc, true); return; }
     if (oldV) writeHash();             // 예전 관리 화면 주소(#/a_close 등) → 주소도 「현황」으로 고쳐 쓴다(2026-10-15 2차)
+    cut();
     applyScope();
     if (LOADED && isAll() && !LOADED_ALL) { loadAll({ soft: true }); return; }
     render();
     if (VIEW === 'inbox') apprRefresh();  // 뒤로·앞으로 가기로 결재함에 와도(2026-11-02)
     navMove({ noAppr: !!APPR_BUSY });     // 뒤로·앞으로 가기로 옮겨 와도 조용히 새로 받기(2026-11-02 — 결재 건 받기가 도는 중이면 그것은 빼고, N8)
+    if (h.doc) docGo(h.doc);
   });
 
   // 새로고침·탭 닫기 — 쳐 놓은 것이 있으면 브라우저가 한 번 묻게 한다. 회원 탈퇴를 보내는 중이어도(끝나 넘어갈 때 done 은 묻지 않는다).

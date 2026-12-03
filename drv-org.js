@@ -24,6 +24,12 @@
    · 결재를 누르려면 앱 계정이 있어야 하므로, 사람마다 '계정 연결'을 보여 준다.
    · 사람을 지우지 않는다. '내리기'는 active=false 로 감출 뿐이다(기록이 남는다).
    · 쓰기는 서버 정책이 운행일지 관리자에게만 허락한다(화면에서 막는 것은 안내일 뿐).
+   · 숨김(2026-12-02 알림 3판): 「조직도에 연결되지 않은 계정」 · 「회사 메일 없는 사람」에서 관리자가 숨긴 줄은 타일 수에서 뺀다(driving_list_hide ·
+     RPC driving_set_list_hide). 표 · 함수가 없는 옛 서버(404)면 단추 · 딱지 없이 예전 그대로.
+   · 그 자리 넣기: 숨김 표는 조직도에 들어올 때 받고(60초), 받은 것 · 바꾼 것은 다시 그리지 않고 타일 · 딱지 · 단추 · 창 머리에 그 자리에서 넣는다
+     (찾기 칸 · 한글 조합 · 부서 나무 스크롤이 그대로 — 자리는 미리 잡아 둔다).
+   · 팀즈 상태(2026-12-02 알림 3판 웹 2차): 회사 메일마다 팀즈로 받는지(notify_teams_status)를 숨김 표와 함께 받아 사람 표 계정 딱지 뒤에 딱지로
+     (자리는 늘 잡음) · 「수정」 창 「팀즈 알림」 칸에서 「팀즈 다시 시도」 · 「메일로만 보내기」(RPC notify_set_teams_status — 창의 「저장」과 따로 바로).
    ═══════════════════════════════════════════════════════════════════════════ */
 (window.DrvExtQ = window.DrvExtQ || []).push(function (C) {
   'use strict';
@@ -51,6 +57,337 @@
   function carUnlinked(S) { return freeAccts(S, true); }
   /** 메일이 비었거나 회사 메일이 아닌가(팀즈 알림을 못 받는다). */
   function noMail(o) { return !/^[^@\s]+@atecmobility\.com$/i.test(String(o.email || '').trim()); }
+
+  /* ══════════════════ 숨김 두 목록 (2026-12-02 알림 3판 — 계획 notify planB §2-10) ══════════════════
+     acct = 안 이어진 계정(아이디) · nomail = 회사 메일 없는 조직도 줄(줄 번호). 숨긴 것은 타일 수에서만 빠지고 목록에는 그 자리에 남는다(풀 수 있게).
+     EXTRA.who = 받은 관리자(다르면 비운다) · at = 받은 때(0 = 아직) · tried = 이 관리자로 받기를 시작했나(실패해도 — 다시 그릴 때마다 또 받지 않게) ·
+     fail = 마지막 받기가 실패(다음에 들어올 때 다시) · hideOk = 받은 숨김이 있다 · miss = 표가 없는 옛 서버(404) · busy = 바꾸는 중인 줄('목록|ref' · 'ts|메일') ·
+     tsOk = 팀즈 상태 표를 받았다(웹 2차) · ts = 소문자 메일 → 상태 줄(없으면 팀즈로 받는 중). */
+  var EXTRA = { who: '', at: 0, loading: null, tried: false, fail: false, hideOk: false, miss: false, hide: { acct: {}, nomail: {} }, tsOk: false, ts: {}, busy: {} };
+  var HIDE_RPC = '/rest/v1/rpc/driving_set_list_hide';
+  /** 로그인한 관리자가 바뀌었으면(같은 탭에서 다시 로그인) 앞 관리자가 받은 것을 버린다. */
+  function extraWho() {
+    var me = C.myName();
+    if (EXTRA.who === me) return;
+    EXTRA = { who: me, at: 0, loading: null, tried: false, fail: false, hideOk: false, miss: false, hide: { acct: {}, nomail: {} }, tsOk: false, ts: {}, busy: {} };
+  }
+  /** 숨김 표 · 팀즈 상태 표를 함께 받는다 — 받은 뒤 다시 그리지 않고 paintExtra 로 그 자리에 넣는다. 404 = 옛 서버(조용히) · 그 밖 오류 = 알림 한 번
+   *  (숨김이 실패하면 숨김 글, 팀즈 상태만 실패하면 팀즈 글), 받아 둔 것 그대로 · 다음에 들어올 때 다시. */
+  function loadExtra() {
+    extraWho();
+    var who = EXTRA.who;
+    if (!who) return Promise.resolve();
+    if (EXTRA.loading) return EXTRA.loading;
+    EXTRA.tried = true;
+    var gone = function (e) { return e && /^HTTP 404 /.test(String(e.message || '')); };
+    var p1 = C.fetchAll('/rest/v1/driving_list_hide?select=list,ref').then(function (rows) {
+      if (EXTRA.who !== who) return null;
+      var h = { acct: {}, nomail: {} };
+      (rows || []).forEach(function (x) { if (x && h[x.list]) h[x.list][String(x.ref)] = 1; });
+      EXTRA.hide = h; EXTRA.hideOk = true; EXTRA.miss = false; EXTRA.at = Date.now();
+      return null;
+    }, function (e) {
+      if (EXTRA.who !== who) return null;
+      if (gone(e)) { EXTRA.hide = { acct: {}, nomail: {} }; EXTRA.hideOk = false; EXTRA.miss = true; EXTRA.at = Date.now(); return null; }
+      return e || {};
+    });
+    var p2 = C.fetchAll(TS_GET).then(function (rows) {
+      if (EXTRA.who !== who) return null;
+      var t = {};
+      (rows || []).forEach(function (x) { if (x && x.email) t[tsKey(x.email)] = x; });
+      EXTRA.ts = t; EXTRA.tsOk = true;
+      return null;
+    }, function (e) {
+      if (EXTRA.who !== who) return null;
+      if (gone(e)) { EXTRA.ts = {}; EXTRA.tsOk = false; return null; }
+      return e || {};
+    });
+    var p = Promise.all([p1, p2]).then(function (er) {
+      if (EXTRA.who !== who) return;
+      EXTRA.fail = !!(er[0] || er[1]);
+      var e = er[0] || er[1];
+      if (!e) return;
+      C.toast(e.authGone ? '로그인이 만료됐어요. 다시 로그인해 주세요.'
+        : er[0] ? '숨김 표시를 불러오지 못했어요. 다시 열어 주세요.' : '팀즈 알림 상태를 불러오지 못했어요. 다시 열어 주세요.', true);
+    }).then(function () {
+      if (EXTRA.loading === p) EXTRA.loading = null;
+      if (EXTRA.who === who) paintExtra();
+    });
+    EXTRA.loading = p;
+    return p;
+  }
+  /** 'on' = 숨김을 켜고 끌 수 있음 · 'no' = 옛 서버(단추 · 딱지 없음) · 'wait' = 아직 못 받음(자리만 잡고 감춤). */
+  function hideState() { return EXTRA.hideOk ? 'on' : EXTRA.miss ? 'no' : 'wait'; }
+  function hidOn(list, ref) { return !!(EXTRA.hideOk && EXTRA.hide[list] && EXTRA.hide[list][String(ref)]); }
+  /** 안 이어진 계정(법인차 아님)을 보이는 것 · 숨긴 것으로, 법인차는 따로. */
+  function unlinkedSplit(S) {
+    var all = unlinkedAccts(S);
+    return { vis: all.filter(function (u) { return !hidOn('acct', u); }), hid: all.filter(function (u) { return hidOn('acct', u); }), car: carUnlinked(S) };
+  }
+  /** 연결 창 머리 아래 글 — n 연결할 계정 · m 법인차 · k 숨긴 계정. */
+  function unlinkedHead(n, m, k) {
+    if (n) return n0(n) + '명';
+    if (m) return '연결이 필요한 계정은 없어요 · 법인차 ' + n0(m) + '명';
+    return k ? '연결이 필요한 계정은 없어요' : '0명';
+  }
+  /** 계정이 이어진 조직도 줄 중 회사 메일이 없는 줄(숨긴 것 포함). */
+  function noMailRows(S) { return S.ORG.filter(function (o) { return o.username && S.PEOPLE[o.username] && noMail(o); }); }
+  function unlDesc(n, k) { return n ? '눌러서 조직도의 누구인지 연결해 주세요.' : k ? '모두 연결됐어요. 숨긴 계정은 눌러서 볼 수 있어요.' : '모두 연결됐어요.'; }
+  var NOMAIL_D = '팀즈와 메일 알림은 못 받아요. 앱을 쓰면 앱 알림만 가요.';
+  /** 딱지 「숨김」 — 자리는 늘 잡고, 숨기지 않았으면 감춘다(글이 바뀌어도 줄이 안 움직이게). */
+  function hidTag(list, ref) {
+    var on = hidOn(list, ref);
+    return '<span class="admtag ohid' + (on ? '' : ' off') + '" data-ohid="' + esc(list + '|' + ref) + '"' + (on ? '' : ' aria-hidden="true"') + '>숨김</span>';
+  }
+  /** 「숨기기 / 숨김 풀기」 한 단추(두 글을 겹쳐 폭이 늘 큰 글에 맞는다). 아직 못 받았으면 자리만 잡고 감춘다. */
+  function hideBtn(list, ref, name) {
+    var on = hidOn(list, ref), w = hideState() !== 'on', busy = !!EXTRA.busy[list + '|' + ref];
+    return '<button class="btn sm ohide' + (w ? ' owait' : '') + '" data-ohide="' + list + '" data-ref="' + esc(String(ref)) + '" data-on="' + (on ? 1 : 0) + '"' +
+      ' data-nm="' + esc(name) + '" aria-label="' + esc(name + ' ' + (on ? '숨김 풀기' : '숨기기')) + '"' + (w ? ' aria-hidden="true" tabindex="-1"' : '') +
+      (busy ? ' aria-busy="true"' : '') + '><span class="ol" data-v="0">숨기기</span><span class="ol" data-v="1">숨김 풀기</span></button>';
+  }
+  /** 타일 수 · 주황 · 설명을 그 자리에서. */
+  function paintTile(t, n, d) {
+    var b = t.querySelector('b'), de = t.querySelector('.d');
+    if (b) b.innerHTML = n0(n) + '<small>명</small>';
+    t.classList.toggle('warn', !!n);
+    if (de) de.textContent = d;
+  }
+  /** 받은 숨김 · 바꾼 숨김을 다시 그리지 않고 넣는다 — 타일 두 개 · 딱지 · 단추 · 열린 연결 창 머리(요소는 data-* 로 다시 찾는다). */
+  function paintExtra() {
+    var S = C.state();
+    if (S.VIEW !== 'org' || !S.LOADED) return;
+    var sp = unlinkedSplit(S), w = hideState() !== 'on';
+    var t = document.querySelector('.otile[data-ounl]');
+    if (t) paintTile(t, sp.vis.length, unlDesc(sp.vis.length, sp.hid.length));
+    t = document.querySelector('.otile[data-of="nomail"]');
+    if (t) paintTile(t, noMailRows(S).filter(function (o) { return !hidOn('nomail', o.id); }).length, NOMAIL_D);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ohid]'), function (el) {
+      var v = el.getAttribute('data-ohid'), i = v.indexOf('|'), on = hidOn(v.slice(0, i), v.slice(i + 1));
+      el.classList.toggle('off', !on);
+      if (on) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ohide]'), function (b) {
+      var on = hidOn(b.dataset.ohide, b.dataset.ref);
+      b.dataset.on = on ? '1' : '0';
+      b.setAttribute('aria-label', (b.dataset.nm || '') + ' ' + (on ? '숨김 풀기' : '숨기기'));
+      b.classList.toggle('owait', w);
+      if (w) { b.setAttribute('aria-hidden', 'true'); b.setAttribute('tabindex', '-1'); } else { b.removeAttribute('aria-hidden'); b.removeAttribute('tabindex'); }
+    });
+    var sub = document.querySelector('#pSub .ounlsub');
+    if (sub) sub.textContent = unlinkedHead(sp.vis.length, sp.car.length, sp.hid.length);
+    // 팀즈 딱지(웹 2차) — data-s 만 바꾼다(네 글은 늘 겹쳐 있어 줄 높이 · 폭 그대로) · 열린 「수정」 창 「팀즈 알림」 칸도
+    var now = Date.now();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ots]'), function (el) { var s = tsView(tsOf(el.getAttribute('data-ots')), now).s; showOne(el, 'data-s', s, s); });
+    paintTsWin();
+  }
+  function hideCopy() { var h = { acct: {}, nomail: {} }; ['acct', 'nomail'].forEach(function (l) { Object.keys(EXTRA.hide[l]).forEach(function (k) { h[l][k] = 1; }); }); return h; }
+  function hideSaid(list, nm, ref, on) {
+    if (list === 'acct') return on ? nm + ' 님의 계정(' + ref + ')을 숨겼어요. ‘연결되지 않은 계정’ 수에서 빠져요.' : nm + ' 님의 계정(' + ref + ') 숨김을 풀었어요.';
+    return on ? nm + ' 님을 숨겼어요. ‘회사 메일 없는 사람’ 수에서 빠져요.' : nm + ' 님의 숨김을 풀었어요.';
+  }
+  function hideErr(list, v) {
+    if (v === 'NOT_ALLOWED') return '운행일지 관리자만 바꿀 수 있어요.';
+    if (v === 'BAD_TARGET') return list === 'acct' ? '그 계정을 찾지 못했어요.' : '그 사람을 조직도에서 찾지 못했어요.';
+    if (v === 'AUTH') return '로그인이 만료됐어요. ' + C.retryHint('로그인이 만료됐어요.');
+    return '바꾸지 못했어요. 잠시 후 다시 해 주세요.';
+  }
+  /** 숨김 RPC — 'ok' · 'NOT_ALLOWED' · 'BAD_TARGET' · 'BAD_INPUT' · 'AUTH'(401) · 'HTTP' · 'NET'. 던지지 않는다. */
+  function hideCall(list, ref, on) {
+    return C.apiRetry(HIDE_RPC, { method: 'POST', body: JSON.stringify({ p_actor: C.myName(), p_list: list, p_ref: String(ref), p_value: !!on }) })
+      .then(function (r) {
+        if (r.status === 401) return 'AUTH';
+        if (!r.ok) return 'HTTP';
+        return r.json().catch(function () { return 'HTTP'; });
+      }, function () { return 'NET'; });
+  }
+  function busyMark(list, ref, on) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ohide]'), function (b) {
+      if (b.dataset.ohide !== list || b.dataset.ref !== String(ref)) return;
+      if (on) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+    });
+  }
+  /** 「숨기기 / 숨김 풀기」 — 단추는 disabled 로 바꾸지 않고 aria-busy(초점 그대로) · 그동안 같은 줄 누름 무시 · 끝나면 그 자리에서 고친다. */
+  function runHide(btn) {
+    var list = btn.dataset.ohide, ref = btn.dataset.ref, key = list + '|' + ref;
+    if (EXTRA.busy[key] || hideState() !== 'on') return;
+    var on = btn.dataset.on !== '1', nm = btn.dataset.nm || '', who = EXTRA.who;
+    EXTRA.busy[key] = 1;
+    busyMark(list, ref, true);
+    hideCall(list, ref, on).then(function (v) {
+      if (EXTRA.who !== who) return;
+      if (v === 'ok') {
+        var h = hideCopy();
+        if (on) h[list][ref] = 1; else delete h[list][ref];
+        EXTRA.hide = h;
+        paintExtra();
+        C.toast(hideSaid(list, nm, ref, on));
+        return;
+      }
+      C.toast(hideErr(list, v), true);
+    }).then(function () { delete EXTRA.busy[key]; busyMark(list, ref, false); });
+  }
+  /** 숨긴 계정을 연결했으면 그 숨김 표시도 지운다(한 번 · 실패해도 연결은 그대로). */
+  function unhideLinked(u) {
+    var who = EXTRA.who;
+    hideCall('acct', u, false).then(function (v) {
+      if (v !== 'ok' || EXTRA.who !== who) return;
+      var h = hideCopy(); delete h.acct[u]; EXTRA.hide = h;
+    });
+  }
+
+  /* ══════════════════ 팀즈 상태 (2026-12-02 알림 3판 웹 2차 — 계획 notify planB §2-10 (마)(바)) ══════════════════
+     상태 줄이 없거나 ok = 팀즈로 먼저 보냄(딱지 없음). failing 이면 메일도 안 감(mail_bad_at) → 메일로만(관리자가 정함) → 다시 시도 날 전(팀즈 안 됨) →
+     날 지남(팀즈 다시 시도) 차례로 본다. 글이 바뀌는 자리는 모두 겹치기 칸 — 바꿀 때는 data-s · data-mode 만 고친다. */
+  var TS_GET = '/rest/v1/notify_teams_status?select=email,state,mail_only,retry_at,failing_since,mail_bad_at';
+  var TS_RPC = '/rest/v1/rpc/notify_set_teams_status';
+  var TS_TAGS = [['fail', '팀즈 안 됨'], ['mail', '메일로만'], ['due', '팀즈 다시 시도'], ['bad', '메일도 안 감']];
+  var TS_KEYS = ['', 'fail', 'mail', 'due', 'bad'];
+  var TS_FREE = '이 단추는 ‘저장’과 따로 바로 바뀌어요.', TS_LOCK = '메일을 저장한 뒤에 바꿀 수 있어요.';
+  function tsKey(email) { return String(email || '').trim().toLowerCase(); }
+  /** 그 메일의 팀즈 상태 줄 — 표를 못 받았거나 줄이 없으면 null. */
+  function tsOf(email) { return EXTRA.tsOk ? EXTRA.ts[tsKey(email)] || null : null; }
+  /** 다시 시도 날을 「M월 D일」(한국 시간 · 월과 일 사이는 줄이 갈리지 않는 빈칸) — 날이 없으면 가장 긴 꼴(겹치기 칸 자리 잡기에만 쓴다). */
+  function tsDay(st) {
+    var t = st && st.retry_at ? Date.parse(st.retry_at) : NaN;
+    if (!isFinite(t)) return '12월 31일';
+    var d = new Date(t + 9 * 3600e3);
+    return (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일';
+  }
+  /** 다섯 상태 글 — 「팀즈 안 됨」 글에 그 줄의 날짜. */
+  function tsTexts(st) {
+    return { '': '팀즈로 먼저 보내요. 팀즈로 못 받으면 회사 메일로 다시 보내요.', fail: '팀즈로 받지 못해 회사 메일로 보내요. ' + tsDay(st) + '에 팀즈로 다시 보내 볼게요.',
+      mail: '관리자가 정해 회사 메일로만 보내요.', due: '다음 알림은 팀즈로 다시 보내요. 못 받으면 회사 메일로 보내요.', bad: '팀즈와 회사 메일 모두 받지 못했어요. 메일 주소를 확인해 주세요.' };
+  }
+  /** 상태 줄 → { s: '' | 'fail' | 'mail' | 'due' | 'bad', text, btn: 'retry' | 'mail' }. */
+  function tsView(st, now) {
+    var s = '';
+    if (st && st.state === 'failing') {
+      var due = st.retry_at ? Date.parse(st.retry_at) : NaN;
+      s = st.mail_bad_at ? 'bad' : st.mail_only ? 'mail' : isFinite(due) && due > now ? 'fail' : 'due';
+    }
+    return { s: s, text: tsTexts(st)[s], btn: s === '' || s === 'due' ? 'mail' : 'retry' };
+  }
+  /** 표 딱지 글(찾기 칸에 쓴다) — 숨김이면 ''. */
+  function tsLabel(email) {
+    var s = tsView(tsOf(email), Date.now()).s;
+    return TS_TAGS.filter(function (x) { return x[0] === s; }).map(function (x) { return x[1]; })[0] || '';
+  }
+  /** 겹친 글 중 하나만 보이게 — 속성(data-s · data-mode)을 v 로 바꾸고, data-v 가 shown 인 글만 aria-hidden 을 뺀다(shown '' = 모두 숨김). */
+  function showOne(box, attr, v, shown) {
+    if (!box) return;
+    box.setAttribute(attr, v);
+    Array.prototype.forEach.call(box.children, function (k) {
+      if (shown && k.getAttribute('data-v') === shown) k.removeAttribute('aria-hidden'); else k.setAttribute('aria-hidden', 'true');
+    });
+  }
+  /** 사람 표 딱지 자리 — 회사 메일 줄에는 늘(받기 전 · 옛 서버면 모두 숨김). */
+  function tsTag(email) {
+    var s = tsView(tsOf(email), Date.now()).s;
+    return '<span class="ots" data-ots="' + esc(tsKey(email)) + '" data-s="' + s + '">' + TS_TAGS.map(function (x) {
+      return '<span data-v="' + x[0] + '"' + (x[0] === s ? '' : ' aria-hidden="true"') + '>' + x[1] + '</span>';
+    }).join('') + '</span>';
+  }
+  /** 「수정」 창 「팀즈 알림」 칸 본문 — 상태 표를 읽었고 저장된 메일이 회사 메일일 때만(아니면 ''). */
+  function tsField(o) {
+    if (!o || !EXTRA.tsOk || noMail(o)) return '';
+    var em = tsKey(o.email), st = tsOf(em), v = tsView(st, Date.now()), T = tsTexts(st);
+    var co = C.state().ORG.filter(function (x) { return String(x.id) !== String(o.id) && tsKey(x.email) === em; }).map(function (x) { return x.name; });
+    return '<div class="ots-f" data-tsmail="' + esc(em) + '" data-nm="' + esc(o.name) + '">' +
+      '<div class="ots-t" aria-live="polite" data-s="' + v.s + '">' + TS_KEYS.map(function (k) {
+        return '<span data-v="' + (k || 'ok') + '"' + (k === v.s ? '' : ' aria-hidden="true"') + '>' + esc(T[k]) + '</span>';
+      }).join('') + '</div>' +
+      '<button type="button" class="btn sm ots-b" id="oTsBtn" data-mode="' + v.btn + '"><span data-v="retry"' + (v.btn === 'retry' ? '' : ' aria-hidden="true"') + '>팀즈 다시 시도</span>' +
+      '<span data-v="mail"' + (v.btn === 'mail' ? '' : ' aria-hidden="true"') + '>메일로만 보내기</span></button>' +
+      '<div class="ots-h" data-s="free"><span data-v="free">' + TS_FREE + '</span><span data-v="lock" aria-hidden="true">' + TS_LOCK + '</span></div>' +
+      (co.length ? '<div class="ots-co">같은 메일을 쓰는 ' + esc(co.join(', ')) + '도 함께 바뀌어요.</div>' : '') + '</div>';
+  }
+  /** 열린 창의 「팀즈 알림」 칸을 그 자리에서 — 상태 글 · 단추 글. */
+  function paintTsWin() {
+    var f = document.querySelector('#pBody .ots-f');
+    if (!f) return;
+    var v = tsView(tsOf(f.dataset.tsmail), Date.now());
+    showOne(f.querySelector('.ots-t'), 'data-s', v.s, v.s || 'ok');
+    showOne($('oTsBtn'), 'data-mode', v.btn, v.btn);
+  }
+  /** 회사 메일 칸을 고치는 중이면(저장된 메일과 다름) 단추를 잠그고 도움 줄을 바꾼다 — 겹치기라 높이 그대로. */
+  function tsLock() {
+    var f = document.querySelector('#pBody .ots-f'), b = $('oTsBtn'), inp = $('oEmail');
+    if (!f || !b || !inp) return;
+    var lock = tsKey(inp.value) !== f.dataset.tsmail;
+    showOne(f.querySelector('.ots-h'), 'data-s', lock ? 'lock' : 'free', lock ? 'lock' : 'free');
+    if (lock) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+  }
+  function tsErr(v) {
+    if (v === 'BAD_TARGET') return '그 메일을 조직도에서 찾지 못했어요.';
+    return hideErr('', v);
+  }
+  /** 「팀즈 다시 시도」 · 「메일로만 보내기」 — 창의 「저장」과 따로 바로 RPC. 단추는 disabled 로 바꾸지 않고 aria-busy(초점 그대로) ·
+   *  기다리는 동안 누름 무시 · 'ok' 면 EXTRA.ts 새 객체 · 창 글 · 단추 · 뒤 표 딱지를 그 자리에서. 「고친 것」 셈(personSig)에 들지 않는다. */
+  function runTs(email, mode, name) {
+    var key = 'ts|' + email, who = EXTRA.who, b = $('oTsBtn'), inp = $('oEmail');
+    if (EXTRA.busy[key] || !EXTRA.tsOk || (mode !== 'retry' && mode !== 'mail')) return;
+    if (inp && tsKey(inp.value) !== email) return;                 // 고치는 중인 메일 — 저장한 뒤에
+    EXTRA.busy[key] = 1;
+    if (b) b.setAttribute('aria-busy', 'true');
+    C.apiRetry(TS_RPC, { method: 'POST', body: JSON.stringify({ p_actor: C.myName(), p_email: email, p_mode: mode }) })
+      .then(function (r) {
+        if (r.status === 401) return 'AUTH';
+        if (!r.ok) return 'HTTP';
+        return r.json().catch(function () { return 'HTTP'; });
+      }, function () { return 'NET'; })
+      .then(function (v) {
+        if (EXTRA.who !== who) return;
+        if (v !== 'ok') { C.toast(tsErr(v), true); return; }
+        var t = {}, was = EXTRA.ts[email] || { email: email }, nx = {};
+        Object.keys(EXTRA.ts).forEach(function (k) { t[k] = EXTRA.ts[k]; });
+        Object.keys(was).forEach(function (k) { nx[k] = was[k]; });
+        var set = mode === 'mail' ? { state: 'failing', mail_only: true, retry_at: null }
+          : { state: 'ok', mail_only: false, fails: 0, retry_at: null, failing_since: null, mail_bad_at: null };
+        Object.keys(set).forEach(function (k) { nx[k] = set[k]; });
+        t[email] = nx; EXTRA.ts = t;
+        paintTsWin();
+        paintExtra();
+        C.toast(mode === 'mail' ? name + ' 님에게는 알림을 회사 메일로만 보내요.' : name + ' 님에게 다음 알림부터 팀즈로 다시 보내 볼게요.');
+      })
+      .then(function () { delete EXTRA.busy[key]; var x = $('oTsBtn'); if (x) x.removeAttribute('aria-busy'); });
+  }
+  /** 숨김 · 연결 창 모양 — 처음 그릴 때 한 번(carTagCss 꼴 — driving-v2.html 은 고치지 않는다). 글이 바뀌는 자리는 겹치기 칸(고정 px 폭 없음). */
+  function orgMarkCss() {
+    if (document.getElementById('orgMarkCss')) return;
+    var s = document.createElement('style');
+    s.id = 'orgMarkCss';
+    s.textContent =
+      '.ohide{display:inline-grid;align-items:center;justify-items:center}' +
+      '.ohide .ol{grid-area:1/1}' +
+      '.ohide[data-on="0"] .ol[data-v="1"],.ohide[data-on="1"] .ol[data-v="0"]{visibility:hidden}' +
+      '.ohide.owait{visibility:hidden}' +
+      '.admtag.ohid{color:var(--ink-700);background:var(--ink-100);vertical-align:baseline}' +
+      '.ohid.off{visibility:hidden}' +
+      '.otile .d{min-height:3em}' +
+      '#panel .ph > div:has(.ounlsub){min-width:0}' +
+      '#panel .ph .s .ounlsub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.omain td .ohide{display:grid;width:max-content;margin-top:6px}' +
+      '.ounl select{width:100%;min-width:0}' +
+      '@media (min-width:821px){.ounl td.osel{min-width:240px}.ounl td.ract{white-space:nowrap}.ounl td.ract .ohide{margin-right:6px}}' +
+      '@media (max-width:820px){.ounl td.osel{flex:1 1 100%}}' +
+      // 팀즈 딱지 · 「팀즈 알림」 칸(웹 2차) — 겹치기 칸(글이 바뀌어도 상자 그대로 · 고정 px 폭 없음)
+      '.ots,.ots-t,.ots-b,.ots-h{display:inline-grid}' +
+      '.ots>span,.ots-t>span,.ots-b>span,.ots-h>span{grid-area:1/1;visibility:hidden}' +
+      '.ots[data-s="fail"]>[data-v="fail"],.ots[data-s="mail"]>[data-v="mail"],.ots[data-s="due"]>[data-v="due"],.ots[data-s="bad"]>[data-v="bad"],' +
+      '.ots-t[data-s=""]>[data-v="ok"],.ots-t[data-s="fail"]>[data-v="fail"],.ots-t[data-s="mail"]>[data-v="mail"],.ots-t[data-s="due"]>[data-v="due"],.ots-t[data-s="bad"]>[data-v="bad"],' +
+      '.ots-b[data-mode="retry"]>[data-v="retry"],.ots-b[data-mode="mail"]>[data-v="mail"],.ots-h[data-s="free"]>[data-v="free"],.ots-h[data-s="lock"]>[data-v="lock"]{visibility:visible}' +
+      '.ots{margin-left:6px;font-size:12px;color:var(--ink-500);white-space:nowrap;vertical-align:baseline;align-items:center}' +
+      // 기준선 = 계정 딱지(.st — inline-flex · 가운데 맞춤 · 앞 점 5px) 글자 — 같은 높이의 빈 첫 칸을 두어 같은 방법으로 기준선을 잡는다(폭 0)
+      '.ots::before{content:"";grid-area:1/1;width:0;height:5px}' +
+      '.ots-f{display:grid;justify-items:start;row-gap:8px;min-width:0}' +
+      '.ots-t{justify-self:stretch;font-size:14px;line-height:1.6;color:var(--ink-900)}' +
+      '.ots-b{align-items:center;justify-items:center}' +
+      '.ots-b[aria-disabled="true"]{opacity:.5;cursor:not-allowed}' +
+      '.ots-h,.ots-co{font-size:13px;line-height:1.6;color:var(--ink-600)}' +
+      '.frow:has(> .fbody > .ots-f:first-child){align-items:baseline}';
+    document.head.appendChild(s);
+  }
 
   function nodeKey(o, depth) { return [o.division, o.team, o.unit].slice(0, depth).join('|'); }
   function parts(k) { return k ? k.split('|') : []; }
@@ -127,10 +464,81 @@
     }).join('') + '</div>' : '';
   }
 
+  /** 사람 표에 보이는 줄 — 고른 부서 · 걸러 보기 · 찾는 말(화면과 엑셀이 같은 것을 쓴다). 숨긴 메일 없는 줄은 「숨김」으로도 찾는다(2026-12-02). */
+  function shownPeople(S) {
+    var q = Q.trim().toLowerCase();
+    return S.ORG.filter(function (o) {
+      if (!inNode(o, SEL)) return false;
+      if (OF === 'noacct' && o.username && S.PEOPLE[o.username]) return false;
+      if (OF === 'nomail' && !(o.username && S.PEOPLE[o.username] && noMail(o))) return false;
+      if (!q) return true;
+      // 팀즈 딱지 글도(2026-12-02 웹 2차 — 「팀즈 안 됨」으로 찾으면 그 사람만)
+      var ts = o.username && S.PEOPLE[o.username] && !noMail(o) ? tsLabel(o.email) : '';
+      return [o.name, o.rank, o.role, o.duty, o.team, o.unit, o.username || '', o.email || '', hidOn('nomail', o.id) ? '숨김' : '', ts].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
+  /* ══════════════════ 조직도 엑셀 내려받기 (2026-12-02 사용자가 고른 기능 15 ①) ══════════════════
+     지금 보이는 사람(부서 · 걸러 보기 · 찾는 말 그대로)과 표의 열 그대로 + 「숨김」 열. 소속은 사업부 › 팀 › 센터·파트, 계정 · 메일은 두 열로.
+     파일은 xlsx.js 의 zip 으로 만든다(라이브러리 없음 · 값만 — 수식 없음). */
+  function orgXlsx() {
+    var X = window.Xlsx;
+    if (!X || !X.zip || !C.saveBlob) { C.toast('엑셀 모듈을 불러오지 못했어요. 새로고침해 주세요.', true); return; }
+    var S = C.state(), people = shownPeople(S);
+    if (!people.length) { C.toast('내려받을 사람이 없어요.', true); return; }
+    var head = ['이름', '직급', '직책', '소속', '담당 업무', '앱 계정', '회사 메일', '결재선', '숨김'];
+    var rows = people.map(function (o) {
+      var has = !!(o.username && S.PEOPLE[o.username]), ln = has ? lineOf(o) : null;
+      return [o.name + (o.outsourced ? ' (외주)' : ''), o.rank || '', o.role || '', [o.division, o.team, o.unit].filter(Boolean).join(' › '), o.duty || '',
+        o.username ? o.username + (has ? '' : ' (없어진 계정)') : '없음',
+        has ? (noMail(o) ? '메일 없음' : String(o.email || '').trim()) : '',
+        ln ? (ln.steps.length ? lineText(ln.steps) : '비움') : '',
+        has && noMail(o) && hidOn('nomail', o.id) ? '숨김' : ''];
+    });
+    var cell = function (c, r, v, s) {
+      var ref = X.colName(c) + r;
+      return v === '' || v == null ? '<c r="' + ref + '" s="' + s + '"/>' : '<c r="' + ref + '" s="' + s + '" t="inlineStr"><is><t xml:space="preserve">' + X.esc(v) + '</t></is></c>';
+    };
+    var data = [head].concat(rows).map(function (r, i) {
+      return '<row r="' + (i + 1) + '">' + r.map(function (v, c) { return cell(c, i + 1, v, i ? 0 : 1); }).join('') + '</row>';
+    }).join('');
+    var W = [12, 8, 10, 30, 22, 14, 28, 44, 7];
+    var X0 = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/', REL = NS + 'officeDocument/2006/relationships';
+    var sheet = X0 + '<worksheet xmlns="' + NS + 'spreadsheetml/2006/main"><dimension ref="A1:' + X.colName(head.length - 1) + (rows.length + 1) + '"/>' +
+      '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+      '<sheetFormatPr defaultRowHeight="16.5"/><cols>' + W.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join('') + '</cols>' +
+      '<sheetData>' + data + '</sheetData></worksheet>';
+    var styles = X0 + '<styleSheet xmlns="' + NS + 'spreadsheetml/2006/main"><fonts count="2"><font><sz val="10"/><name val="맑은 고딕"/></font><font><b/><sz val="10"/><name val="맑은 고딕"/></font></fonts>' +
+      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE6E8EA"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1"/></cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    var bytes = X.zip([
+      { name: '[Content_Types].xml', data: X0 + '<Types xmlns="' + NS + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>' },
+      { name: '_rels/.rels', data: X0 + '<Relationships xmlns="' + NS + 'package/2006/relationships"><Relationship Id="rId1" Type="' + REL + '/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { name: 'xl/workbook.xml', data: X0 + '<workbook xmlns="' + NS + 'spreadsheetml/2006/main" xmlns:r="' + REL + '"><sheets><sheet name="조직도" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', data: X0 + '<Relationships xmlns="' + NS + 'package/2006/relationships"><Relationship Id="rId1" Type="' + REL + '/worksheet" Target="worksheets/sheet1.xml"/>' +
+        '<Relationship Id="rId2" Type="' + REL + '/styles" Target="styles.xml"/></Relationships>' },
+      { name: 'xl/styles.xml', data: styles },
+      { name: 'xl/worksheets/sheet1.xml', data: sheet }
+    ]);
+    var d = new Date(), pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var tail = (SEL ? '_' + nodeName(SEL) : '') + (OF === 'nomail' ? '_메일없음' : OF === 'noacct' ? '_계정없음' : '') + (Q.trim() ? '_찾기' : '');
+    C.saveBlob(bytes, ('조직도_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + tail).replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx');
+    C.toast('조직도 ' + n0(people.length) + '명을 엑셀로 내려받았어요.');
+  }
+
   /* ══════════════════ 화면 ══════════════════ */
   function viewOrg() {
     var S = C.state();
     if (!S.LOADED) return C.head('조직도') + C.skeleton();
+    orgMarkCss();
+    // 숨김 표는 처음 한 번만 여기서 받는다(그 뒤로는 들어올 때 onGo — 찾기 칸에 칠 때마다 다시 그려도 받지 않는다)
+    extraWho();
+    if (!EXTRA.at && !EXTRA.loading && !EXTRA.tried) loadExtra();
+    var st = hideState();
     var org = S.ORG;
     // 앱 계정이 있는데 자동 결재선을 다 못 채우는 사람(까닭이 하나라도 있음) — 관리자가 직책·계정을 맞춰야 한다.
     var short = org.filter(function (o) { return o.active !== false && o.username && S.PEOPLE[o.username] && need(lineOf(o)); });
@@ -216,32 +624,29 @@
     }
 
     // ── 정리할 것 — 계정 잇기·메일 채우기 ──
-    var unl = unlinkedAccts(S);
+    // 숨긴 것은 수에서 뺀다(2026-12-02) — 받기 전 · 옛 서버면 숨김 없음으로 센다(받은 뒤 paintExtra 가 그 자리에서 고친다)
+    var sp = unlinkedSplit(S);
     var nNoAcct = org.filter(function (o) { return !o.username || !S.PEOPLE[o.username]; }).length;
-    var nNoMail = org.filter(function (o) { return o.username && S.PEOPLE[o.username] && noMail(o); }).length;
+    var nNoMail = noMailRows(S).filter(function (o) { return !hidOn('nomail', o.id); }).length;
     var tile = function (attr, on, n, t, d, warn) {
       return '<button class="otile' + (on ? ' on' : '') + (n && warn ? ' warn' : '') + '" ' + attr + '>' +
         '<b>' + n0(n) + '<small>명</small></b><span class="t">' + t + '</span><span class="d">' + d + '</span></button>';
     };
     right += '<div class="otiles">' +
-      tile('data-ounl', false, unl.length, '조직도에 연결되지 않은 계정', unl.length ? '눌러서 조직도의 누구인지 연결해 주세요.' : '모두 연결됐어요.', true) +
+      tile('data-ounl', false, sp.vis.length, '조직도에 연결되지 않은 계정', unlDesc(sp.vis.length, sp.hid.length), true) +
       tile('data-of="noacct"', OF === 'noacct', nNoAcct, '앱 계정 없는 사람', '결재자로 고를 수 없어요. 가입하면 연결해 주세요.', false) +
-      // 「(결재 차례·반려)」는 한 덩이 — 1024 에서 「팀즈 알림(결재 차례·」로 줄이 끝났다(2026-11-03 화면 다듬기)
-      tile('data-of="nomail"', OF === 'nomail', nNoMail, '회사 메일 없는 사람', '팀즈 알림<span style="white-space:nowrap">(결재 차례·반려)</span>을 받지 못해요.', true) +
+      // 설명은 팀즈 · 메일 · 앱 알림 어느 모드에서도 맞는 말(2026-12-02 알림 3판 — 예전 「팀즈 알림(결재 차례·반려)을 받지 못해요.」)
+      tile('data-of="nomail"', OF === 'nomail', nNoMail, '회사 메일 없는 사람', NOMAIL_D, true) +
       '</div>';
 
     var q = Q.trim().toLowerCase();
-    var people = org.filter(function (o) {
-      if (!inNode(o, SEL)) return false;
-      if (OF === 'noacct' && o.username && S.PEOPLE[o.username]) return false;
-      if (OF === 'nomail' && !(o.username && S.PEOPLE[o.username] && noMail(o))) return false;
-      if (!q) return true;
-      return [o.name, o.rank, o.role, o.duty, o.team, o.unit, o.username || '', o.email || ''].join(' ').toLowerCase().indexOf(q) >= 0;
-    });
+    var people = shownPeople(S);
     right += '<div class="bar" style="margin-top:14px"><label class="field">' + ic('search', 14) +
       '<input id="orgQ" aria-label="사람 찾기" placeholder="이름·직급·업무로 찾기" value="' + esc(Q) + '"></label>' +
       (OF ? '<button class="btn sm" data-of="">' + ic('close', 12) + (OF === 'noacct' ? '계정 없는 사람만' : '메일 없는 사람만') + ' — 풀기</button>' : '') +
       '<div class="sp" style="flex:1"></div>' +
+      // 조직도 엑셀(2026-12-02 사용자가 고른 기능 — 지금 보이는 사람 · 열 그대로, 숨김 열 포함)
+      '<button class="btn sm" data-oxlsx>엑셀로 내려받기</button>' +
       '<button class="btn sm pri" data-oadd>＋ 사람 추가</button></div>';
     // 폰·태블릿(≤820)은 사람마다 한 덩이(rcard) — 가로 스크롤 표에서 보이는 이름 칸 옆으로 안 보이는 소속·결재선 칸이 줄을 98~147px 로 늘려 빈 띠가 생겼다(2026-10-28 로봇)
     right += people.length ? '<div class="panel"><div class="scroll" data-rows><table class="rcard"><thead><tr>' +
@@ -251,8 +656,13 @@
           ? (S.PEOPLE[o.username] ? '<span class="st ok">' + esc(o.username) + '</span>'
             : '<span class="st bad" title="연결한 계정이 없어졌어요">' + esc(o.username) + '</span>')
           : '<span class="st dim">없음</span>';
+        // 회사 메일 줄 — 계정 딱지 바로 뒤에 팀즈 딱지 자리를 늘 잡는다(받은 뒤 paintExtra 가 data-s 만 고친다 · 2026-12-02 웹 2차)
+        if (o.username && S.PEOPLE[o.username] && !noMail(o)) acct += tsTag(o.email);
+        // 메일 없음 줄 — 딱지 「숨김」 자리는 늘(옛 서버만 없음) · 단추는 「회사 메일 없는 사람」 걸러 보기에서만(2026-12-02)
         acct += o.username && S.PEOPLE[o.username]
-          ? (noMail(o) ? '<div class="omail miss">메일 없음</div>' : '<div class="omail" title="' + esc(o.email) + '">' + esc(o.email).replace('@', '<wbr>@') + '</div>') : '';
+          ? (noMail(o) ? '<div class="omail miss">메일 없음' + (st !== 'no' ? hidTag('nomail', o.id) : '') + '</div>' +
+              (OF === 'nomail' && st !== 'no' ? hideBtn('nomail', o.id, o.name) : '')
+            : '<div class="omail" title="' + esc(o.email) + '">' + esc(o.email).replace('@', '<wbr>@') + '</div>') : '';
         return '<tr><td><span class="lead">' + esc(o.name) + '</span>' + (o.outsourced ? ' <span class="kind">외주</span>' : '') + '</td>' +
           '<td data-l="직급">' + esc(o.rank || '—') + '</td>' +
           '<td>' + (o.role ? '<span class="kind biz">' + esc(o.role) + '</span>' : '<span class="dim">—</span>') + '</td>' +
@@ -283,7 +693,8 @@
       : '<div class="panel"><div class="blank"><div class="t">' + (q ? '찾는 사람이 없어요.' : '이 부서에 사람이 없어요.') + '</div></div></div>';
 
     // ★ <aside> 를 쓰지 않는다 — 좌측 메뉴(aside)의 폭·고정 위치·좁은 화면 감춤 규칙을 그대로 물려받는다.
-    h += '<div class="orgwrap"><nav class="otree" aria-label="부서">' + left + '</nav><div class="omain">' + right + '</div></div>';
+    // data-keep — 찾기 칸 다시 그리기 등 같은 화면을 다시 그려도 부서 나무 스크롤이 그대로(2026-12-02)
+    h += '<div class="orgwrap"><nav class="otree" aria-label="부서" data-keep="otree">' + left + '</nav><div class="omain">' + right + '</div></div>';
     h += '<div class="anote">앱 계정이 없는 사람은 상신 창에서 결재자로 찾을 수 없어요. ' +
       '먼저 앱에서 가입하게 한 뒤 ‘수정’에서 계정을 연결해 주세요. 퇴사하거나 이동한 사람은 직원 정보 수정 창의 ‘조직도에서 제외’로 감추세요. 기록은 남아요.</div>';
     return h;
@@ -312,6 +723,7 @@
       return '<div class="frow"><label class="flab"' + (forId ? ' for="' + forId + '"' : '') + '>' + label + '</label><div class="fbody">' + body +
         (hint ? '<div class="fhint">' + hint + '</div>' : '') + '</div></div>';
     };
+    var tsb = tsField(o);
     C.openPanel(o ? '직원 정보 수정' : '사람 추가', o ? o.name : (nodeName(SEL) === '전체' ? '' : nodeName(SEL)),
       '<div class="form">' +
       fld('이름', '<input class="inp" id="oName" maxlength="30" value="' + esc(v.name) + '">', null, 'oName') +
@@ -327,7 +739,9 @@
         '<b>그 부서의 장</b>일 때만 넣으세요. 센터장, 파트장, 팀장, 실장, 공장장, 사업부장이면 직원들의 결재선이 그 직책에 맞는 칸으로 미리 채워져요. 한 부서에 한 명만 넣고, 장이 아니면 비워 두세요.', 'oRole') +
       fld('담당 업무', '<input class="inp" id="oDuty" maxlength="80" value="' + esc(v.duty) + '">', null, 'oDuty') +
       fld('회사 메일', '<input class="inp" id="oEmail" type="email" maxlength="80" value="' + esc(v.email || '') + '">',
-        '팀즈 아이디와 같은 메일을 넣으세요. 결재 차례가 되면 이 주소로 팀즈 개인 채팅 알림이 가요.', 'oEmail') +
+        '팀즈 아이디와 같은 메일을 넣으세요. 알림은 팀즈로 먼저 가고, 팀즈로 못 받으면 이 메일로 가요.', 'oEmail') +
+      // 팀즈 알림(2026-12-02 웹 2차) — 저장된 메일이 회사 메일이고 상태 표를 읽었을 때만. 단추는 「저장」과 따로 바로 바뀐다.
+      (tsb ? fld('팀즈 알림', tsb) : '') +
       fld('앱 계정', '<select class="inp" id="oUser"><option value="">없음 (아직 가입 전)</option>' +
         accts.map(function (u) {
           var pp = S.PEOPLE[u] || {};
@@ -596,40 +1010,51 @@
      웹·앱으로 가입했지만 조직도의 어느 사람과도 이어지지 않은 계정. 조직도에서 계정이 비어 있는 사람을 골라 잇는다.
      같은 이름이 있으면 맨 위에 「같은 이름」으로 먼저 보인다. 조직도에 없는 사람이면 「사람 추가」로 만든다. */
   function openUnlinked() {
-    var S = C.state(), unl = unlinkedAccts(S), car = carUnlinked(S);
+    orgMarkCss();
+    // unl = 법인차가 아닌 안 이어진 계정 전부(숨긴 것도 이름 차례 그 자리에 — 풀 수 있게, 2026-12-02) · 머리 수는 숨기지 않은 것만
+    var S = C.state(), sp = unlinkedSplit(S), unl = unlinkedAccts(S), car = sp.car, st = hideState();
     var free = S.ORG.filter(function (o) { return !o.username || !S.PEOPLE[o.username]; });
     var lab = function (o) { return o.name + ' · ' + ([o.team, o.unit].filter(Boolean).join(' › ') || o.division) + (o.rank ? ' · ' + o.rank : ''); };
-    var row = function (u) {
+    // 줄: 계정(이름 / 아이디 + 딱지 「숨김」) · 부서 · 고르기 · [숨기기][연결](연결이 늘 오른쪽 끝 — 법인차 줄은 연결 하나라 같은 자리).
+    //   폰 · 태블릿(≤820)은 사람 표와 같은 덩이(rcard) — 예전엔 옆으로 미는 표라 360 에서 「연결」이 밀어야 보였다
+    var row = function (u, isCar) {
       var pp = S.PEOPLE[u] || {}, nm = C.nameOf(u);
       var same = free.filter(function (o) { return o.name === nm; });
       var rest = free.filter(function (o) { return o.name !== nm; }).sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); });
       var opts = '<option value="">— 조직도에서 고르기 —</option>' +
         (same.length ? '<optgroup label="같은 이름">' + same.map(function (o) { return '<option value="' + o.id + '"' + (same.length === 1 ? ' selected' : '') + '>' + esc(lab(o)) + '</option>'; }).join('') + '</optgroup>' : '') +
         '<optgroup label="계정 없는 사람 전체">' + rest.map(function (o) { return '<option value="' + o.id + '">' + esc(lab(o)) + '</option>'; }).join('') + '</optgroup>';
-      return '<tr><td><span class="lead">' + esc(nm) + '</span><div class="dim" style="font-size:12px">' + esc(u) + '</div></td>' +
-        '<td class="dim">' + esc([pp.dept, pp.position].filter(Boolean).join(' · ') || '—') + '</td>' +
-        '<td style="min-width:240px"><select class="inp" data-olinksel="' + esc(u) + '" style="height:auto">' + opts + '</select></td>' +
-        '<td class="n"><button class="btn sm pri" data-olink="' + esc(u) + '">연결</button></td></tr>';
+      var hid = !isCar && st !== 'no';
+      return '<tr><td><span class="lead">' + esc(nm) + '</span><div class="dim ouid" style="font-size:12px">' + esc(u) + (hid ? hidTag('acct', u) : '') + '</div></td>' +
+        '<td class="dim" data-l="부서">' + esc([pp.dept, pp.position].filter(Boolean).join(' · ') || '—') + '</td>' +
+        '<td class="osel" data-l="조직도의 누구"><select class="inp" data-olinksel="' + esc(u) + '" style="height:auto">' + opts + '</select></td>' +
+        '<td class="n ract">' + (hid ? hideBtn('acct', u, nm) : '') + '<button class="btn sm pri" data-olink="' + esc(u) + '">연결</button></td></tr>';
     };
-    var rows = unl.map(row).join('');
+    var rows = unl.map(function (u) { return row(u, false); }).join('');
     // 법인차 계정은 같은 표 아래에 따로 묶는다(2026-12-01 — 설계 §7-14). 줄 꼴은 같다(이어 두고 싶으면 고르기 · 연결 그대로).
     //   한 표라 칸이 위 줄과 같은 자리에 선다. 법인차가 없으면 창 글자 그대로, 법인차만 있으면 잇기 안내 없이 묶음만.
     //   머리 글은 길어서 줄을 바꿀 수 있게 둔다(표 칸은 한 줄이 기본 — 폰에서 옆으로 미는 표 밖으로 잘려 끝까지 못 읽었다)
     var cars = car.length ? '<tr class="ogrp"><td colspan="4" style="white-space:normal"><div><b>법인차 — 사람과 잇지 않아도 돼요(문서는 상신 때 고른 제출자로)</b>' +
-      '<span class="on">' + n0(car.length) + '명</span></div></td></tr>' + car.map(row).join('') : '';
-    // 창 머리 = 연결할 계정 수. 법인차 계정만 남았으면 「0명」이 아래 법인차 묶음 「N명」과 엇갈려 보인다 — 그때만 한 줄로 풀어 쓴다(최종 검토 M5). 그 밖은 그대로
-    C.openPanel('조직도에 연결되지 않은 계정', !unl.length && car.length ? '연결이 필요한 계정은 없어요 · 법인차 ' + n0(car.length) + '명' : n0(unl.length) + '명',
+      '<span class="on">' + n0(car.length) + '명</span></div></td></tr>' + car.map(function (u) { return row(u, true); }).join('') : '';
+    // 창 머리 = 연결할(숨기지 않은) 계정 수 — unlinkedHead(법인차만 남으면 한 줄로 풀어 씀 · 최종 검토 M5 · 모두 숨겼으면 「연결이 필요한 계정은 없어요」).
+    //   한 줄 고정(넘치면 「…」) — 숨김을 바꿀 때 paintExtra 가 같은 함수로 그 자리에서 고친다
+    var hd = unlinkedHead(sp.vis.length, car.length, sp.hid.length);
+    C.openPanel('조직도에 연결되지 않은 계정', hd,
       unl.length || car.length
         ? (unl.length ? '<div class="anote" style="margin-top:0">웹이나 앱으로 가입했지만 조직도의 누구인지 정해지지 않은 계정이에요. ' +
           '<b>조직도의 그 사람</b>을 고르고 ‘연결’을 누르세요. 같은 이름이 한 명이면 미리 골라 뒀어요. ' +
           '조직도에 없는 사람이면 창을 닫고 ‘＋ 사람 추가’로 만든 뒤 앱 계정을 고르세요.<br>' +
-          '연결하면 <b>결재자로 고를 수 있고</b>, 관리 화면의 <b>소속(사업부·팀·파트)</b>도 바르게 묶여요.</div>' : '') +
-          '<div class="panel"' + (unl.length ? ' style="margin-top:12px"' : '') + '><div class="scroll"><table><thead><tr><th>계정</th><th>가입 때 적은 부서</th><th>조직도의 누구?</th><th></th></tr></thead><tbody>' +
+          '연결하면 <b>결재자로 고를 수 있고</b>, 관리 화면의 <b>소속(사업부·팀·파트)</b>도 바르게 묶여요.' +
+          (st !== 'no' ? ' 시험 계정처럼 연결하지 않을 계정은 ‘숨기기’를 누르면 수에서 빠져요. 숨김은 언제든 풀 수 있어요.' : '') + '</div>' : '') +
+          '<div class="panel"' + (unl.length ? ' style="margin-top:12px"' : '') + '><div class="scroll"><table class="rcard ounl"><thead><tr><th>계정</th><th>가입 때 적은 부서</th><th>조직도의 누구?</th><th></th></tr></thead><tbody>' +
           rows + cars + '</tbody></table></div></div>'
         : C.blank('모든 계정이 조직도에 연결돼 있어요.', null, 'users'),
       '<span style="flex:1"></span><button class="btn" data-close>닫기</button>', true);
+    $('pSub').innerHTML = '<span class="ounlsub">' + esc(hd) + '</span>';
   }
   function linkAcct(u) {
+    if (EXTRA.busy['acct|' + u]) return;            // 그 줄 「숨기기」를 기다리는 동안은 누름 무시(2026-12-02)
+    var wasHid = hidOn('acct', u);
     var sel = null;
     Array.prototype.forEach.call(document.querySelectorAll('[data-olinksel]'), function (x) { if (x.dataset.olinksel === u) sel = x; });
     var id = sel && sel.value;
@@ -648,7 +1073,7 @@
       });
     })
       .then(reloadOrg)
-      .then(function () { C.toast(C.nameOf(u) + ' 계정을 ' + (o ? o.name + ' 님에게' : '조직도에') + ' 연결했어요.'); C.render(); openUnlinked(); })
+      .then(function () { C.toast(C.nameOf(u) + ' 계정을 ' + (o ? o.name + ' 님에게' : '조직도에') + ' 연결했어요.'); C.render(); openUnlinked(); if (wasHid) unhideLinked(u); })
       .catch(function (e) {
         C.toast((e && e.message) || '연결하지 못했어요. 잠시 후 다시 해 주세요.', true);
         if (e && e.raced) reloadOrg().then(function () { C.render(); openUnlinked(); }, function () { });
@@ -667,10 +1092,19 @@
       return;
     }
     if (e.target.closest('[data-ounl]')) { openUnlinked(); return; }
+    // 숨기기 · 숨김 풀기(2026-12-02) — 아직 못 받았으면(owait) 감춘 단추라 무시
+    if ((el = e.target.closest('[data-ohide]'))) { if (!el.classList.contains('owait')) runHide(el); return; }
+    if (e.target.closest('[data-oxlsx]')) { orgXlsx(); return; }
     if ((el = e.target.closest('[data-olink]'))) { linkAcct(el.dataset.olink); return; }
     if ((el = e.target.closest('[data-of]'))) { OF = OF === el.dataset.of ? '' : el.dataset.of; C.render(); return; }
     if (e.target.closest('[data-oadd]')) { openPerson(null); return; }
     if ((el = e.target.closest('[data-oedit]'))) { openPerson(el.dataset.oedit); return; }
+    // 팀즈 알림 단추(2026-12-02 웹 2차) — 잠겼거나(메일을 고치는 중) 기다리는 중이면 무시
+    if ((el = e.target.closest('#oTsBtn'))) {
+      var tf = el.closest('.ots-f');
+      if (tf && el.getAttribute('aria-disabled') !== 'true' && el.getAttribute('aria-busy') !== 'true') runTs(tf.dataset.tsmail, el.dataset.mode, tf.dataset.nm || '');
+      return;
+    }
     if ((el = e.target.closest('#oSave'))) { savePerson(el.dataset.id); return; }
     if ((el = e.target.closest('[data-ooff]'))) { askOff(el.dataset.ooff); return; }
     if ((el = e.target.closest('#oOffGo'))) { runOff(el.dataset.id); return; }
@@ -700,6 +1134,8 @@
     if (e.target.closest('[data-lovallno]')) { LOV.confirm = false; paintLov(); return; }
     if (e.target.closest('#lovAllGo')) { applyAllLov(); return; }
   });
+  // 회사 메일을 고치면 팀즈 알림 단추를 잠근다(저장된 메일과 다를 때 — 2026-12-02 웹 2차)
+  document.addEventListener('input', function (e) { if (e.target.id === 'oEmail') tsLock(); });
   // 결재자 찾기 — 목록만 다시 그린다(입력 칸은 그대로라 한글 조합이 깨지지 않는다)
   document.addEventListener('input', function (e) {
     if (e.target.id !== 'lovQ' || !LOV) return;
@@ -729,5 +1165,11 @@
     }, 200);
   }
 
-  return { views: { org: viewOrg }, admin: ['org'], dirty: dirty, onCycle: function () { } };
+  return { views: { org: viewOrg }, admin: ['org'], dirty: dirty, onCycle: function () { },
+    // 조직도에 들어올 때 숨김 표를 받는다 — 처음 · 60초 지남 · 지난번 실패 · 관리자가 바뀜(2026-12-02)
+    onGo: function (v) {
+      if (v !== 'org') return;
+      extraWho();
+      if (!EXTRA.at || EXTRA.fail || Date.now() - EXTRA.at > 60000) loadExtra();
+    } };
 });

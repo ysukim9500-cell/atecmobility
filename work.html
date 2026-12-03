@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="07c6de82b3">
+<meta charset="utf-8"><meta name="atec-ver" content="1b810cc9c1">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,11 +23,11 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=07c6de82b3"></script>
-<script src="base-merge.js?v=07c6de82b3"></script>
+<script src="cycle-rules.js?v=1b810cc9c1"></script>
+<script src="base-merge.js?v=1b810cc9c1"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=07c6de82b3"></script>
-<script src="admin-watch.js?v=07c6de82b3"></script>
+<script src="live.js?v=1b810cc9c1"></script>
+<script src="admin-watch.js?v=1b810cc9c1"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -636,7 +636,7 @@ footer .wrap{font-size:13px}
         <label class="fld"><span>직급</span><input class="inp" id="suPos" maxlength="30" placeholder="예) 책임"></label>
       </div>
       <label class="fld"><span>부서 <small>조직도의 팀</small></span><select class="inp" id="suDept"><option value="">부서 목록을 불러오는 중…</option></select></label>
-      <label class="fld"><span>회사 메일 <small>(팀즈 결재 알림을 받을 주소)</small></span>
+      <label class="fld"><span>회사 메일 <small>(결재 알림을 받을 주소)</small></span>
         <input class="inp" id="suMail" type="email" autocomplete="email" maxlength="80" placeholder="아이디@atecmobility.com"></label>
       <p class="hint">차량번호는 입력하지 않아요. 운전한다면 승인 후 운행일지 앱의 ‘차량 관리’에서 차량을 추가하세요.</p>
       <div class="msg" id="suMsg" role="alert" hidden></div>
@@ -1821,7 +1821,7 @@ footer .wrap{font-size:13px}
 
   /* ── 첫 화면 오른쪽: 마감 일정 ──────────────────────────────────────────────
      ★ 소식 한 줄 — 바꿀 때는 이 글자만 고친다(빈 글자 '' 면 줄을 감춘다).                                      */
-  var NEWS = '법인카드 지출결의가 열렸어요. 결재 차례는 팀즈로 알려 드려요.';
+  var NEWS = '법인카드 지출결의가 열렸어요. 결재 차례는 팀즈나 회사 메일로 알려 드려요.';
   var NEWS_UNTIL = '2026-10-31';   // 이 날(KST)까지만 보인다 — 지나면 줄을 감춘다(2026-10-19 웹 사용성 1차). 새 소식이면 둘 다 고친다.
   /* 규칙(모두 KST 날짜로만 센다 — 시각은 보지 않는다):
      · 개인경비 지출결의  기간 20일~19일. 오늘이 19일 이하면 이번 달 19일이 마감, 20일부터는 다음 달 19일.
