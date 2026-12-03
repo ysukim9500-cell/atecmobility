@@ -1381,7 +1381,10 @@
   //   예전엔 고를 때마다 C.render() 로 화면 전체를 다시 그려 22줄 넘는 표의 안쪽 스크롤이 맨 위로 갔다(관리자 신고).
   //   C.fin 이 없는 앞 판 driving-app.js 와 섞여 실려도(배포 직후 캐시) 이 모듈(검증·상신 화면 포함)이 죽지 않게 — 그때는 예전 그대로(finOld).
   var FIN = C.fin || finOld();
-  FIN.reg('driving', { sel: function () { return FINSEL; }, busy: function () { return !!FINJOB; } });
+  // each · pdf — 시안 B 각각 받기(2026-12-03): 본체가 고른 문서를 하나씩 pdfEach 로 만들어 따로 받는다(앞 판 본체는 모르는 칸이라 무시)
+  FIN.reg('driving', { sel: function () { return FINSEL; }, busy: function () { return !!FINJOB; }, each: true, pdf: function (id) { return pdfEach(id); },
+   // 받기 바로 앞에 아직 결재 완료인지(받는 사이 정정 열기 — 예전 묶음처럼 결재 완료만)
+   ok: function (id) { var a = apprById(id); return !!a && a.status === 'approved'; }, });
   /** C.fin 이 없을 때 — 팀 칸·찾기 없이 예전처럼(묶음은 이름 순, 고르면 다시 그림 — 아래 change 처리기). 개인경비·법인카드도 같은 모양. */
   function finOld() {
     var nil = function () { return ''; };
@@ -1403,7 +1406,116 @@
   var FIN_HEAD = '<th>파트·센터</th><th>이름</th><th>상태</th>';
   /** 상신 때 통행료 미확정 수(snapshot.toll_unknown) */
   function unkOf(a) { return Number((a && a.snapshot || {}).toll_unknown) || 0; }
-  function viewFinal() {
+  /* ── 결재 완료 문서 — 시안 B 팀 카드(2026-12-03 관리자 선택) ──
+     팀마다 카드 한 장 · 펼치면 그 팀 사람이 결재 상태와 상관없이 한 목록(결재 완료 · 결재 중 · 반려 · 회수 · 상신 전). 그리기 · 고르기 · 각각 받기는 본체(C.fin.board).
+     예전의 세 표(결재 완료 · 결재 중 · 챙겨야 할 사람)에 있던 것은 모두 줄에 있다 — 줄 PDF · 엑셀 · 정정 열기(「⋯」) · 관리자 반려 · 출력 딱지 · 통행료 미확정 · 검증 딱지.
+     본체가 앞 판(C.fin.board 없음 — 배포 직후 캐시)이면 예전 화면(viewFinalOld) 그대로. */
+  function viewFinal() { return C.fin && C.fin.board ? viewFinalB() : viewFinalOld(); }
+  /** 각각 받기 한 건 — 줄 「PDF」 단추(pdfFrozen → makePdf)와 같은 재료(frozenOpts)·같은 생성기(buildPdf)·같은 파일 이름. 고정본이 없는 옛 건은 실패로 센다(줄 단추로 받게). */
+  function pdfEach(id) {
+    var a = apprById(id);
+    if (!a) return Promise.reject(new Error('결재 건을 찾지 못했어요'));
+    return fetchFrozen(a).then(function (fz) {
+      if (!fz) throw new Error('상신 때 저장한 자료가 없는 예전 건이에요');
+      var o = frozenOpts(a, fz);
+      // hip — 하이패스 근거를 못 넣은 까닭(「원본 PDF 1개 · 원본 없음 1줄」 — 예전 묶음 · 한 사람 PDF 점검과 같은 글)
+      return buildPdf(o).then(function (res) {
+        var hp = (res.issues || []).filter(function (x) { return x.kind === 'hipass'; });
+        return { bytes: res.bytes, file: o.file, expect: o.expect, res: res, hip: hp.length ? hipWhy(hp) : '' };
+      });
+    });
+  }
+  function viewFinalB() {
+    var S = C.state();
+    if (!S.LOADED) return C.head('결재 완료 문서') + C.skeleton();
+    if (C.isMulti()) return C.singleOnly('결재 완료 문서', '결재 완료 문서');
+    var cyc = S.CYCKEY, cname = cycName(S.CYCKEY);
+    // 사람을 가르는 규칙은 예전 그대로 — 결재 완료 · 결재 중은 문서의 사람 자리(법인차 문서는 제출자 자리), 반려 · 회수 · 상신 전은 계정 자리
+    var inCyc = S.APPR.filter(function (a) { return a.cycle === cyc; });
+    var list = inCyc.filter(function (a) { return C.orgMatch(ownArg(a)); });
+    var acct = inCyc.filter(function (a) { return C.orgMatch(a.username); });
+    var done = list.filter(function (a) { return a.status === 'approved'; });
+    var going = list.filter(function (a) { return a.status === 'submitted'; });
+    var back = acct.filter(function (a) { return a.status === 'rejected' || a.status === 'withdrawn'; });
+    var r = keyRange(S.CYCKEY), has = {};
+    (S.ALL_TRIPS || []).forEach(function (t) {
+      if (t.start_time >= r.lo && t.start_time < r.hi && S.USERS[t.username] && C.orgMatch(t.username)) has[t.username] = (has[t.username] || 0) + 1;
+    });
+    var sent = {}; acct.forEach(function (a) { sent[a.username] = 1; });
+    var notYet = Object.keys(has).filter(function (u) { return !sent[u]; });
+    var total = done.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0);
+    var okIds = {}; done.forEach(function (a) { okIds[a.id] = 1; });
+    Object.keys(FINSEL).forEach(function (k) { if (!okIds[k]) delete FINSEL[k]; });
+    // 「출력 안 한 것만」 — 결재 완료 줄만 거른다(위 숫자 · 합계는 그대로 결재 완료 전체 · 결재 중 · 반려 · 상신 전 줄은 그대로 — 예전 아래 두 표와 같다)
+    var shown = C.prints ? done.filter(function (a) { return C.prints.keep('driving', a); }) : done;
+    var nRej = back.filter(function (a) { return a.status === 'rejected'; }).length, nWd = back.length - nRej;
+    var prt = C.fin.printed ? C.fin.printed('driving', done) : null;
+    var h = C.head('결재 완료 문서', esc(cname) + ' · 결재가 끝난 운행기록부를 팀마다 모아 출력해요.');
+    var fact = function (k, v, sub, alert) {
+      return '<div class="fact"><div class="k">' + esc(k) + '</div><div class="v' + (alert ? ' alert' : '') + '">' + v + '</div>' +
+        '<div class="sub">' + esc(sub || '') + '</div></div>';
+    };
+    h += '<div class="hero fade"><div class="eyebrow"><span class="dot' + (done.length && !going.length && !notYet.length ? ' ok' : '') + '"></span>' +
+      esc(cname) + ' · ' + esc(keySpan(S.CYCKEY)) + '</div>' +
+      '<p class="verdict">결재 완료 <em>' + n0(done.length) + '명</em> · ' + C.won(total) + '</p>' +
+      '<div class="facts">' +
+      fact('결재 중', n0(going.length) + '<small>명</small>', '결재자 차례를 기다리는 중', going.length > 0) +
+      fact('반려', n0(nRej) + '<small>명</small>', '고쳐서 다시 상신해야 함', nRej > 0) +
+      fact('상신 전', n0(notYet.length + nWd) + '<small>명</small>', nWd ? '이번 기간 운행이 있는데 상신 전(회수 ' + n0(nWd) + '명 포함)' : '이번 기간 운행이 있는데 상신 전', notYet.length + nWd > 0) +
+      (prt ? fact('출력', n0(prt.p) + '<small>/ ' + n0(prt.n) + '명</small>', prt.n - prt.p ? '미출력 ' + n0(prt.n - prt.p) + '명' : prt.n ? '모두 출력함' : '결재 완료 없음') : '') +
+      '</div></div>';
+    var unitOf = function (p) { return (p && p.unit) || '팀 직속'; };
+    var at = function (iso, tail) { var w = iso ? finWhen(iso) : ''; return w ? w + ' ' + tail : ''; };
+    var rows = [];
+    shown.forEach(function (a) {
+      var u = unkOf(a), nm = ownLabel(a);
+      rows.push({ id: String(a.id), doc: a, sel: true, x: ownArg(a), st: 'ok', name: nm, amt: (a.snapshot || {}).cost, box: 'finsel',
+        // 통행료 미확정 딱지(정산은 0원으로 끝났지만 알 수 있게 — 2026-10-19 사용성 2차)
+        sub: esc(unitOf(ownPath(a))) + (u ? ' · <span class="unktag" title="통행료 미확정 ' + n0(u) + '건 — 0원으로 정산됨">통행료 미확정 ' + n0(u) + '</span>' : ''),
+        acts: '<button class="btn sm" data-fzpdf="' + a.id + '">PDF</button><button class="btn sm fbxl" data-fzxlsx="' + a.id + '">엑셀</button>',
+        menuLabel: nm + ' 님 결재 완료 문서',
+        menu: [['data-fzpdf="' + a.id + '"', 'PDF 다운로드', false, 'kph'], ['data-fzxlsx="' + a.id + '"', '엑셀 다운로드', false, 'kmd'],
+          // 정정 열기 — 운행일지는 data-kind 없이(driving-app.js openApprAct 가 APPR 에서 찾는다)
+          ['data-appr="reopen" data-id="' + a.id + '"', '정정 열기', true]] });
+    });
+    going.forEach(function (a) {
+      rows.push({ id: String(a.id), doc: a, x: ownArg(a), st: 'going', name: ownLabel(a), amt: (a.snapshot || {}).cost, stTxt: '결재 중', stCls: 'warn',
+        sub: esc(unitOf(ownPath(a))), st2: at(a.submitted_at, '상신'),
+        acts: '<button class="btn sm" data-appr="force_reject" data-id="' + a.id + '">관리자 반려</button>',
+        menuLabel: ownLabel(a) + ' 님 결재 중 문서', menu: [['data-appr="force_reject" data-id="' + a.id + '"', '관리자 반려', true, 'kph']] });
+    });
+    back.forEach(function (a) {
+      // 예전 「챙겨야 할 사람」 표와 같게 — 이번 기간 운행 수 · 검증 딱지
+      var rej = a.status === 'rejected', vr = ROWS[keyOf(a.username, cyc)], vs = vr && vr.summary;
+      rows.push({ id: String(a.id), doc: a, x: a.username, st: rej ? 'rej' : 'wd', name: C.nameOf(a.username), amt: (a.snapshot || {}).cost,
+        stTxt: rej ? '반려' : '상신 전(회수됨)', stCls: rej ? 'bad' : 'warn', sub: esc(unitOf(C.orgPath(a.username))), st2: at(a.submitted_at, '상신'),
+        cnt: '이번 기간 운행 ' + n0(has[a.username] || 0) + '건', acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>',
+        menuLabel: C.nameOf(a.username) + ' 님 문서' });
+    });
+    notYet.forEach(function (u) {
+      var vr = ROWS[keyOf(u, cyc)], vs = vr && vr.summary;
+      rows.push({ id: 'u:' + u, x: u, st: 'pre', name: C.nameOf(u), amt: null, cnt: '', stTxt: '상신 전', stCls: 'warn', sub: esc(unitOf(C.orgPath(u))),
+        prog2: '이번 기간 운행 ' + n0(has[u] || 0) + '건', st2: '',
+        acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>' });
+    });
+    h += C.fin.board('driving', { rows: rows, unit: '명', allId: 'finAll', tool: done.length > 0,
+      csv: done.length ? '<button class="btn sm" data-fincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' : '',
+      empty: done.length && !shown.length && !going.length && !back.length && !notYet.length
+        ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
+        : C.blank('아직 결재가 끝난 건이 없어요.', '결재가 끝나면 여기에 모여요.', 'stamp') });
+    if (done.length && !shown.length && rows.length) {
+      h += '<div class="anote">출력 안 한 결재 완료 문서가 없어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.</div>';
+    }
+    // 관리자 반려·정정 열기는 이 화면에만 있다(2026-10-15 2차 — 예전 「검증 현황」에서 옮겨 온 안내)
+    h += '<div class="anote"><b>관리자 반려</b>는 결재자가 자리에 없어 결재가 멈췄을 때만 쓰고, 승인을 대신할 수는 없어요. 반려하면 잠금이 풀려 직원이 고쳐서 다시 상신할 수 있고, ' +
+      '반려한 사람과 사유가 기록에 남아요.<br>' +
+      '<b>정정 열기</b>는 결재가 끝난 뒤 고칠 것이 생겼을 때 써요(줄 끝 ‘⋯’). 잠금이 풀려 직원이 고쳐 다시 상신하면 결재선을 처음부터 다시 거치고, ' +
+      '그때의 결재 완료 문서는 이력에 남아요.<br>' +
+      '<b>PDF 받기</b>는 고른 문서를 한 파일로 묶지 않고 사람마다 따로 받아요(한 번에 ' + n0(window.FinDl ? window.FinDl.MAX : 20) + '명까지). 처음 받을 때 브라우저가 여러 파일 받기를 물으면 허용해 주세요.</div>';
+    return h;
+  }
+  /** 예전 화면(세 표 · 묶음 받기) — 본체가 앞 판일 때만(C.fin.board 없음). */
+  function viewFinalOld() {
     var S = C.state();
     if (!S.LOADED) return C.head('결재 완료 문서') + C.skeleton();
     if (C.isMulti()) return C.singleOnly('결재 완료 문서', '결재 완료 문서');

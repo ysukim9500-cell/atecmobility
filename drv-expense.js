@@ -2012,7 +2012,8 @@
   //   FINSEL 은 기간을 바꾸면 새 객체가 된다(onCycle) — 그래서 고른 것은 함수로 넘긴다.
   //   C.fin 이 없는 앞 판 driving-app.js 와 섞여 실려도(배포 직후 캐시) 죽지 않게 — 그때는 예전 그대로(finOld, 아래 change 처리기).
   var FIN = C.fin || finOld();
-  FIN.reg('expense', { sel: function () { return FINSEL; }, busy: function () { return !!FINJOB; } });
+  // each · pdf — 시안 B 각각 받기(2026-12-03): 본체가 고른 문서를 하나씩 pdfEach 로 만들어 따로 받는다(앞 판 본체는 모르는 칸이라 무시)
+  FIN.reg('expense', { sel: function () { return FINSEL; }, busy: function () { return !!FINJOB; }, each: true, pdf: function (id) { return pdfEach(id); }, ok: function (id) { var a = apprById(id); return !!a && a.status === 'approved'; }, });
   function finOld() {
     var nil = function () { return ''; };
     return { old: true, reg: nil, row: nil, box: nil, all: nil, grp: nil, bar: nil, none: nil, fileTag: nil, sync: nil, match: function () { return true; },
@@ -2026,7 +2027,88 @@
     var w = C.stepText(s), i = w.lastIndexOf(' (');
     return i < 0 ? esc(w) : esc(w.slice(0, i)) + ' <span style="white-space:nowrap">' + esc(w.slice(i + 1)) + '</span>';
   }
-  function viewAdminFinal() {
+  /* ── 개인경비 결재 완료 문서 — 시안 B 팀 카드(2026-12-03 관리자 선택, 운행일지 viewFinal 과 같은 모양) ──
+     본체가 앞 판(C.fin.board 없음 — 배포 직후 캐시)이면 예전 화면(viewAdminFinalOld) 그대로. */
+  function viewAdminFinal() { return C.fin && C.fin.board ? viewAdminFinalB() : viewAdminFinalOld(); }
+  /** 각각 받기 한 건 — 줄 「PDF 다운로드」(pdfFrozen → C.vx.makePdf)와 같은 재료(frozenOpts)·같은 생성기(C.vx.buildPdf)·같은 파일 이름. */
+  function pdfEach(id) {
+    var a = apprById(id);
+    if (!a) return Promise.reject(new Error('결재 건을 찾지 못했어요'));
+    return fetchFrozen(a).then(function (fz) {
+      if (!fz) throw new Error('상신 때 저장한 자료를 찾지 못했어요');
+      var o = frozenOpts(a, fz);
+      return C.vx.buildPdf(o).then(function (res) { return { bytes: res.bytes, file: o.file, expect: o.expect, res: res }; });
+    });
+  }
+  function viewAdminFinalB() {
+    var S = C.state();
+    if (!S.LOADED) return C.head('개인경비 결재 완료 문서') + C.skeleton();
+    if (C.isMulti()) return C.singleOnly('개인경비 결재 완료 문서', '결재 완료 문서');
+    var all = adminRows();
+    if (!all || all.err) return notReady('개인경비 결재 완료 문서', all);
+    // 사람을 가르는 규칙은 예전 그대로 — 결재 완료 · 결재 중은 문서의 사람 자리, 반려 · 회수 · 상신 전은 계정 자리
+    var list = cycAppr().filter(function (a) { return C.orgMatch(ownArg(a)); });
+    var acct = cycAppr().filter(function (a) { return C.orgMatch(a.username); });
+    var done = list.filter(function (a) { return a.status === 'approved'; });
+    var going = list.filter(function (a) { return a.status === 'submitted'; });
+    var back = acct.filter(function (a) { return a.status === 'rejected' || a.status === 'withdrawn'; });
+    var by = peopleOf(all.filter(function (it) { return C.orgMatch(it.username); }));
+    var sent = {}; acct.forEach(function (a) { sent[a.username] = 1; });
+    var notYet = Object.keys(by).filter(function (u) { return by[u].n > 0 && !sent[u] && C.orgMatch(u); });
+    var total = done.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0);
+    var ok = {}; done.forEach(function (a) { ok[a.id] = 1; });
+    Object.keys(FINSEL).forEach(function (k) { if (!ok[k]) delete FINSEL[k]; });
+    var shown = C.prints ? done.filter(function (a) { return C.prints.keep('expense', a); }) : done;
+    var nRej = back.filter(function (a) { return a.status === 'rejected'; }).length, nWd = back.length - nRej;
+    var prt = C.fin.printed ? C.fin.printed('expense', done) : null;
+    var h = head('개인경비 결재 완료 문서', '결재가 끝난 지출결의를 팀마다 모아 출력해요');
+    h += '<div class="hero fade"><div class="eyebrow"><span class="dot' + (done.length && !going.length && !notYet.length ? ' ok' : '') + '"></span>' + esc(cycName(S.CYCKEY)) + ' · ' + esc(xSpanKey(S.CYCKEY)) + '</div>' +
+      '<p class="verdict">결재 완료 <em>' + n0(done.length) + '명</em> · ' + won(total) + '</p><div class="facts">' +
+      fact('결재 중', n0(going.length) + '<small>명</small>', '결재자 차례를 기다리는 중', going.length > 0) +
+      fact('반려', n0(nRej) + '<small>명</small>', '고쳐서 다시 상신해야 함', nRej > 0) +
+      fact('상신 전', n0(notYet.length + nWd) + '<small>명</small>', nWd ? '이번 기간 경비가 있는데 상신 전(회수 ' + n0(nWd) + '명 포함)' : '이번 기간 경비가 있는데 상신 전', notYet.length + nWd > 0) +
+      (prt ? fact('출력', n0(prt.p) + '<small>/ ' + n0(prt.n) + '명</small>', prt.n - prt.p ? '미출력 ' + n0(prt.n - prt.p) + '명' : prt.n ? '모두 출력함' : '결재 완료 없음') : '') +
+      '</div></div>';
+    var unitOf = function (p) { return (p && p.unit) || '팀 직속'; };
+    var at = function (iso, tail) { var w = iso ? finWhen(iso) : ''; return w ? w + ' ' + tail : ''; };
+    var rows = [];
+    shown.forEach(function (a) {
+      var nm = ownLabel(a);
+      rows.push({ id: String(a.id), doc: a, sel: true, x: ownArg(a), st: 'ok', name: nm, amt: (a.snapshot || {}).cost, box: 'xfinsel', sub: esc(unitOf(ownPath(a))),
+        acts: '<button class="btn sm" data-xfzpdf="' + a.id + '">PDF</button><button class="btn sm fbxl" data-xfzxlsx="' + a.id + '">엑셀</button>',
+        menuLabel: nm + ' 님 결재 완료 문서',
+        menu: [['data-xfzpdf="' + a.id + '"', 'PDF 다운로드', false, 'kph'], ['data-xfzxlsx="' + a.id + '"', '엑셀 다운로드', false, 'kmd'],
+          ['data-appr="reopen" data-kind="expense" data-id="' + a.id + '"', '정정 열기', true]] });
+    });
+    going.forEach(function (a) {
+      rows.push({ id: String(a.id), doc: a, x: ownArg(a), st: 'going', name: ownLabel(a), amt: (a.snapshot || {}).cost, stTxt: '결재 중', stCls: 'warn',
+        sub: esc(unitOf(ownPath(a))), st2: at(a.submitted_at, '상신'),
+        acts: '<button class="btn sm" data-appr="force_reject" data-kind="expense" data-id="' + a.id + '">관리자 반려</button>',
+        menuLabel: ownLabel(a) + ' 님 결재 중 문서', menu: [['data-appr="force_reject" data-kind="expense" data-id="' + a.id + '"', '관리자 반려', true, 'kph']] });
+    });
+    back.forEach(function (a) {
+      var rej = a.status === 'rejected';
+      rows.push({ id: String(a.id), doc: a, x: a.username, st: rej ? 'rej' : 'wd', name: C.nameOf(a.username), amt: (a.snapshot || {}).cost,
+        stTxt: rej ? '반려' : '상신 전(회수됨)', stCls: rej ? 'bad' : 'warn', sub: esc(unitOf(C.orgPath(a.username))), st2: at(a.submitted_at, '상신'),
+        menuLabel: C.nameOf(a.username) + ' 님 문서' });
+    });
+    notYet.forEach(function (u) {
+      var p = by[u] || { n: 0, sum: 0 };
+      rows.push({ id: 'u:' + u, x: u, st: 'pre', name: C.nameOf(u), amt: p.sum, cnt: '', stTxt: '상신 전', stCls: 'warn', sub: esc(unitOf(C.orgPath(u))),
+        prog2: '이번 기간 경비 ' + n0(p.n) + '건', st2: '' });
+    });
+    h += C.fin.board('expense', { rows: rows, unit: '명', allId: 'xFinAll', tool: done.length > 0,
+      csv: done.length ? '<button class="btn sm" data-xfincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' : '',
+      empty: done.length && !shown.length
+        ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
+        : C.blank('아직 결재가 끝난 건이 없어요.', '결재가 끝나면 여기에 모여요.', 'stamp') });
+    if (done.length && !shown.length && rows.length) h += '<div class="anote">출력 안 한 결재 완료 문서가 없어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.</div>';
+    h += '<div class="anote"><b>PDF 받기</b>는 고른 문서를 한 파일로 묶지 않고 사람마다 따로 받아요(한 번에 ' + n0(window.FinDl ? window.FinDl.MAX : 20) + '명까지). ' +
+      '처음 받을 때 브라우저가 여러 파일 받기를 물으면 허용해 주세요. 정정 열기는 줄 끝 ‘⋯’에 있어요.</div>';
+    return h;
+  }
+  /** 예전 화면(세 표 · 묶음 받기) — 본체가 앞 판일 때만(C.fin.board 없음). */
+  function viewAdminFinalOld() {
     var S = C.state();
     if (!S.LOADED) return C.head('개인경비 결재 완료 문서') + C.skeleton();
     if (C.isMulti()) return C.singleOnly('개인경비 결재 완료 문서', '결재 완료 문서');

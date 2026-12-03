@@ -2548,7 +2548,8 @@
   //   C.fin 이 없는 앞 판 driving-app.js 와 섞여 실려도(배포 직후 캐시) 죽지 않게 — 그때는 예전 그대로(finOld, 아래 change 처리기).
   var FIN = C.fin || finOld();
   // unit — 법인카드 결재 완료 표는 한 줄이 문서 하나(2026-11-03 추가 상신 — 한 사람이 여러 줄일 수 있다). 고른 수·팀 머리 줄 수를 「건」으로 세 달라는 표시
-  FIN.reg('card', { sel: function () { return FINSEL; }, busy: function () { return !!FINJOB; }, unit: '건' });
+  // each · pdf — 시안 B 각각 받기(2026-12-03): 본체가 고른 문서를 하나씩 pdfEach 로 만들어 따로 받는다(앞 판 본체는 모르는 칸이라 무시)
+  FIN.reg('card', { sel: function () { return FINSEL; }, busy: function () { return !!FINJOB; }, unit: '건', each: true, pdf: function (id) { return pdfEach(id); }, ok: function (id) { var a = apprById(id); return !!a && a.status === 'approved'; }, });
   function finOld() {
     var nil = function () { return ''; };
     return { old: true, reg: nil, row: nil, box: nil, all: nil, grp: nil, bar: nil, none: nil, fileTag: nil, sync: nil, match: function () { return true; },
@@ -2578,7 +2579,89 @@
     var t = cTail(a.card_no);
     return (t ? '끝 ' + t : '번호 없음') + (seqOf(a) >= 2 ? ' · 추가 ' + (seqOf(a) - 1) : '');
   }
-  function viewAdminFinal() {
+  /* ── 법인카드 결재 완료 문서 — 시안 B 팀 카드(2026-12-03 관리자 선택, 운행일지 · 개인경비와 같은 모양) ──
+     줄 = 문서(한 사람이 카드마다 여러 줄 — 2026-11-03 추가 상신) · 이름 아래 꼬리 「카드 끝 1234 · 추가 1」 · 세는 말 「건」(상신 전은 사람 「명」).
+     본체가 앞 판(C.fin.board 없음 — 배포 직후 캐시)이면 예전 화면(viewAdminFinalOld) 그대로. */
+  function viewAdminFinal() { return C.fin && C.fin.board ? viewAdminFinalB() : viewAdminFinalOld(); }
+  /** 각각 받기 한 건 — 줄 「PDF 다운로드」(pdfFrozen → C.vx.makePdf)와 같은 재료(frozenOpts)·같은 생성기(C.vx.buildPdf)·같은 파일 이름(frozenFile). */
+  function pdfEach(id) {
+    var a = apprById(id);
+    if (!a) return Promise.reject(new Error('결재 건을 찾지 못했어요'));
+    return fetchFrozen(a).then(function (fz) {
+      if (!fz) throw new Error('상신 때 저장한 자료를 찾지 못했어요');
+      var o = frozenOpts(a, fz);
+      return C.vx.buildPdf(o).then(function (res) { return { bytes: res.bytes, file: o.file, expect: o.expect, res: res }; });
+    });
+  }
+  /** 이름 아래 꼬리 글(「카드 끝 1234 · 추가 1」 — 끝자리만) — 「 · 」 조각(C.dn)이면 그대로 */
+  function docTail(a) { var t = tagFor(a.card_no, a.seq, a.username, a.cycle); return t ? '<span class="ctail">' + (C.dn ? C.dn(t) : esc(t)) + '</span>' : ''; }
+  function viewAdminFinalB() {
+    var S = C.state();
+    if (!S.LOADED) return C.head('법인카드 결재 완료 문서') + C.skeleton();
+    if (C.isMulti()) return C.singleOnly('법인카드 결재 완료 문서', '결재 완료 문서');
+    var all = adminRows();
+    if (!all || all.err) return notReady('법인카드 결재 완료 문서', all);
+    // 사람을 가르는 규칙은 예전 그대로 — 결재 완료 · 결재 중 문서는 문서의 사람 자리, 반려 · 상신 전(챙겨야 할 사람 — followList)은 계정 자리
+    var list = cycAppr().filter(function (a) { return C.orgMatch(ownArg(a)); });
+    var done = list.filter(function (a) { return a.status === 'approved'; }).sort(byNameDoc);
+    var going = list.filter(function (a) { return a.status === 'submitted'; }).sort(byNameDoc);
+    var todo = followList(all.filter(function (it) { return C.orgMatch(it.username); }), S.CYCKEY);
+    var nRej = cycAppr().filter(function (a) { return a.status === 'rejected' && C.orgMatch(a.username); }).length;
+    var pre = todo.filter(function (x) { return x.st !== 'rejected'; }), nWd = pre.filter(function (x) { return x.st === 'withdrawn'; }).length;
+    var who = {}; done.forEach(function (a) { who[a.username] = 1; });
+    var total = done.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0);
+    var ok = {}; done.forEach(function (a) { ok[a.id] = 1; });
+    Object.keys(FINSEL).forEach(function (k) { if (!ok[k]) delete FINSEL[k]; });
+    var shown = C.prints ? done.filter(function (a) { return C.prints.keep('card', a); }) : done;
+    var prt = C.fin.printed ? C.fin.printed('card', done) : null;
+    var h = head('법인카드 결재 완료 문서', '결재가 끝난 지출결의서를 팀마다 모아 출력해요.');
+    h += '<div class="hero fade"><div class="eyebrow"><span class="dot' + (done.length && !going.length && !todo.length ? ' ok' : '') + '"></span>' + esc(cycName(S.CYCKEY)) + ' · ' + esc(R.span(S.CYCKEY)) +
+      (done.length ? ' · ' + n0(Object.keys(who).length) + '명' : '') + '</div>' +
+      '<p class="verdict">결재 완료 <em>' + n0(done.length) + '건</em> · ' + won(total) + '</p><div class="facts">' +
+      fact('결재 중', n0(going.length) + '<small>건</small>', '결재자 차례를 기다리는 중', going.length > 0) +
+      fact('반려', n0(nRej) + '<small>건</small>', '고쳐서 다시 상신해야 함', nRej > 0) +
+      fact('상신 전', n0(pre.length) + '<small>명</small>', nWd ? '이번 기간 카드 내역이 있는데 상신 전(회수 ' + n0(nWd) + '명 포함)' : '이번 기간 카드 내역이 있는데 상신 전', pre.length > 0) +
+      (prt ? fact('출력', n0(prt.p) + '<small>/ ' + n0(prt.n) + '건</small>', prt.n - prt.p ? '미출력 ' + n0(prt.n - prt.p) + '건' : prt.n ? '모두 출력함' : '결재 완료 없음') : '') +
+      '</div></div>';
+    var unitOf = function (p) { return (p && p.unit) || '팀 직속'; };
+    var at = function (iso, tail) { var w = iso ? finWhen(iso) : ''; return w ? w + ' ' + tail : ''; };
+    var sub = function (p, a) { var t = a ? docTail(a) : ''; return esc(unitOf(p)) + (t ? ' · ' + t : ''); };
+    var rows = [];
+    shown.forEach(function (a) {
+      var tg0 = tagFor(a.card_no, a.seq, a.username, a.cycle), nm = ownLabel(a);
+      rows.push({ id: String(a.id), doc: a, sel: true, x: ownArg(a), st: 'ok', name: nm, boxLabel: nm + (tg0 ? ' ' + tg0 : ''), amt: (a.snapshot || {}).cost, box: 'cfinsel',
+        sub: sub(ownPath(a), a),
+        acts: '<button class="btn sm" data-cfzpdf="' + a.id + '">PDF</button><button class="btn sm fbxl" data-cfzxlsx="' + a.id + '">엑셀</button>',
+        menuLabel: nm + ' 님 ' + (tg0 ? tg0 + ' ' : '') + '결재 완료 문서',
+        menu: [['data-cfzpdf="' + a.id + '"', 'PDF 다운로드', false, 'kph'], ['data-cfzxlsx="' + a.id + '"', '엑셀 다운로드', false, 'kmd'],
+          ['data-appr="reopen" data-kind="card" data-id="' + a.id + '"', '정정 열기', true]] });
+    });
+    going.forEach(function (a) {
+      var tg0 = tagFor(a.card_no, a.seq, a.username, a.cycle), nm = ownLabel(a);
+      rows.push({ id: String(a.id), doc: a, x: ownArg(a), st: 'going', name: nm, boxLabel: nm + (tg0 ? ' ' + tg0 : ''), amt: (a.snapshot || {}).cost, stTxt: '결재 중', stCls: 'warn',
+        sub: sub(ownPath(a), a), st2: at(a.submitted_at, '상신'),
+        acts: '<button class="btn sm" data-appr="force_reject" data-kind="card" data-id="' + a.id + '">관리자 반려</button>',
+        menuLabel: nm + ' 님 ' + (tg0 ? tg0 + ' ' : '') + '결재 중 문서', menu: [['data-appr="force_reject" data-kind="card" data-id="' + a.id + '"', '관리자 반려', true, 'kph']] });
+    });
+    // 현황 「챙길 사람」과 같은 사람·같은 글(followOf) — 반려(사유) · 상신 전(회수됨) · 상신 전(상신 전 줄)
+    var ST = { rejected: ['반려', 'bad', 'rej'], withdrawn: ['상신 전(회수됨)', 'warn', 'wd'], none: ['상신 전', 'warn', 'pre'] };
+    todo.forEach(function (x) {
+      var m = ST[x.st] || ST.none;
+      rows.push({ id: 'u:' + x.u, x: x.u, st: m[2], name: C.nameOf(x.u), amt: null, cnt: '', stTxt: m[0], stCls: m[1], sub: esc(unitOf(C.orgPath(x.u))),
+        prog2: x.left || '', st2: '' });
+    });
+    h += C.fin.board('card', { rows: rows, unit: '건', allId: 'cFinAll', tool: done.length > 0,
+      csv: done.length ? '<button class="btn sm" data-cfincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' : '',
+      empty: done.length && !shown.length
+        ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
+        : C.blank('아직 결재가 끝난 건이 없어요.', '결재가 끝나면 여기에 모여요.', 'stamp') });
+    if (done.length && !shown.length && rows.length) h += '<div class="anote">출력 안 한 결재 완료 문서가 없어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.</div>';
+    h += '<div class="anote"><b>PDF 받기</b>는 고른 문서를 한 파일로 묶지 않고 문서마다 따로 받아요(한 번에 ' + n0(window.FinDl ? window.FinDl.MAX : 20) + '건까지). ' +
+      '처음 받을 때 브라우저가 여러 파일 받기를 물으면 허용해 주세요. 정정 열기는 줄 끝 ‘⋯’에 있어요.</div>';
+    return h;
+  }
+  /** 예전 화면(세 표 · 묶음 받기) — 본체가 앞 판일 때만(C.fin.board 없음). */
+  function viewAdminFinalOld() {
     var S = C.state();
     if (!S.LOADED) return C.head('법인카드 결재 완료 문서') + C.skeleton();
     if (C.isMulti()) return C.singleOnly('법인카드 결재 완료 문서', '결재 완료 문서');

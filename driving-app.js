@@ -3931,7 +3931,7 @@
     return '<details class="kmenu"><summary class="btn sm kbtn" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
       '<span aria-hidden="true">⋯</span></summary><div class="kpop" role="menu" aria-label="' + esc(label) + '">' +
       items.map(function (it) {
-        return '<button type="button" role="menuitem" class="kitem' + (it[2] ? ' danger' : '') + '" ' + it[0] + '>' + esc(it[1]) + '</button>';
+        return '<button type="button" role="menuitem" class="kitem' + (it[2] ? ' danger' : '') + (it[3] ? ' ' + it[3] : '') + '" ' + it[0] + '>' + esc(it[1]) + '</button>';
       }).join('') + '</div></details>';
   }
   function kmenuCloseAll(except) {
@@ -3963,7 +3963,8 @@
     var d = e.target;
     if (!d || !d.classList || !d.classList.contains('kmenu') || !d.open) return;
     kmenuCloseAll(d); kmenuRoom(d); kmenuPlace(d);
-    var f = d.querySelector('.kitem'); if (f) try { f.focus(); } catch (er) { }
+    // 폭에 따라 숨긴 항목(결재 완료 문서 「⋯」 kph · kmd — 2026-12-03)은 건너뛰고 처음 보이는 항목에
+    var f = Array.prototype.filter.call(d.querySelectorAll('.kitem'), function (x) { return x.getClientRects().length; })[0]; if (f) try { f.focus(); } catch (er) { }
   }, true);
   document.addEventListener('click', function (e) {
     var d = e.target.closest && e.target.closest('details.kmenu');
@@ -7206,7 +7207,8 @@
     var ms = Object.keys(MSEL).some(function (g) { var x = MSEL[g]; return x.busy || (Object.keys(x.ids).length > 0 && mselBoxes(g).length > 0); });
     return ms || Object.keys(FINK).some(function (k) {
       var d = FINK[k], s = d.sel && d.sel();
-      return !!(d.busy && d.busy()) || !!(s && Object.keys(s).length && document.querySelector('#inner table[data-fin="' + k + '"]'));
+      // 옛 표(table[data-fin]) · 시안 B 팀 카드(div.fb[data-fin], 2026-12-03) 둘 다 — 고른 것이 있거나 묶는 중 · 각각 받는 중(FBJOB)이면 조용히 새로 받기를 맡아 둔다
+      return !!(d.busy && d.busy()) || !!FBJOB[k] || !!(s && Object.keys(s).length && document.querySelector('#inner [data-fin="' + k + '"]'));
     });
   }
   /** 지금 넣고 다시 그리면 안 되는가 — 결재함 apprHold 에 더해 화면 전체에서 쓰는 중인 것들. */
@@ -13288,45 +13290,62 @@
   }
   /** 파일 이름에 넣을 팀 이름(파일 이름에 못 쓰는 글자·띄어쓰기 뺌 — 금액 요약표의 보는 범위와 같게) */
   function finFileTag(team) { var s = String(team || '').replace(/[\\/:*?"<>|\s]+/g, ''); return s ? '_' + s : ''; }
-  /** 고른 상태·찾기를 화면에 맞춘다 — 다시 그리지 않는다. 그린 뒤(afterPaint)와 고르기·찾기 때마다. */
+  /** 고른 상태·찾기를 화면에 맞춘다 — 다시 그리지 않는다. 그린 뒤(afterPaint)와 고르기·찾기 때마다.
+   *  옛 표(table[data-fin] · tr.ogrp)와 팀 카드(div.fb[data-fin] · section.tc — 2026-12-03 시안 B) 둘 다. 카드는 찾는 중이면 맞는 줄이 있는 팀을 펼쳐 보인다(qopen —
+   *  찾기를 비우면 펼쳐 둔 대로). 카드 줄은 결재 완료(data-frow — 고르기)와 그 밖(data-fnr — 찾기만) — 고른 수 · 전체 선택 · 받기는 결재 완료 줄만 센다. */
   function finSync(kind) {
     var d = FINK[kind]; if (!d) return;
-    var t = document.querySelector('#inner table[data-fin="' + kind + '"]');
-    var sel = d.sel() || {}, words = finWords(kind), G = {}, vis = 0, nSel = 0, all = 0, U = d.unit || '명';   // 줄을 세는 말(법인카드 = 문서 '건')
+    var t = document.querySelector('#inner [data-fin="' + kind + '"]');
+    var sel = d.sel() || {}, words = finWords(kind), G = {}, vis = 0, nSel = 0, all = 0, seen = 0, U = d.unit || '명';   // 줄을 세는 말(법인카드 = 문서 '건')
+    var board = !!t && t.tagName !== 'TABLE';
+    if (board) {
+      // 찾는 동안 카드 묶음이 처음 높이보다 줄지 않게(줄이 숨어 페이지가 짧아지면 창이 끌려 올라가 찾기 칸이 움직였다 — 적는 동안 안 움직이기). 비우면 풀어 준다
+      if (words.length && !t.style.minHeight) t.style.minHeight = t.offsetHeight + 'px';
+      else if (!words.length && t.style.minHeight) t.style.minHeight = '';
+    }
     if (t) {
-      Array.prototype.forEach.call(t.querySelectorAll('tbody tr[data-frow]'), function (tr) {
-        var id = tr.dataset.frow, ok = finHit(words, tr.dataset.fname), on = !!sel[id], b = tr.querySelector('input[data-fid]');
-        var g = G[tr.dataset.fgk] || (G[tr.dataset.fgk] = { n: 0, s: 0, amt: 0 });
-        all++;
+      Array.prototype.forEach.call(t.querySelectorAll('[data-frow],[data-fnr]'), function (tr) {
+        var pick = tr.hasAttribute('data-frow'), id = tr.dataset.frow, ok = finHit(words, tr.dataset.fname), on = pick && !!sel[id], b = pick ? tr.querySelector('input[data-fid]') : null;
+        var g = G[tr.dataset.fgk] || (G[tr.dataset.fgk] = { n: 0, s: 0, amt: 0, v: 0, doc: 0 });
         tr.hidden = !ok;
         if (b) b.checked = on;
+        if (pick) all++;
         if (!ok) return;
+        seen++; g.v++; if (tr.hasAttribute('data-fdoc')) g.doc++;
+        if (!pick) return;
         vis++; g.n++; g.amt += Number(tr.dataset.famt) || 0;
         if (on) { nSel++; g.s++; }
       });
-      Array.prototype.forEach.call(t.querySelectorAll('tbody tr.ogrp[data-gk]'), function (tr) {
-        var g = G[tr.dataset.gk] || { n: 0, s: 0, amt: 0 }, b = tr.querySelector('input[data-fingrp]');
-        tr.hidden = !g.n;                                   // 찾는 사람이 없는 팀은 머리 줄도 숨긴다
-        if (b) { b.checked = g.n > 0 && g.s === g.n; b.indeterminate = g.s > 0 && g.s < g.n; }
+      Array.prototype.forEach.call(t.querySelectorAll('tr.ogrp[data-gk],section.tc[data-gk]'), function (tr) {
+        var g = G[tr.dataset.gk] || { n: 0, s: 0, amt: 0, v: 0, doc: 0 }, b = tr.querySelector('input[data-fingrp]');
+        tr.hidden = board ? !g.v : !g.n;                    // 찾는 사람이 없는 팀은 머리 줄(카드)도 숨긴다
+        if (b) { b.checked = g.n > 0 && g.s === g.n; b.indeterminate = g.s > 0 && g.s < g.n; b.disabled = !g.n; }
         // 팀 사람 수·합계 = 보이는 줄(찾는 중이면 찾은 사람만 — 「출력 안 한 것만」 때처럼)
-        var on = tr.querySelector('.on'), sum = tr.querySelector('.or b');
-        if (on) on.textContent = n0(g.n) + U;
+        var on = tr.querySelector('.on'), sum = tr.querySelector('.or b,.tsum b');
+        if (on) on.textContent = board ? (U === '건' ? n0(g.doc) + '건' : n0(g.v) + '명') : n0(g.n) + U;
         if (sum) sum.textContent = won(g.amt);
+        if (board) {
+          var q = words.length > 0 && g.v > 0;
+          tr.classList.toggle('qopen', q);
+          var ch = tr.querySelector('[data-fbchev]'); if (ch) ch.setAttribute('aria-expanded', q || tr.classList.contains('open') ? 'true' : 'false');
+          var tb = tr.querySelector('[data-fbteam]'); if (tb) tb.disabled = !g.n || !!FBJOB[kind] || !!(d.busy && d.busy());
+        }
       });
-      var none = t.querySelector('tr.finnone'); if (none) none.hidden = vis > 0 || !all;
+      var none = t.querySelector('.finnone'); if (none) none.hidden = (board ? seen : vis) > 0 || !(board ? t.querySelector('[data-frow],[data-fnr]') : all);
       Array.prototype.forEach.call(t.querySelectorAll('input[data-finall]'), function (a) {
         a.disabled = !vis; a.checked = vis > 0 && nSel === vis; a.indeterminate = nSel > 0 && nSel < vis;
       });
     }
-    var busy = !!(d.busy && d.busy());
+    var busy = !!(d.busy && d.busy()) || !!FBJOB[kind];
     Array.prototype.forEach.call(document.querySelectorAll('#inner [data-finbtn="' + kind + '"]'), function (b) {
-      var lab = nSel ? '고른 ' + n0(nSel) + U + ' PDF 한 파일로' : 'PDF 한 파일로 묶기';
+      // 각각 받기 화면(모듈이 each 로 등록 — 2026-12-03) · 옛 묶음 화면(앞 판 모듈 캐시)
+      var lab = d.each ? (nSel ? '고른 ' + n0(nSel) + U + ' PDF 받기' : 'PDF 받기') : (nSel ? '고른 ' + n0(nSel) + U + ' PDF 한 파일로' : 'PDF 한 파일로 묶기');
       b.disabled = !nSel || busy;
       b.classList.toggle('pri', nSel > 0);
       if (b.textContent !== lab) b.innerHTML = ic('dl', 13) + esc(lab);
     });
     var qn = document.querySelector('#inner [data-finqn="' + kind + '"]');
-    if (qn) qn.textContent = words.length ? '찾은 ' + n0(vis) + U + (nSel ? ' · 그중 고른 ' + n0(nSel) + U : '') : '';
+    if (qn) qn.textContent = words.length ? '찾은 ' + n0(board ? seen : vis) + U + (nSel ? ' · 그중 고른 ' + n0(nSel) + U : '') : '';
     var qx = document.querySelector('#inner [data-finqx="' + kind + '"]'); if (qx) qx.hidden = !words.length;
   }
   function finSyncAll() { Object.keys(FINK).forEach(finSync); }
@@ -13339,14 +13358,14 @@
   document.addEventListener('change', function (e) {
     var b = e.target;
     if (!b || !b.matches || !b.matches('input[data-fid],input[data-finall],input[data-fingrp]')) return;
-    var t = b.closest('table[data-fin]'), kind = t && t.dataset.fin, d = kind && FINK[kind];
+    var t = b.closest('[data-fin]'), kind = t && t.dataset.fin, d = kind && FINK[kind];
     if (!d) return;
     var sel = d.sel(), on = b.checked;
     if (b.matches('input[data-fid]')) { if (on) sel[b.dataset.fid] = 1; else delete sel[b.dataset.fid]; }
     else {
-      // 전체 선택 · 이 팀 모두 고르기 — 보이는 줄만(찾기·「출력 안 한 것만」으로 숨은 줄은 건드리지 않는다)
+      // 전체 선택 · 이 팀 모두 고르기 — 보이는 줄만(찾기·「출력 안 한 것만」으로 숨은 줄은 건드리지 않는다 · 접힌 팀 카드의 줄은 고른다)
       var gk = b.matches('input[data-fingrp]') ? b.dataset.gk : null;
-      Array.prototype.forEach.call(t.querySelectorAll('tbody tr[data-frow]'), function (tr) {
+      Array.prototype.forEach.call(t.querySelectorAll('[data-frow]'), function (tr) {
         if (tr.hidden || (gk != null && tr.dataset.fgk !== gk)) return;
         if (on) sel[tr.dataset.frow] = 1; else delete sel[tr.dataset.frow];
       });
@@ -13363,6 +13382,432 @@
     var x = e.target.closest && e.target.closest('[data-finqx]');
     if (x) finClear(x.dataset.finqx, true);
   });
+
+  /* ══════════════════ 결재 완료 문서 — 시안 B 팀 카드 · 각각 받기(세 화면 공통, 2026-12-03) ══════════════════
+     관리자가 고른 시안 B(팀 카드 묶음) + 한 가지 바꿈: 「고른 문서를 PDF 한 파일로 묶지 말고 각각 받기」(팀을 고르면 팀 전체가 골라지지만 파일은 문서마다).
+     한 팀 = 카드 한 장 [고르기 · 팀 이름·사업부·N명 · 진행 막대(완료·결재 중·반려·상신 전) · 완료 합계 · 출력 x / y · 「이 팀 PDF」 · 펼치기].
+     펼치면 그 팀 사람이 결재 상태와 상관없이 한 목록(줄 56px): 고르기(결재 완료만) · 이름(파트·센터 · 카드 끝 · 통행료 미확정) · 결재 진행 네모 · 금액 · 출력/상태 · 단추 · 「⋯」.
+     모듈(drv-verify · drv-expense · drv-card)은 줄 자료만 만든다(C.fin.board(kind, m)) — 그리기 · 고르기 · 찾기 · 펼치기 · 각각 받기는 여기.
+     고르기 · 찾기는 다시 그리지 않고 그 자리에서(finSync — 표·카드 둘 다) · 펼치기/접기도 다시 그리지 않는다(누를 때만 아래 카드가 밀린다).
+     DOM 약속(plans/fin-b.mjs): div.fb[data-fin=kind] · 팀 section.tc[data-gk] · 줄 .tr[data-frow](결재 완료 · 고르기) / .tr[data-fnr](그 밖 — 찾기만) ·
+       고르기 input[data-fid] · 팀 input[data-fingrp] · 전체 input[data-finall] · 받기 [data-finbtn][data-fbdl] · 팀 받기 [data-fbteam] · 진행 칸 [data-finst] · 그만 [data-fbstop] ·
+       펼치기 [data-fbchev] · 모두 펼치기 [data-fball] · 결재선 [data-fbline] */
+  var FBOPEN = {}, FBJOB = {}, FBDOC = {}, FBNAME = {};
+  /** 펼친 팀 기억 — 이 브라우저에만(없거나 막혀도 그린다) */
+  function fbOpen(kind) {
+    if (FBOPEN[kind]) return FBOPEN[kind];
+    var o = null;
+    try { o = JSON.parse(localStorage.getItem('drv_fb_open_' + kind) || 'null'); } catch (e) { o = null; }
+    return (FBOPEN[kind] = o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+  }
+  function fbOpenSave(kind) { try { localStorage.setItem('drv_fb_open_' + kind, JSON.stringify(FBOPEN[kind] || {})); } catch (e) { } }
+  /** 문서 줄의 결재 진행 — 결재함 A안과 같은 네모 · 읽어 주는 글 · 차례 글 · 건수 */
+  function finDoc(a, kind) {
+    var me = myName(), labels = boxLabels(a, true);
+    // 결재 중이면 「이름 직책 (칸 칸) 차례」(예전 「현재 결재자」 칸과 같은 글 — 나면 「(나)」)
+    var cur = a.status === 'submitted' ? ibCur(a) : null, turn = cur ? stepText(cur) + (cur.approver === me ? ' (나)' : '') + ' 차례' : ibTurnText(a, me);
+    return { sq: ibBoxes(a, labels, me).map(function (b) { return '<i class="sq ' + b.st + '"></i>'; }).join(''), sr: ibSr(a, labels, me),
+      turn: turn, cnt: ibCnt(a, kind === 'driving' ? '' : kind, ''),
+      line: (a.steps || []).map(stepText).join(' → ') };
+  }
+  /** 출력 기록 요약 — { p 출력함, n 결재 완료, known 요약을 받은 수 } · 출력 기록을 못 보면 null(딱지를 숨길 때와 같다) */
+  function finPrinted(kind, list) {
+    var PR = IB_C && IB_C.prints;
+    if (!PR || !PR.onlyBtn || !PR.onlyBtn(kind)) return null;
+    var o = { p: 0, n: 0, known: 0 };
+    (list || []).forEach(function (a) {
+      if (!a || a.status !== 'approved') return;
+      o.n++;
+      PR.badge(kind, a);                                   // 아직 모르면 묻는다(그리는 동안 모았다가 한 번에)
+      var s = PR.stat(kind, a.id);
+      if (s && typeof s === 'object') { o.known++; if (s.n) o.p++; }
+      else if (s === null) o.known++;
+    });
+    return o;
+  }
+  /** 결재 완료 줄의 짧은 출력 딱지(「출력 2회」 · 「미출력」 — 누르면 출력 기록 창, 모듈 딱지 여는 태그 그대로) · 둘째 줄 글 */
+  function fbPr(kind, a) {
+    var PR = IB_C && IB_C.prints, at = function (iso) { var t = iso ? Date.parse(iso) : NaN; return isFinite(t) ? md(t) + ' ' + hm(t) : ''; };
+    var ct = a.closed_at ? Date.parse(a.closed_at) : NaN, tip = isFinite(ct) ? '결재 완료 ' + ymd(ct) + ' ' + hm(ct) : '';
+    var done = at(a.closed_at), full = PR ? PR.badge(kind, a) : '';
+    if (!full) return { l1: '<span class="st ok">결재 완료</span>', l2: done ? done + ' 완료' : '', tip: tip };
+    var s = PR.stat(kind, a.id), i = full.indexOf('>');
+    var last = s && s.n ? '마지막 ' + (PR.kst ? PR.kst(s.last_at) : at(s.last_at)) + ((s.last_name || s.last_by) ? ' ' + (s.last_name || s.last_by) : '') : done ? done + ' 완료' : '';
+    return { l1: full.slice(0, i + 1).replace(/class="prb( [a-z]+)?"/, function (m, k) { return 'class="prb' + (k || '') + ' fbpr"'; }) + (s && s.n ? '출력 ' + n0(s.n) + '회' : '미출력') + '</button>',
+      // 둘째 줄 — 마지막 출력 시각 · 사람(예전 긴 딱지 「출력 N회 · 마지막 MM.DD HH:MM 이름」의 뒤쪽) · 출력 전이면 결재 완료 시각. 전체 결재 완료 시각은 title
+      l2: last, tip: tip + (s && s.n && tip ? ' · 마지막 출력 ' + last.slice(4) : '') };
+  }
+  /** 진행 막대 + 글 — 완료 · 결재 중 · 반려 · 상신 전(현황과 같은 넷) */
+  function fbBar(c) {
+    var t = c.ok + c.going + c.rej + c.pre || 1, w = function (v) { return (v / t * 100).toFixed(2) + '%'; };
+    var cap = ['완료 ' + n0(c.ok), c.going ? '결재 중 ' + n0(c.going) : '', c.rej ? '반려 ' + n0(c.rej) : '', c.pre ? '상신 전 ' + n0(c.pre) : ''].filter(Boolean).join(' · ');
+    return '<div class="pbar" role="img" aria-label="' + esc(cap) + '"><i class="ok" style="width:' + w(c.ok) + '"></i><i class="warn" style="width:' + w(c.going) + '"></i>' +
+      '<i class="bad" style="width:' + w(c.rej) + '"></i></div><div class="pcap" title="' + esc(cap) + '">' + esc(cap) + '</div>';
+  }
+  /** 받기 진행 칸 — 폭이 늘 같다(글 · 그만 단추는 자리만 두고 숨긴다). 다시 그려도 지금 받는 중이면 그대로 */
+  function fbStatHtml(kind) {
+    var j = FBJOB[kind];
+    return '<span class="fbst' + (j ? ' run' : '') + '" data-finst="' + esc(kind) + '"><span class="fbstt" role="status" aria-live="polite">' +
+      // 쉴 때는 「따로 받아요」 안내(칸이 비어 보이지 않게) — 받는 중이면 「3 / 8 받는 중」
+      esc(j ? n0(j.i) + ' / ' + n0(j.n) + ' 받는 중' : ((FINK[kind] || {}).unit === '건' ? '문서마다' : '사람마다') + ' 따로 받아요') + '</span>' +
+      '<button type="button" class="btn sm fbstop" data-fbstop="' + esc(kind) + '" data-fk="fbstop:' + esc(kind) + '"' + (j && !j.stop ? '' : ' disabled') + (j ? '' : ' style="visibility:hidden"') + '>그만</button></span>';
+  }
+  /** 진행 칸을 제자리에서 맞춘다 — 칸 · 글(role=status) · 「그만」 단추를 갈아 끼우지 않는다(키보드 초점이 「그만」에 남고, 화면낭독기가 바뀐 글만 읽는다) */
+  function fbStat(kind) {
+    var el = document.querySelector('#inner [data-finst="' + kind + '"]');
+    if (!el) return;
+    var j = FBJOB[kind], t = el.querySelector('.fbstt'), b = el.querySelector('[data-fbstop]');
+    if (!t || !b) { el.outerHTML = fbStatHtml(kind); return; }
+    var txt = j ? n0(j.i) + ' / ' + n0(j.n) + ' 받는 중' : ((FINK[kind] || {}).unit === '건' ? '문서마다' : '사람마다') + ' 따로 받아요';
+    if (t.textContent !== txt) t.textContent = txt;
+    el.classList.toggle('run', !!j);
+    b.disabled = !(j && !j.stop);
+    b.style.visibility = j ? '' : 'hidden';
+  }
+  /** 각각 받는 중인가(어느 화면이든) — 받는 동안 조용히 다시 그리기(repaintKeep — 출력 기록 요약 등)는 맡아 두었다가 끝에 한 번 */
+  function fbRunning() { return Object.keys(FBJOB).some(function (k) { return !!FBJOB[k]; }); }
+  var FB_PEND = false, FB_GEN = 0;
+  // 화면을 옮기면(주소가 바뀌면) 도는 받기는 멈춘다 — 갔다가 바로 돌아와도(세대 번호가 달라진다)
+  window.addEventListener('hashchange', function () { FB_GEN++; });
+  /** 줄 하나. r = 모듈 줄 자료 — { id, doc(결재 줄 · 없으면 상신 전 사람), sel(결재 완료 · 고를 수 있음), x(이름·자리), st: ok|going|rej|wd|pre,
+   *  name, sub(HTML), amt, cnt, stTxt · stCls · st2(상태 둘째 줄 — 결재 완료 아니면), prog2(상신 전 둘째 줄), acts(HTML), menu([속성, 글, 위험, 칸]), menuLabel, box(옛 고르기 속성 이름) } */
+  function fbRow(kind, r) {
+    var a = r.doc, D = a ? finDoc(a, kind) : null, ok = r.st === 'ok', p = xPath(r.x), pr = ok && a ? fbPr(kind, a) : null;
+    var st0 = a && a.submitted_at ? Date.parse(a.submitted_at) : NaN, sub = isFinite(st0) ? ymd(st0) + ' ' + hm(st0) : '';   // 상태 둘째 줄 「MM.DD HH:MM 상신」의 전체 시각(title)
+    if (a) { FBDOC[kind][a.id] = a; FBNAME[kind][a.id] = r.boxLabel || r.name; }
+    var box = r.sel ? '<label class="mselhit"><input type="checkbox"' + finBox(kind, r.id) + (r.box ? ' data-' + r.box + '="' + esc(r.id) + '"' : '') +
+      ' aria-label="' + esc((r.boxLabel || r.name) + ' 고르기') + '"></label>' : '';
+    var menu = (r.menu || []).slice();
+    if (a) menu.splice(menu.length && menu[menu.length - 1][2] ? menu.length - 1 : menu.length, 0, ['data-fbline="' + esc(kind + ':' + a.id) + '"', '결재선 보기']);
+    if (pr && pr.l1.indexOf('data-prhist') >= 0) {
+      var hk = /data-prhist="([^"]*)"/.exec(pr.l1), hw = /data-prwho="([^"]*)"/.exec(pr.l1);
+      if (hk) menu.splice(menu.length && menu[menu.length - 1][2] ? menu.length - 1 : menu.length, 0, ['data-prhist="' + hk[1] + '"' + (hw ? ' data-prwho="' + hw[1] + '"' : ''), '출력 기록']);
+    }
+    return '<div class="tgr tr' + (ok ? '' : ' mut') + '"' + (r.sel ? ' data-frow="' + esc(r.id) + '"' : ' data-fnr="' + esc(r.id) + '"') + (a && r.st !== 'pre' ? ' data-fdoc="1"' : '') +
+      ' data-fgk="' + esc(p.div + '|' + p.team) + '" data-fname="' + esc(r.name) + '" data-famt="' + (ok ? Number(r.amt) || 0 : 0) + '">' +
+      '<span class="tck">' + box + '</span>' +
+      '<div class="twho"><span class="l1"><b class="nm" title="' + esc(r.name) + '">' + esc(r.name) + '</b></span><span class="l2">' + (r.sub || '') + '</span></div>' +
+      '<div class="tpg"' + (D && D.line ? ' title="' + esc(D.line) + '"' : '') + '>' +
+        (D ? '<span class="l1 fsq" aria-hidden="true">' + D.sq + '</span><span class="sr">' + esc(D.sr) + '</span><span class="l2">' + esc(D.turn) + '</span>'
+          : '<span class="l1"><span class="st ' + esc(r.stCls || '') + '">' + esc(r.stTxt || '') + '</span></span><span class="l2">' + esc(r.prog2 || '') + '</span>') + '</div>' +
+      '<div class="tamt"><span class="l1">' + (r.amt == null ? '—' : esc(n0(r.amt))) + '</span><span class="l2">' + esc(r.cnt != null ? r.cnt : D ? D.cnt : '') + '</span></div>' +
+      '<div class="tst">' + (pr ? '<span class="l1">' + pr.l1 + '</span><span class="l2"' + (pr.tip ? ' title="' + esc(pr.tip) + '"' : '') + '>' + esc(pr.l2) + '</span>'
+        : '<span class="l1"><span class="st ' + esc(r.stCls || '') + '">' + esc(r.stTxt || '') + '</span></span><span class="l2"' + (r.st2 && sub ? ' title="상신 ' + esc(sub) + '"' : '') + '>' + esc(r.st2 || '') + '</span>') + '</div>' +
+      '<div class="tact">' + (r.acts || '') + '</div>' +
+      '<span class="tmore">' + (menu.length ? kmenu(r.menuLabel || (r.name + ' 님 문서'), menu) : '') + '</span></div>';
+  }
+  /** 팀 카드 화면. m = { rows, unit('명'|'건'), csv(HTML 단추), allId(옛 전체 선택 id), empty(줄이 하나도 없을 때 HTML) } */
+  function finBoard(kind, m) {
+    var d = FINK[kind] || {}, U = m.unit || d.unit || '명', sel = d.sel ? d.sel() || {} : {}, open = fbOpen(kind);
+    FBDOC[kind] = {}; FBNAME[kind] = {};
+    var rows = m.rows || [];
+    if (!rows.length && !m.tool) return m.empty || '';           // tool — 결재 완료가 있으면 줄이 없어도(「출력 안 한 것만」으로 다 숨음) 도구 줄은 둔다(다시 누를 수 있게)
+    var RK = { ok: 0, going: 1, rej: 2, wd: 3, pre: 4 };
+    // 팀 → 파트·센터 → (결재 완료 · 결재 중 · 반려 · 회수 · 상신 전) → 이름(같은 사람이면 모듈이 준 차례 — 법인카드 끝자리 · 추가 N)
+    var ordered = rows.map(function (r, i) { return { r: r, i: i }; }).sort(function (x, y) {
+      return (RK[x.r.st] || 0) - (RK[y.r.st] || 0) || String(x.r.name).localeCompare(String(y.r.name), 'ko') || x.i - y.i;
+    }).map(function (x) { return x.r; });
+    var gs = orgGroups(ordered, function (r) { return r.x; }, true);
+    var oneTeam = gs.length === 1, okAll = rows.filter(function (r) { return r.sel; });
+    var nSel = okAll.filter(function (r) { return sel[r.id]; }).length, busy = !!FBJOB[kind] || !!(d.busy && d.busy());
+    // 「모두 접기」는 모든 팀이 펼쳐졌을 때만 — 하나라도 접혀 있으면 「모두 펼치기」
+    var allOpen = gs.every(function (g) { return open[g.k] || oneTeam; });
+    var h = '<div class="fb" data-fin="' + esc(kind) + '">' +
+      '<div class="fbtool">' + finBar(kind) +
+      '<div class="fbacts">' +
+        '<label class="finall fball"><span class="mselhit"><input type="checkbox"' + (m.allId ? ' id="' + esc(m.allId) + '"' : '') + finAllAttr(kind) + (okAll.length ? '' : ' disabled') +
+          (nSel && nSel === okAll.length ? ' checked' : '') + '></span>전체 선택</label>' +
+        (IB_C && IB_C.prints ? IB_C.prints.onlyBtn(kind) : '') +
+        '<button type="button" class="btn sm ghost" data-fball="' + esc(kind) + '" data-fk="fball:' + esc(kind) + '" aria-pressed="' + (allOpen ? 'true' : 'false') + '">' +
+          '<span class="fbswap" data-t="모두 펼치기">' + (allOpen ? '모두 접기' : '모두 펼치기') + '</span></button>' +
+        '<span class="sp"></span>' + (m.csv || '') +
+        '<button type="button" class="btn sm' + (nSel ? ' pri' : '') + '" data-finbtn="' + esc(kind) + '" data-fbdl="' + esc(kind) + '"' + (nSel && !busy ? '' : ' disabled') + '>' + ic('dl', 13) +
+          esc(nSel ? '고른 ' + n0(nSel) + U + ' PDF 받기' : 'PDF 받기') + '</button>' + fbStatHtml(kind) +
+      '</div></div>';
+    if (!rows.length) h += m.empty || '';
+    gs.forEach(function (g, gi) {
+      var c = { ok: 0, going: 0, rej: 0, pre: 0 }, okRows = [], docs = 0, sum = 0;
+      g.list.forEach(function (r) {
+        c[r.st === 'ok' ? 'ok' : r.st === 'going' ? 'going' : r.st === 'rej' ? 'rej' : 'pre']++;
+        if (r.doc && r.st !== 'pre') docs++;
+        if (r.sel) { okRows.push(r); sum += Number(r.amt) || 0; }
+      });
+      var isOpen = !!open[g.k] || oneTeam, id = 'fbb-' + kind + '-' + gi, nm = orgName(g.p);
+      var prt = finPrinted(kind, okRows.map(function (r) { return r.doc; }));
+      var cnt = U === '건' ? n0(docs) + '건' : n0(g.list.length) + '명';
+      h += '<section class="tc' + (isOpen ? ' open' : '') + '" data-gk="' + esc(g.k) + '">' +
+        '<div class="tgr tch" data-fbtog="' + esc(g.k) + '">' +
+        '<span class="tck">' + (okRows.length ? finGrp(kind, g) : '') + '</span>' +
+        '<div class="tnm"><b class="tn" title="' + esc(nm) + '">' + esc(nm) + '</b><span class="td">' + (g.p.team && g.p.div ? esc(g.p.div) + ' · ' : '') + '<span class="on">' + cnt + '</span></span></div>' +
+        '<div class="tpg">' + fbBar(c) + '</div>' +
+        '<div class="tsum"><b>' + esc(won(sum)) + '</b><small>완료 합계</small></div>' +
+        '<div class="tpr">' + (prt && prt.n ? '출력 <b>' + n0(prt.p) + '</b> / ' + n0(prt.n) + '<small>' + (prt.known < prt.n ? '출력 기록 확인 중' : prt.n - prt.p ? '미출력 ' + n0(prt.n - prt.p) + U : '모두 출력함') + '</small>'
+          : prt ? '<span class="dim">—</span><small>결재 완료 없음</small>' : '') + '</div>' +
+        '<div class="tbt"><button type="button" class="btn sm" data-fbteam="' + esc(kind) + '" data-gk="' + esc(g.k) + '"' + (okRows.length && !busy ? '' : ' disabled') +
+          ' aria-label="' + esc(nm + ' 결재 완료 문서 PDF 각각 받기') + '">' + ic('dl', 13) + '이 팀 PDF</button></div>' +
+        '<span class="tcv"><button type="button" class="fbchev" data-fbchev data-fk="fbchev:' + esc(kind) + ':' + esc(g.k) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '" aria-controls="' + id + '" aria-label="' + esc(nm + ' 펼치기') + '">' + ic('down', 18) + '</button></span>' +
+        '</div><div class="tbody" id="' + id + '">' + g.list.map(function (r) { return fbRow(kind, r); }).join('') + '</div></section>';
+    });
+    h += '<div class="finnone" hidden><div class="blank" style="padding:22px 0"><div class="t">찾는 이름이 없어요.</div><div class="d">이름 일부만 써도 돼요. 여러 명은 띄어 쓰세요.</div></div></div>';
+    fbCss();
+    return h + '</div>';
+  }
+  /** 펼치기 · 접기 — 다시 그리지 않는다(누를 때만 아래 카드가 밀린다) */
+  function fbToggle(tc, on) {
+    var kind = tc.closest('[data-fin]').dataset.fin, gk = tc.dataset.gk, o = fbOpen(kind);
+    if (on == null) on = !tc.classList.contains('open');
+    tc.classList.toggle('open', on);
+    if (on) o[gk] = 1; else delete o[gk];
+    var b = tc.querySelector('[data-fbchev]'); if (b) b.setAttribute('aria-expanded', on || tc.classList.contains('qopen') ? 'true' : 'false');
+  }
+  function fbAllLabel(kind) {
+    var t = document.querySelector('#inner [data-fin="' + kind + '"]'), b = t && t.querySelector('[data-fball]');
+    if (!b) return;
+    var any = Array.prototype.every.call(t.querySelectorAll('section.tc'), function (s) { return s.classList.contains('open'); });
+    b.setAttribute('aria-pressed', any ? 'true' : 'false');
+    var s = b.querySelector('.fbswap'); if (s) s.textContent = any ? '모두 접기' : '모두 펼치기';
+  }
+  /** 결재선 보기 창 — 결재함 문서 칸과 같은 줄(칸 · 이름 · 시각) */
+  function fbLine(kind, id) {
+    var a = (FBDOC[kind] || {})[id];
+    if (!a) return;
+    var line = ibLine(a, boxLabels(a, true), myName());
+    openPanel('결재선', ownerLabel(a) + ' · ' + keyName(a.cycle),
+      '<ol class="ibline fbline" aria-label="결재선">' + line.map(function (l) {
+        return '<li class="' + l.st + '"><i class="sq ' + l.st + '" aria-hidden="true"></i><span class="ibbox">' + esc(l.box) + '</span>' +
+          '<span class="ibnm" title="' + esc(l.name) + '">' + esc(l.name) + '</span><span class="ibnote">' + esc(l.note) + '</span></li>';
+      }).join('') + '</ol>',
+      '<span style="flex:1"></span><button class="btn" data-close>닫기</button>');
+  }
+  /** 각각 받기 — ids 를 표 차례대로 하나씩(FinDl.run): 모듈 pdf(id)(줄 「PDF」 단추와 같은 재료·같은 파일 이름) → 저장 → 출력 기록 'pdf' 한 번(줄 창의 「다운로드」와 같다).
+   *  한 번에 20건까지(FinDl.MAX) · 파일 사이 600ms · 그만 = 지금 파일까지 · 화면이나 기간을 옮겨도 멈춤. 끝나면 알림 한 줄, 실패·확인 필요가 있으면 결과 창. */
+  function finEach(kind, ids) {
+    var d = FINK[kind];
+    if (!d || typeof d.pdf !== 'function' || FBJOB[kind] || !ids.length) return;
+    if (!window.FinDl) { toast('화면을 새로 고친 뒤 다시 해 주세요.', true); return; }
+    var U = d.unit || '명', MAX = window.FinDl.MAX;
+    if (ids.length > MAX) { toast('한 번에 ' + MAX + U + '까지 받을 수 있어요(지금 ' + n0(ids.length) + U + '). 나눠서 골라 받아 주세요.', true); return; }
+    var view = VIEW, cyc = CYCKEY(), gen = FB_GEN, job = FBJOB[kind] = { i: 0, n: ids.length, stop: false }, used = {};
+    // 한 번에 받는 파일 이름이 겹치면(같은 사람 · 같은 카드 끝자리 문서 둘 등) 뒤 것에 「 (2)」 — 겹치지 않으면 줄 PDF 이름 그대로
+    var uniq = function (f) { var k = String(f || 'document.pdf'), m = /^(.*?)(\.pdf)?$/i.exec(k), base = m[1], ext = m[2] || '.pdf', n = 1, out = base + ext;
+      while (used[out.toLowerCase()]) out = base + ' (' + (++n) + ')' + ext;
+      used[out.toLowerCase()] = 1; return out; };
+    var label = function (id) { return (FBNAME[kind] || {})[id] || String(id); };
+    fbStat(kind); finSync(kind);
+    window.FinDl.run({
+      items: ids.map(function (id) { return { id: id, name: label(id) }; }),
+      // 받기 바로 앞에 아직 결재 완료인지 다시 본다(받는 사이 정정 열기 등 — 모듈 ok) · 아니면 건너뛰고 결과 창에 「결재 완료가 아니어서 건너뜀」
+      make: function (it) {
+        if (typeof d.ok === 'function' && !d.ok(it.id)) { var e = new Error('결재 완료가 아니어서 건너뜀'); e.skip = true; return Promise.reject(e); }
+        return d.pdf(it.id);
+      },
+      save: function (out) { saveBlob(out.bytes, uniq(out.file), 'application/pdf'); },
+      log: function (it) { var PR = IB_C && IB_C.prints; if (PR && PR.log) PR.log(kind, it.id, 'pdf'); },
+      check: function (it, out) {
+        var res = out.res || {}, why = [], iss = res.issues || [];
+        var sum = (res.totals || []).reduce(function (s, t) { return s + (Number(t && t.all) || 0); }, 0);
+        if (out.expect != null && isFinite(Number(out.expect)) && (res.totals || []).length && Math.round(sum) - Math.round(Number(out.expect)) !== 0) {
+          why.push('문서 총계 ' + n0(sum) + '원과 결재 금액 ' + n0(out.expect) + '원이 달라요');
+        }
+        var img = iss.filter(function (x) { return x.kind === 'image'; }).length;
+        if (img) why.push('불러오지 못한 사진 ' + n0(img) + '장');
+        // 모듈이 까닭을 주면(운행일지 hipWhy — 「원본 PDF 1개 · 원본 없음 1줄」) 그대로 붙인다
+        if (iss.some(function (x) { return x.kind === 'hipass'; })) why.push('하이패스 영수증 근거를 다 넣지 못했어요' + (out.hip ? '(' + out.hip + ')' : ''));
+        return why.join(', ');
+      },
+      stop: function () { return job.stop || FB_GEN !== gen || VIEW !== view || CYCKEY() !== cyc; },
+      onStep: function (i) { job.i = i; fbStat(kind); }
+    }).then(function (res) {
+      delete FBJOB[kind];
+      // 받는 동안 맡아 둔 조용한 다시 그리기(출력 기록 딱지 등)를 끝에 한 번 — 아니면 진행 칸 · 단추만 맞춘다
+      if (FB_PEND && !fbRunning()) { FB_PEND = false; if (VIEW !== 'inbox' && LOADED && !LOADING && !keepHold()) navRepaint(); else KEEP_PEND = true; }
+      fbStat(kind); finSync(kind);
+      var ok = res.ok.length, skip = res.fail.filter(function (x) { return x.err && x.err.skip; }), bad = res.fail.filter(function (x) { return !(x.err && x.err.skip); }), warn = res.warn, nm = function (x) { return x.item.name; };
+      var head = res.stopped ? n0(ids.length) + '개 중 ' + n0(ok) + '개를 받고 멈췄어요.' : bad.length || skip.length ? n0(ids.length) + '개 중 ' + n0(ok) + '개를 받았어요.' : n0(ok) + '개 파일을 받았어요.';
+      if (!bad.length && !warn.length && !skip.length) { toast(head, false); return; }
+      var why = function (e) { var s = String((e && e.message) || ''); return /^[가-힣]/.test(s) ? s.replace(/[.\s]+$/, '') : '문서를 만들지 못했어요'; };
+      openPanel('PDF 받기 결과', head,
+        (bad.length ? '<div class="awarn">' + ic('alert', 15) + '<span>받지 못한 문서가 ' + n0(bad.length) + '개 있어요. 한 사람씩 ‘PDF’로 다시 받아 주세요.<br>' +
+          bad.map(function (x) { return esc(nm(x) + ' 님: ' + why(x.err)); }).join('<br>') + '</span></div>' : '') +
+        (skip.length ? '<div class="awarn">' + ic('alert', 15) + '<span>결재 완료가 아니어서 건너뛴 문서가 ' + n0(skip.length) + '개 있어요(받는 사이 정정 열기 등).<br>' +
+          skip.map(function (x) { return esc(nm(x) + ' 님: 결재 완료가 아니어서 건너뜀'); }).join('<br>') + '</span></div>' : '') +
+        (warn.length ? '<div class="awarn">' + ic('alert', 15) + '<span>받았지만 확인이 필요한 문서가 ' + n0(warn.length) + '개 있어요. 열어서 확인해 주세요.<br>' +
+          warn.map(function (x) { return esc(nm(x) + ' 님: ' + x.why); }).join('<br>') + '</span></div>' : ''),
+        '<span style="flex:1"></span><button class="btn" data-close>닫기</button>');
+    });
+  }
+  /** 보이는(찾기에 맞는) 결재 완료 줄 — 표 차례(팀 → 파트·센터 → 이름). 접힌 팀의 줄도 센다(팀 고르기와 같다) */
+  function fbIds(kind, gk, picked) {
+    var t = document.querySelector('#inner [data-fin="' + kind + '"]'), d = FINK[kind], sel = d && d.sel ? d.sel() || {} : {};
+    if (!t) return [];
+    return Array.prototype.filter.call(t.querySelectorAll('[data-frow]'), function (tr) {
+      return !tr.hidden && (gk == null || tr.dataset.fgk === gk) && (!picked || sel[tr.dataset.frow]);
+    }).map(function (tr) { return tr.dataset.frow; });
+  }
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-fbdl],[data-fbteam],[data-fbstop],[data-fbchev],[data-fball],[data-fbline],[data-fbtog]');
+    if (!el || !el.closest('#inner')) return;
+    if (el.hasAttribute('data-fbdl')) { finEach(el.dataset.fbdl, fbIds(el.dataset.fbdl, null, true)); return; }
+    if (el.hasAttribute('data-fbteam')) { finEach(el.dataset.fbteam, fbIds(el.dataset.fbteam, el.dataset.gk, false)); return; }
+    if (el.hasAttribute('data-fbstop')) { var j = FBJOB[el.dataset.fbstop]; if (j) { j.stop = true; el.disabled = true; } return; }
+    if (el.hasAttribute('data-fbline')) { var p = el.dataset.fbline.split(':'); fbLine(p[0], p[1]); return; }
+    if (el.hasAttribute('data-fball')) {
+      var kind = el.dataset.fball, t = el.closest('[data-fin]'), on = el.getAttribute('aria-pressed') !== 'true';
+      Array.prototype.forEach.call(t.querySelectorAll('section.tc'), function (s) { fbToggle(s, on); });
+      fbOpenSave(kind); fbAllLabel(kind); return;
+    }
+    // 카드 머리 — 펼치기 단추 또는 머리 빈 곳(고르기 칸 · 단추 · 출력 딱지는 그 일만)
+    if (!el.hasAttribute('data-fbchev') && e.target.closest('input,label,button,a,summary,details')) return;
+    var tc = el.closest('section.tc'); if (!tc) return;
+    fbToggle(tc); fbOpenSave(tc.closest('[data-fin]').dataset.fin); fbAllLabel(tc.closest('[data-fin]').dataset.fin);
+  });
+  /** 카드 CSS — 글자는 정해 둔 단계(12·13·14·15·17·20)만. 줄 56px · 첫 줄 20 · 둘째 줄 18(결재함 A안 .ibt 와 같다). 폭: 1280 이상 · 1024~1279 · 1023 이하(폰 카드) */
+  function fbCss() {
+    if ($('fbCss')) return;
+    var s = document.createElement('style');
+    s.id = 'fbCss';
+    s.textContent = [
+      '.fb{margin-top:8px}',
+      '.fb .fbtool{margin:0 0 12px}',
+      '.fb .fbtool .finbar{margin:0 0 8px}',
+      '.fb .finqn{flex:1 1 auto;min-width:0;font-size:13px;line-height:20px;color:var(--ink-600);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.fb .fbacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}',
+      '.fb .fbacts .sp{flex:1 1 0;min-width:0}',
+      // 받기 단추 폭 고정(「PDF 받기」 ↔ 「고른 20명 PDF 받기」 — 고르거나 찾을 때 글이 바뀌어도 옆이 안 밀린다)
+      '.fb [data-fbdl]{min-width:156px}',
+      // 찾은 수 자리 — 비어 있어도 줄을 차지한다(폰에서 찾기 칸 아래 줄이 생겼다 없어지며 아래 단추들이 밀렸다). 비면 쓰는 법 한 줄
+      '.fb .finqn,.fb .finqn:empty{display:block;min-height:20px}',
+      '.fb .finqn:empty::before{content:"이름 일부만 써도 돼요. 여러 명은 띄어 쓰세요.";color:var(--ink-400)}',
+      '.fb .fball{display:inline-flex;align-items:center;gap:0;margin:0;font-size:13px;line-height:20px;color:var(--ink-600);font-weight:500;cursor:pointer}',
+      '.fb .fball .mselhit{margin:-4px 2px -4px -4px}',
+      '.fb .fbswap{display:inline-grid}.fb .fbswap::after{content:attr(data-t);height:0;overflow:hidden;visibility:hidden}',   // 단추 폭 = 긴 글(「모두 펼치기」) — 글이 바뀌어도 옆 단추가 안 밀린다
+      '.fb .fbst{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;width:176px;flex:none}',
+      '.fb .fbstt{flex:1 1 auto;min-width:0;text-align:right;font-size:12px;line-height:18px;color:var(--ink-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}',
+      '.fb .fbst.run .fbstt{font-size:13px;line-height:20px;font-weight:600;color:var(--ink-800)}',
+      '.fb .fbstop{flex:none}',
+      '.fb section.tc{border:1px solid var(--ink-200);border-radius:var(--r);background:var(--surface);margin-bottom:12px;overflow:hidden}',
+      '.fb section.tc[hidden]{display:none}',
+      '.fb .tgr{display:grid;grid-template-columns:44px minmax(0,1fr) 240px 120px 112px 132px 44px;align-items:center}',
+      '.fb .tgr > *{min-width:0}',
+      '.fb .tgr > .tck{display:flex;align-items:center;justify-content:center;padding-left:4px}',
+      '.fb .tch{min-height:68px;cursor:pointer}',
+      '.fb .tch:hover{background:var(--sunken)}',
+      '.fb .tnm{display:flex;flex-direction:column;padding-right:12px}',
+      '.fb .tn{display:block;font-size:17px;line-height:22px;font-weight:700;color:var(--ink-900);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.fb .td{display:block;margin-top:2px;font-size:13px;line-height:18px;color:var(--ink-500);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.fb .td .on{font-weight:400}',
+      '.fb .pbar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--ink-100);margin-right:24px}',
+      '.fb .pbar i{display:block;height:100%}.fb .pbar i.ok{background:var(--ok)}.fb .pbar i.warn{background:var(--warn)}.fb .pbar i.bad{background:var(--red)}',
+      '.fb .pcap{margin-top:6px;margin-right:24px;font-size:13px;line-height:18px;color:var(--ink-600);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.fb .tsum{text-align:right;padding-right:20px;font-variant-numeric:tabular-nums}',
+      '.fb .tsum b{display:block;font-size:15px;line-height:20px;font-weight:700;color:var(--ink-900);white-space:nowrap}',
+      '.fb .tsum small,.fb .tpr small{display:block;font-size:12px;line-height:18px;font-weight:400;color:var(--ink-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.fb .tpr{font-size:14px;line-height:20px;color:var(--ink-700);white-space:nowrap;font-variant-numeric:tabular-nums}',
+      '.fb .tpr b{color:var(--ink-900)}',
+      '.fb .tcv{display:flex;justify-content:center}',
+      '.fb .fbchev{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--r-xs);background:none;color:var(--ink-500);cursor:pointer}',
+      '.fb .fbchev:hover{background:var(--ink-100);color:var(--ink-800)}',
+      '.fb .fbchev svg{transition:transform .15s}',
+      '.fb .fbchev[aria-expanded="true"] svg{transform:rotate(180deg)}',
+      '.fb section.tc:not(.open):not(.qopen) > .tbody{display:none}',
+      '.fb .tbody{border-top:1px solid var(--ink-100)}',
+      '.fb .tr{min-height:56px;border-bottom:1px solid var(--ink-100)}',
+      '.fb .tr[hidden]{display:none}',
+      '.fb .tr:last-child{border-bottom:0}',
+      '.fb .tr .l1{display:block;height:20px;font-size:15px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-800)}',
+      '.fb .tr .l2{display:block;height:18px;font-size:13px;line-height:18px;color:var(--ink-600);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.fb .tr .nm{font-weight:700;color:var(--ink-900)}',
+      '.fb .tr.mut .nm{color:var(--ink-700)}',
+      '.fb .tr .twho{padding-right:12px}',
+      '.fb .tr .tpg{padding-right:12px}',
+      '.fb .tr .tamt{text-align:right;padding-right:20px;font-variant-numeric:tabular-nums}',
+      '.fb .tr .tamt .l1{font-weight:700;color:var(--ink-900)}',
+      '.fb .tr .tst{padding-right:8px}',
+      '.fb .tr .tst .l1 .st,.fb .tr .tpg .l1 .st{line-height:20px;vertical-align:top}',
+      '.fb .tr .fbpr{height:20px;min-height:0;padding:0 8px;font-size:12px;line-height:18px;vertical-align:top}',
+      '.fb .tr .unktag{line-height:16px;vertical-align:baseline}',
+      '.fb .tr .tact{display:flex;gap:6px;justify-content:flex-start;flex-wrap:nowrap}',
+      '.fb .tr .tact > .dim{font-size:13px;line-height:20px}',
+      '.fb .tr .tmore{display:flex;justify-content:center}',
+      '.fb i.sq{display:inline-block;width:10px;height:10px;margin-right:3px;box-sizing:border-box;border-radius:2px;vertical-align:baseline;background:var(--ink-100)}',
+      '.fb i.sq.ok{background:var(--ok)}.fb i.sq.now{background:var(--red)}.fb i.sq.bad{background:var(--red-700,#9F1239)}.fb i.sq.fix{background:var(--warn)}',
+      '.fb i.sq.wait{background:var(--surface);border:1.5px solid var(--ink-400)}.fb i.sq.hand{background:var(--surface);border:1.5px dashed var(--ink-400)}',
+      '.fb i.sq.skip{background:repeating-linear-gradient(135deg,var(--ink-200) 0 1.5px,transparent 1.5px 4px);border:1px solid var(--ink-200)}',
+      '.fb .tr .fsq{font-size:15px}',
+      '.fb .finnone[hidden]{display:none}',
+      '.fb .finnone{border:1px solid var(--ink-200);border-radius:var(--r);background:var(--surface)}',
+      // 「⋯」 안 단추 — 폭이 좁아 줄에서 뺀 단추만 그 폭에서 보인다(kph 1023 이하 · kmd 1279 이하)
+      '.kpop .kitem.kph,.kpop .kitem.kmd{display:none}',
+      // 결재선 보기 창 — 결재함 문서 칸 결재선과 같은 줄
+      '#panel ol.fbline{display:grid;grid-template-columns:10px 84px minmax(0,1fr) auto;column-gap:8px;margin:0;padding:0;list-style:none}',
+      '#panel ol.fbline > li{display:grid;grid-column:1 / -1;grid-template-columns:subgrid;column-gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--ink-100);font-size:14px;line-height:20px;color:var(--ink-800)}',
+      '#panel ol.fbline > li:last-child{border-bottom:0}',
+      '#panel ol.fbline i.sq{display:inline-block;width:10px;height:10px;margin:0;box-sizing:border-box;border-radius:2px;background:var(--ink-100)}',
+      '#panel ol.fbline i.sq.ok{background:var(--ok)}#panel ol.fbline i.sq.now{background:var(--red)}#panel ol.fbline i.sq.bad{background:var(--red-700,#9F1239)}#panel ol.fbline i.sq.fix{background:var(--warn)}',
+      '#panel ol.fbline i.sq.wait{background:var(--surface);border:1.5px solid var(--ink-400)}#panel ol.fbline i.sq.hand{background:var(--surface);border:1.5px dashed var(--ink-400)}',
+      '#panel ol.fbline i.sq.skip{background:repeating-linear-gradient(135deg,var(--ink-200) 0 1.5px,transparent 1.5px 4px);border:1px solid var(--ink-200)}',
+      '#panel ol.fbline .ibbox{color:var(--ink-500);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#panel ol.fbline .ibnm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#panel ol.fbline .ibnote{white-space:nowrap;text-align:right;color:var(--ink-600)}',
+      '#panel ol.fbline li.now .ibnote{color:var(--red);font-weight:600}#panel ol.fbline li.bad .ibnote{color:var(--red-700,#9F1239)}',
+      // 1024~1279 — 칸을 좁히고 엑셀은 「⋯」 안으로(PDF · 관리자 반려는 줄에)
+      '@media screen and (min-width:1024px) and (max-width:1279px){',
+      '  .fb .tgr{grid-template-columns:44px minmax(0,1fr) 136px 108px 100px 100px 44px}',
+      '  .fb .pbar,.fb .pcap{margin-right:12px}',
+      '  .fb .tsum,.fb .tr .tamt{padding-right:12px}',
+      '  .fb .tr .tact .fbxl{display:none}',
+      '  .kpop .kitem.kmd{display:block}',
+      '}',
+      // 1023 이하 — 폰 카드(머리: 고르기 · 팀 · 합계 / 막대 / 글 · 출력 / 「이 팀 PDF」 · 펼치기, 줄: 두 줄 카드 70px · 단추는 「⋯」 안)
+      '@media screen and (max-width:1023px){',
+      '  .fb .fbacts{gap:8px}',
+      '  .fb .fbacts .sp{display:none}',
+      '  .fb .fbacts [data-fbdl]{flex:1 1 auto;min-height:44px}',
+      '  .fb .fbacts .btn.sm{min-height:44px}',
+      '  .fb .fball{min-height:44px}',
+      '  .fb .fball .mselhit{min-width:44px;min-height:44px;margin:0 0 0 -10px}',
+      '  .fb .tch .mselhit{min-width:44px;min-height:44px;margin:0}',
+      '  .fb .fbst{width:100%;justify-content:space-between}',
+      '  .fb .fbstt{text-align:left}',
+      '  .fb .tr .fbpr{pointer-events:none}',
+      '  .fb .tch{display:grid;grid-template-columns:44px minmax(0,1fr) auto 44px;grid-template-areas:"ck nm sum sum" "bar bar bar bar" "cap cap pr pr" "bt bt bt cv";row-gap:0;padding:8px 12px 12px 4px;cursor:default}',
+      '  .fb .tch:hover{background:none}',
+      '  .fb .tch > .tck{grid-area:ck;padding-left:0}',
+      '  .fb .tch > .tnm{grid-area:nm;padding-right:8px}',
+      '  .fb .tch > .tpg{display:contents}',
+      '  .fb .tch .pbar{grid-area:bar;margin:10px 0 0 12px}',
+      '  .fb .tch .pcap{grid-area:cap;margin:6px 0 0 12px}',
+      '  .fb .tch > .tsum{grid-area:sum;padding-right:0;align-self:start;padding-top:2px}',
+      '  .fb .tch > .tsum small{display:none}',
+      '  .fb .tch > .tpr{grid-area:pr;text-align:right;align-self:end;font-size:13px;line-height:18px}',
+      '  .fb .tch > .tpr small{display:none}',
+      '  .fb .tch > .tbt{grid-area:bt;margin:12px 8px 0 12px}',
+      '  .fb .tch > .tbt .btn{width:100%;min-height:44px}',
+      '  .fb .tch > .tcv{grid-area:cv;margin-top:12px}',
+      '  .fb .fbchev{width:44px;height:44px;border:1px solid var(--ink-200);background:var(--surface)}',
+      '  .fb .tr{display:grid;grid-template-columns:44px minmax(0,1fr) auto 44px;grid-template-rows:22px 20px;grid-template-areas:"ck who amt more" "ck pg st more";row-gap:4px;column-gap:0;min-height:70px;padding:12px 4px 12px 4px;align-items:center}',
+      '  .fb .tr > .tck{grid-area:ck;align-self:center;padding-left:0}',
+      '  .fb .tr > .twho{grid-area:who;display:flex;align-items:baseline;gap:6px;min-width:0;padding-right:8px}',
+      '  .fb .tr > .twho .l1{flex:none;max-width:60%;height:22px;line-height:22px}',
+      '  .fb .tr > .twho .l2{flex:1 1 0;min-width:0}',
+      '  .fb .tr > .tpg{grid-area:pg;display:flex;align-items:baseline;gap:6px;min-width:0;padding-right:8px}',
+      '  .fb .tr > .tpg .l1{flex:none;height:20px;font-size:13px}',
+      '  .fb .tr > .tpg .l1:has(> .st){display:none}',          // 상신 전 줄 — 상태 딱지는 오른쪽에 한 번만
+      '  .fb .tr > .tpg .l2{flex:1 1 auto;min-width:0;line-height:20px;height:20px}',
+      '  .fb .tr > .tamt{grid-area:amt;padding-right:8px}',
+      '  .fb .tr > .tamt .l1{height:22px;line-height:22px}',
+      '  .fb .tr > .tamt .l2{display:none}',
+      '  .fb .tr > .tst{grid-area:st;display:flex;justify-content:flex-end;padding-right:8px}',
+      '  .fb .tr > .tst .l2{display:none}',
+      '  .fb .tr > .tact{display:none}',
+      '  .fb .tr > .tmore{grid-area:more}',
+      '  .fb .tr .kmenu > summary{min-width:44px;min-height:44px}',
+      '  .fb .tr .mselhit{min-width:44px;min-height:44px;margin:0}',
+      '  .kpop .kitem.kph,.kpop .kitem.kmd{display:block}',
+      '}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
 
 
   /* ══════════════════ 안전교육 ══════════════════ */
@@ -19115,7 +19560,7 @@ window.EduGuard = {
       //   맡아 두었다가 놓을 때 그리고(apprHold · APPR_PTR) 보던 카드 그대로(apprRepaint). navRepaint 는 결재함에서 지킴 없이 apprRepaint 만 불러, 요약이 오는
       //   순간 새 내 차례 카드가 끼며 누르던 카드 자리가 바뀌거나 메뉴가 닫혔다(F2). 다른 화면은 navRepaint(조용히 다시 그리기)
       //   칸에 적는 중 · 한글 조합이면 맡아 두었다가 칸을 뗄 때 그린다(keepHold · KEEP_PEND — apprUnhold, 2026-12-01 의견 멘션 칩 — 칩 칸은 다시 그리면 새 노드)
-      repaintKeep: function () { if (VIEW === 'inbox') { apprShow(); return; } if (keepHold()) { KEEP_PEND = true; return; } navRepaint(); },
+      repaintKeep: function () { if (VIEW === 'inbox') { apprShow(); return; } if (fbRunning()) { FB_PEND = true; return; } if (keepHold()) { KEEP_PEND = true; return; } navRepaint(); },
       // 읽기만 — 모듈이 「본체가 다시 그리기를 맡아 주는 판」 인지 안다(drv-prints repaint)
       keepHold: keepHold,
       // 새 판으로 저절로 새로 고치기 전에 물을 함수를 맡긴다(참이면 기다림 — verHold). 화면 밖에만 있는 저장 전 · 보내는 중 상태를 가진 모듈이(2026-11-25 묶음 E 고침 1)
@@ -19202,7 +19647,9 @@ window.EduGuard = {
       mselDef: mselDef, mselAll: mselAll, mselAllLine: mselAllLine, mselBox: mselBox, mselBar: mselBar, mselSync: mselSync,
       // 결재 완료 출력 고르기·팀 고르기·이름 찾기(2026-10-23) — 세 화면이 같은 칸·같은 규칙(다시 그리지 않고 그 자리에서)
       fin: { reg: finReg, row: finRow, box: finBox, all: finAllAttr, grp: finGrp, bar: finBar, none: finNone,
-        match: finMatch, order: finOrder, fileTag: finFileTag, sync: finSync },
+        match: finMatch, order: finOrder, fileTag: finFileTag, sync: finSync,
+        // 시안 B 팀 카드 · 각각 받기(2026-12-03) — 있으면 모듈이 새 화면을, 없으면(앞 판 본체 캐시) 예전 표를 그린다
+        board: finBoard, printed: finPrinted },
       keepDrop: keepDrop
     };
     IB_C = C;          // 결재함 A안 — 출력 기록 모듈(C.prints)을 그릴 때 늦게 읽는다(ibPrint)
