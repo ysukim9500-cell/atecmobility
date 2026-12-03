@@ -18,7 +18,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="96e717a682">
+<meta charset="utf-8"><meta name="atec-ver" content="ae93bda7d8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -716,6 +716,38 @@ table.evup tbody tr:first-child td{border-top:0}
 /* 결재선 지정(2026-10-14) — 표의 「지정」 딱지·버튼, 지정 창 */
 .omain td.olinec .olov-tag{display:inline-block;margin-bottom:4px}
 .omain td.olinec .olov-btn{display:block;margin-top:6px}
+/* 사람 표가 옆으로 밀리지 않게(2026-12-03 사용자 — 실제 자료 1310 폭에서 가로 스크롤). 표(821 이상)에서만 — 폰 · 태블릿 덩이는 아래 820 규칙 그대로.
+   · 아이디 · 메일: 줄이 모자라면 「@」 앞에서만 끊는다(drv-org.js atWrap — 「@」 뒤 도메인은 .onw 한 덩이). break-word 라 칸 최소 폭은 「@」 앞 글 길이
+   · 이름 · 결재선 「칸 이름 + 이름」은 한 덩이(nowrap) — 「외주」 딱지는 이름 아래로 내려갈 수 있다
+   · 직급 · 직책 한 칸 — 직책 딱지는 직급 아래 · 소속 · 담당 업무는 낱말 단위로 줄을 바꾸고(keep-all) 낱말이 칸보다 길 때만 그 안에서 끊는다
+   · 담당 업무는 세 줄까지(넘치면 「…」, 전체는 칸 title) · 폭은 300 까지(넓은 화면에서 남는 폭을 혼자 가져가 소속이 「…지원 / 팀」으로 갈렸다)
+   · 단추는 자기 글 폭만(결재선 지정 · 수정) */
+@media (min-width:821px){
+  .omain td.oname{white-space:normal}
+  .omain td.oname .lead{white-space:nowrap}
+  .omain td.orank{white-space:nowrap}
+  .omain td.orank .orank-t{display:block}
+  .omain td.orank .kind{display:table;margin-top:4px}
+  .omain td.orank .orole0{display:none}
+  .omain td.oplace{min-width:104px;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+  .omain td.el{min-width:104px;max-width:300px;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+  .omain td.el .oduty{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;line-height:1.5}
+  .omain td[data-l="계정"]{white-space:normal}
+  .omain td .oacw{display:flex;align-items:baseline}   /* 계정 딱지 + 팀즈 딱지 한 줄 — 딱지가 줄어 「@」 앞에서 끊기고 팀즈 딱지는 제 폭 그대로 첫 줄 끝 */
+  .omain td .oacw > .ots{flex:none}
+  .omain td .st.oacct{white-space:normal;overflow-wrap:break-word;align-items:flex-start;line-height:1.6}
+  .omain td .st.oacct::before{margin-top:calc(.8em - 2.5px)}   /* 점은 첫 줄 가운데(한 줄이면 예전 center 와 같은 자리) */
+  .omain .omail{max-width:none;overflow-wrap:break-word}
+  .omain .onw{white-space:nowrap}
+  .omain td.olinec{min-width:0}
+}
+/* 조직도만 본문을 넓힌다(최대 1600 — 다른 화면은 1128 그대로) · 1440 아래에서는 부서 나무를 200 으로(901 아래는 위아래로 쌓는 규칙 그대로) */
+.inner.orgwide{max-width:1600px}
+@media (min-width:901px) and (max-width:1439px){.orgwrap{grid-template-columns:200px minmax(0,1fr)}}
+/* 1440 아래 표는 칸 안쪽 여백 8 → 6(일곱 칸 28px — 1280 에서 긴 아이디 · 결재선이 들어갈 틈) */
+@media (min-width:821px) and (max-width:1439px){.omain tbody td,.omain thead th{padding-left:6px;padding-right:6px}}
+/* 1366 아래는 계정 칸이 「@」 뒤 도메인 + 팀즈 딱지를 한 줄에 못 담을 수 있다 — 그때만 팀즈 딱지가 다음 줄로(표가 옆으로 밀리는 것보다 낫다) */
+@media (min-width:821px) and (max-width:1365px){.omain td .oacw{flex-wrap:wrap}}
 .olov{display:flex;flex-direction:column;gap:10px;margin-top:12px}
 .olov-row{border:1px solid var(--ink-200);border-radius:var(--r-sm);padding:10px 12px;background:var(--surface);min-width:0}
 .olov-h{font-size:13px;color:var(--ink-600);margin-bottom:8px} .olov-h b{color:var(--ink-900);font-weight:700}
@@ -2640,14 +2672,16 @@ table.tacc .tv .dim{color:var(--ink-500)}   /* 빈 칸 「자료 없음」 — �
      (칸이 흐르는 대로 두면 소속·계정이 옆으로 붙고 「수정」이 덩이 가운데에 떠 있었다) */
   .omain table.rcard td:nth-child(1){order:1}
   .omain table.rcard td:nth-child(2){order:2}
-  .omain table.rcard td:nth-child(3){order:3}
+  /* 직급 · 직책은 PC 표에서 한 칸(2026-12-03) — 덩이에서는 예전처럼 「직급 대리」 옆 12px 에 직책 딱지(없으면 「—」) */
+  .omain table.rcard td.orank .kind,.omain table.rcard td.orank .orole0{margin-left:12px}
   .omain table.rcard td:last-child{order:4;margin-left:auto;align-self:center}
   .omain table.rcard td.oplace{order:5;flex:1 1 100%;min-width:0}
   .omain table.rcard td.oplace b,.omain table.rcard td.oplace small{display:inline;margin:0}
   .omain table.rcard td.oplace small::before{content:" · "}
   .omain table.rcard td.el{order:6}
-  .omain table.rcard td:nth-child(6){order:7;flex:1 1 100%}
-  .omain table.rcard td:nth-child(6) .omail{display:inline;margin-left:6px;max-width:none}
+  .omain table.rcard td[data-l="계정"]{order:7;flex:1 1 100%}
+  .omain table.rcard td .oacw{display:contents}   /* PC 표의 한 줄 덩이(2026-12-03) — 덩이에서는 예전처럼 딱지 · 메일이 이어서 흐름 */
+  .omain table.rcard td[data-l="계정"] .omail{display:inline;margin-left:6px;max-width:none}
   .omain table.rcard td.olinec{order:8;flex:1 1 100%;min-width:0}
   .omain table.rcard td.olinec ol{display:inline-flex;flex-wrap:wrap;gap:2px 12px;vertical-align:top}
   .omain table.rcard td.olinec li em{min-width:0}
@@ -4206,39 +4240,39 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=96e717a682"></script>
-<script src="base-merge.js?v=96e717a682"></script>
+<script src="cycle-rules.js?v=ae93bda7d8"></script>
+<script src="base-merge.js?v=ae93bda7d8"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=96e717a682"></script>
+<script src="filer.js?v=ae93bda7d8"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03 — window.LoginMail, 순수 계산 · 가린 메일 · 메일 꼴). 없어도 화면은 돈다(서버 검사만) -->
-<script src="login-mail.js?v=96e717a682"></script>
-<script src="appr-boxes.js?v=96e717a682"></script>
-<script src="hipass.js?v=96e717a682"></script>
-<script src="xlsx.js?v=96e717a682"></script>
-<script src="money-rule.js?v=96e717a682"></script>
+<script src="login-mail.js?v=ae93bda7d8"></script>
+<script src="appr-boxes.js?v=ae93bda7d8"></script>
+<script src="hipass.js?v=ae93bda7d8"></script>
+<script src="xlsx.js?v=ae93bda7d8"></script>
+<script src="money-rule.js?v=ae93bda7d8"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=96e717a682"></script>
+<script src="toll-suggest.js?v=ae93bda7d8"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=96e717a682"></script>
-<script src="drv-verify.js?v=96e717a682"></script>
-<script src="drv-prints.js?v=96e717a682"></script>
-<script src="drv-org.js?v=96e717a682"></script>
-<script src="drv-expense.js?v=96e717a682"></script>
+<script src="sheetpdf.js?v=ae93bda7d8"></script>
+<script src="drv-verify.js?v=ae93bda7d8"></script>
+<script src="drv-prints.js?v=ae93bda7d8"></script>
+<script src="drv-org.js?v=ae93bda7d8"></script>
+<script src="drv-expense.js?v=ae93bda7d8"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=96e717a682"></script>
-<script src="card-erp.js?v=96e717a682"></script>
-<script src="card-sheet.js?v=96e717a682"></script>
-<script src="drv-card.js?v=96e717a682"></script>
+<script src="card-rules.js?v=ae93bda7d8"></script>
+<script src="card-erp.js?v=ae93bda7d8"></script>
+<script src="card-sheet.js?v=ae93bda7d8"></script>
+<script src="drv-card.js?v=ae93bda7d8"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=96e717a682"></script>
+<script src="drv-cycles.js?v=ae93bda7d8"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=96e717a682"></script>
+<script src="live.js?v=ae93bda7d8"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=96e717a682"></script>
+<script src="comments.js?v=ae93bda7d8"></script>
 <!-- 의견 칸 칩 칸 <atec-cmt>(2026-12-01 의견 멘션 칩 — window.AtecCmtBox). 문서 capture 듣기를 본체보다 먼저 단다. 없거나 쓸 수 없으면 의견 칸이 지금 칸으로 돈다 -->
-<script src="cmt-box.js?v=96e717a682"></script>
+<script src="cmt-box.js?v=ae93bda7d8"></script>
 <!-- 결재 완료 문서 각각 받기 실행기(2026-12-03 시안 B — window.FinDl, 순수 차례 실행기). 없으면 「PDF 받기」가 새로고침 안내만 한다 -->
-<script src="fin-dl.js?v=96e717a682"></script>
-<script src="driving-app.js?v=96e717a682"></script>
+<script src="fin-dl.js?v=ae93bda7d8"></script>
+<script src="driving-app.js?v=ae93bda7d8"></script>
 </body>
 </html>

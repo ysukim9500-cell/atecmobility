@@ -17446,6 +17446,7 @@ window.EduGuard = {
       ibAe = ibPrevDoc && ibA0 && ibPrevDoc.contains(ibA0) ? ibA0 : null;
     }
     $('inner').classList.toggle('ibwide', VIEW === 'inbox' && ibOn());      // 결재함 A안 — 1800 이상에서만 본문을 넓힌다(CSS)
+    $('inner').classList.toggle('orgwide', VIEW === 'org');                  // 조직도만 본문을 넓힌다(최대 1600 — 2026-12-03 사람 표 가로 스크롤)
     // 적재가 실패했으면 스켈레톤 대신 사유와 다시 시도 버튼을 보여 준다.
     $('inner').innerHTML = LOAD_ERR
       ? '<section class="sect"><div class="panel" style="padding:34px 24px;text-align:center">' +

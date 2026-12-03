@@ -50,6 +50,13 @@
   /** 읽기 전용 화면의 단추 자리 — 보이지 않는 같은 단추(같은 태그 · class · 글이라 상자 크기 · 줄 높이 · 칸 폭 그대로 — span 이면 1px 남짓 좁았다).
    *  data-* 가 없어 누름 처리기가 받지 않고, 보이지 않아 누르거나 초점이 갈 수 없다(tabindex -1 · aria-hidden 도). */
   function ghost(cls, t) { return '<button type="button" class="btn ' + cls + '" tabindex="-1" style="visibility:hidden" aria-hidden="true">' + t + '</button>'; }
+  /** 아이디 · 메일 글 — 줄이 모자라면 「@」 앞에서만 끊는다(2026-12-03 표 가로 스크롤). 「@」 뒤(도메인)는 한 덩이 — 「example-」 붙임표에서 끊기지 않게.
+   *  한 조각(.oid)으로 감싼다 — 상태 딱지(.st)는 inline-flex 라 조각이 갈리면 저마다 따로 놓여 줄을 못 바꾼다. */
+  function atWrap(s) {
+    s = String(s == null ? '' : s);
+    var i = s.indexOf('@');
+    return '<span class="oid">' + (i > 0 ? esc(s.slice(0, i)) + '<wbr><span class="onw">' + esc(s.slice(i)) + '</span>' : esc(s)) + '</span>';
+  }
   var RO_NOTE = '조직도와 결재란은 권한 관리자만 고칠 수 있어요. 고칠 곳이 있으면 권한 관리자에게 말해 주세요.';
   /** 법인차(공용) 계정인가 — 본체의 법인차 표(C.isCar, 2026-12-01). 앞 판 본체면 없다 → 아무도 법인차가 아니다(예전 그대로). */
   function carAcct(u) { return !!(C.isCar && C.isCar(u)); }
@@ -672,26 +679,33 @@
       '<button class="btn sm" data-oxlsx>엑셀로 내려받기</button>' +
       (ro ? ghost('sm pri', '＋ 사람 추가') : '<button class="btn sm pri" data-oadd>＋ 사람 추가</button>') + '</div>';
     // 폰·태블릿(≤820)은 사람마다 한 덩이(rcard) — 가로 스크롤 표에서 보이는 이름 칸 옆으로 안 보이는 소속·결재선 칸이 줄을 98~147px 로 늘려 빈 띠가 생겼다(2026-10-28 로봇)
+    // PC 표는 옆으로 밀지 않는다(2026-12-03 사용자 — 1310 폭에서 가로 스크롤): 직급 · 직책 한 칸(직책 딱지는 직급 아래), 아이디 · 메일은 「@」 앞에서 끊고,
+    //   담당 업무 · 소속은 줄을 바꾼다. 결재선 「칸 이름 + 이름」 · 사람 이름은 한 덩이(가운데서 안 끊음)
     right += people.length ? '<div class="panel"><div class="scroll" data-rows><table class="rcard"><thead><tr>' +
-      '<th>이름</th><th>직급</th><th>직책</th><th>소속</th><th>담당 업무</th><th>앱 계정 · 메일</th><th>결재선</th><th></th></tr></thead><tbody>' +
+      '<th>이름</th><th>직급 · 직책</th><th>소속</th><th>담당 업무</th><th>앱 계정 · 메일</th><th>결재선</th><th></th></tr></thead><tbody>' +
       people.map(function (o) {
         var acct = o.username
-          ? (S.PEOPLE[o.username] ? '<span class="st ok">' + esc(o.username) + '</span>'
-            : '<span class="st bad" title="연결한 계정이 없어졌어요">' + esc(o.username) + '</span>')
+          ? (S.PEOPLE[o.username] ? '<span class="st ok oacct">' + atWrap(o.username) + '</span>'
+            : '<span class="st bad oacct" title="연결한 계정이 없어졌어요">' + atWrap(o.username) + '</span>')
           : '<span class="st dim">없음</span>';
         // 회사 메일 줄 — 계정 딱지 바로 뒤에 팀즈 딱지 자리를 늘 잡는다(받은 뒤 paintExtra 가 data-s 만 고친다 · 2026-12-02 웹 2차)
+        // PC 표는 계정 딱지 + 팀즈 딱지를 한 줄 덩이(.oacw)로 — 긴 아이디는 딱지 안에서 「@」 앞에서 끊기고 팀즈 딱지는 늘 첫 줄 끝(2026-12-03 ·
+        //   덩이가 없으면 팀즈 딱지 자리가 아이디 아래 빈 줄로 내려갔다). 폰 덩이에서는 .oacw 가 없는 것처럼(display:contents) 예전 그대로
         if (o.username && S.PEOPLE[o.username] && !noMail(o)) acct += tsTag(o.email);
+        acct = '<div class="oacw">' + acct + '</div>';
         // 메일 없음 줄 — 딱지 「숨김」 자리는 늘(옛 서버만 없음) · 단추는 「회사 메일 없는 사람」 걸러 보기에서만(2026-12-02)
         acct += o.username && S.PEOPLE[o.username]
           ? (noMail(o) ? '<div class="omail miss">메일 없음' + (st !== 'no' ? hidTag('nomail', o.id) : '') + '</div>' +
               (OF === 'nomail' && st !== 'no' ? hideBtn('nomail', o.id, o.name) : '')
-            : '<div class="omail" title="' + esc(o.email) + '">' + esc(o.email).replace('@', '<wbr>@') + '</div>') : '';
-        return '<tr><td><span class="lead">' + esc(o.name) + '</span>' + (o.outsourced ? ' <span class="kind">외주</span>' : '') + '</td>' +
-          '<td data-l="직급">' + esc(o.rank || '—') + '</td>' +
-          '<td>' + (o.role ? '<span class="kind biz">' + esc(o.role) + '</span>' : '<span class="dim">—</span>') + '</td>' +
+            : '<div class="omail" title="' + esc(o.email) + '">' + atWrap(o.email) + '</div>') : '';
+        return '<tr><td class="oname"><span class="lead">' + esc(o.name) + '</span>' + (o.outsourced ? ' <span class="kind">외주</span>' : '') + '</td>' +
+          // 직급 · 직책 한 칸(2026-12-03) — 직책 딱지는 직급 아래. 직책 없는 「—」는 폰 덩이에서만(예전 직책 칸 그대로)
+          '<td class="orank" data-l="직급"><span class="orank-t">' + esc(o.rank || '—') + '</span>' +
+          (o.role ? '<span class="kind biz">' + esc(o.role) + '</span>' : '<span class="dim orole0">—</span>') + '</td>' +
           // 소속은 자르지 않는다(2026-10-14 사용자 「잘 안 보인다」) — 팀 / 센터·파트 두 줄.
           '<td class="oplace" data-l="소속"><b>' + esc(o.team || o.division) + '</b>' + (o.unit ? '<small>' + esc(o.unit) + '</small>' : '') + '</td>' +
-          '<td class="el" data-l="담당" title="' + esc(o.duty || '') + '">' + esc(o.duty || '') + '</td>' +
+          // 담당 업무는 PC 에서 세 줄까지 줄을 바꾼다(넘치면 「…」 · 전체는 title) — 폰 덩이는 예전처럼 한 줄 「…」
+          '<td class="el" data-l="담당" title="' + esc(o.duty || '') + '">' + (o.duty ? '<span class="oduty">' + esc(o.duty) + '</span>' : '') + '</td>' +
           '<td data-l="계정">' + acct + '</td>' +
           // 이 사람이 상신할 때 미리 채워질 결재선(계정이 있는 사람만 — 없으면 상신을 못 한다).
           // 관리자 지정이 있으면 지정 + 자동을 합친 것에 「지정」 딱지(2026-10-14).
