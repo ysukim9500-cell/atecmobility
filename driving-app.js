@@ -4984,7 +4984,7 @@
   /** 묶음 제목 줄. right = 오른쪽에 붙일 합계 등. lead = 팀 이름 앞에 둘 것(결재 완료 출력 「이 팀 모두 고르기」 칸 finGrp, 2026-10-23) —
    *  있으면 줄에 팀 열쇠(data-gk = orgGroups 의 사업부|팀)를 단다. */
   function orgGroupRow(g, cols, right, lead) {
-    return '<tr class="ogrp"' + (lead ? ' data-gk="' + esc(g.k) + '"' : '') + '><td colspan="' + cols + '"><div>' + (lead || '') + '<b>' + esc(orgName(g.p)) + '</b>' +
+    return '<tr class="ogrp"' + (lead ? ' data-gk="' + esc(g.k) + '"' : '') + '><td colspan="' + cols + '"><div>' + (lead || '') + '<b title="' + esc(orgName(g.p)) + '">' + esc(orgName(g.p)) + '</b>' +
       (g.p.team && g.p.div ? '<span class="od">' + esc(g.p.div) + '</span>' : '') +
       '<span class="on">' + n0(g.list.length) + '명</span>' + (right ? '<span class="or">' + right + '</span>' : '') + '</div></td></tr>';
   }
@@ -7570,7 +7570,7 @@
    *  움직인 만큼(위 줄들이 커지거나 줄이 끼어듦) 상자 스크롤을 더한다. 창 기준점이 상자 위 페이지 줄이어도(지난 기간 띠의 [data-cyc] 단추 등) · 창이 맨 위여도
    *  상자 안 보던 줄은 그대로(2026-12-01 리뷰). 예전엔 상자 안에서 줄이 움직인 만큼 창 전체를 굴렸다(2026-12-01 법인카드 결재 완료 표 — 첫 출력 딱지로
    *  상태 칸이 넓어져 줄마다 3px 커지자 창이 71px 튐). 창 맨 위(8px 안)면 창 기준점은 잡지 않는다(예전 그대로) · 상자 맨 위(8px 안)면 그 상자 안은 맞추지 않는다(위에 끼어든 줄이 보이게). */
-  var NAV_ANCHOR = ['data-trip', 'data-evrow', 'data-xrow', 'data-crow', 'data-person', 'data-xperson', 'data-cperson', 'data-car', 'data-cyc', 'data-frow', 'data-eduvrow', 'data-fol'];
+  var NAV_ANCHOR = ['data-trip', 'data-evrow', 'data-xrow', 'data-crow', 'data-person', 'data-xperson', 'data-cperson', 'data-car', 'data-cyc', 'data-frow', 'data-eduvrow', 'data-fol', 'data-pnkey'];
   var NAV_SEL = NAV_ANCHOR.map(function (n) { return '[' + n + ']'; }).join(',');
   /** 자기 스크롤 상자인가 — 22줄 넘는 표의 .tall(높이를 묶어 안에서 굴리게 만든 상자 — afterPaint) 이면서 실제로 세로로 넘칠 때만.
    *  넘치는 길이만 보면 안 된다: PC(821~)의 결재 완료 표는 margin:-12px 0 이라 짧은 목록 상자도 12px 굴러가서, 그것을 자기 스크롤 상자로 보고
@@ -8822,6 +8822,347 @@
       '@media (max-width:600px){#ibDoc .ibdacts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
       '#ibDoc .ibdacts > .btn{width:100%;padding:0 8px;justify-content:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '#ibDoc .ibdacts > [data-fixgo],#ibDoc .ibdacts > .dim{grid-column:1 / -1}}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
+
+  /* ── 공용 오른쪽 칸(pn) — 관리 화면 「목록 + 오른쪽 칸」(2026-12-04 관리 화면 개편 A안, 결재함 A안 문서 칸을 본뜸) ──
+     화면은 목록 줄에 data-pnkey="<열쇠>"(표 줄이면 tr.clk)를 달고, 줄 이름 칸에 여는 단추 pnOpenBtn(이름 HTML, 열렸나)을 둔 뒤 목록을 pnWrap(화면 키, 목록, 칸 함수, 빈 칸 글)으로 감싼다.
+     줄 자체는 tabindex 를 두지 않는다 — 화면 읽기 프로그램 · 자판은 이름 단추(button.pnopen · aria-controls · aria-expanded, 결재함 ibopen 과 같은 꼴)로 연다. 줄 누름(마우스 · 터치)은 그대로 연다.
+     여닫기는 화면 전체를 다시 그리지 않는다(칸만 바꿔 끼우고 줄에 표시 — pnPaint). 줄 안 다른 단추 · 링크는 그 단추 일만(칸 안 열림).
+     render 가 #inner 를 통째로 바꿔도 같은 열쇠 · 같은 내용(data-psig)이면 옛 칸 노드를 다시 끼운다(pnAdopt — 칸 스크롤은 .pnb data-keep).
+     1280 이상은 목록 옆 400px 칸(.pnin 이 absolute 라 칸 높이가 목록 높이에 셈되지 않고, .pnbox 가 sticky 로 화면에 붙는다 — 높이는 pnFit).
+     1279 이하는 고른 칸이 화면 전체(position fixed · 「← 목록」 · 방문 기록 칸 pnpane · 뒤 inert — pnPush · pnBack · pnSync). */
+  /** 화면 키 → 고른 열쇠('' = 없음). 1280 이상은 다른 화면으로 가도 지우지 않는다(돌아오면 다시 열림) · 1279 이하는 떠날 때 지운다(pnLeave). */
+  var PN_SEL = {};
+  /** 화면 키 → { fn: 칸 함수, empty: 빈 칸 글 } — pnWrap 이 적어 두고 pnPaint 가 칸만 다시 만들 때 쓴다. */
+  var PN_DEF = {};
+  /** 칸 한 덩이 — 열쇠가 없거나 칸 함수가 null 이면 빈 칸. title · sub 는 글(esc), chip · body · foot 은 HTML 그대로(화면이 esc 해서 준다). */
+  function pnPaneHtml(view) {
+    var d = PN_DEF[view] || {}, k = PN_SEL[view] || '', P = null;
+    if (k && typeof d.fn === 'function') { try { P = d.fn(k); } catch (e) { console.error(e); P = null; } }
+    if (k && !P) { PN_SEL[view] = ''; k = ''; }
+    if (!P) {
+      var em = d.empty || {};
+      return '<section class="pnpane empty" id="pnPane" data-pkey="" data-psig="" aria-label="고른 항목"><div class="pnin"><div class="pnbox"><div class="pnempty">' +
+        '<span class="t">' + esc(em.t || '') + '</span><span class="d">' + esc(em.d || '') + '</span></div></div></div></section>';
+    }
+    var sig = P.sig != null ? String(P.sig) : k;
+    return '<section class="pnpane" id="pnPane" data-pkey="' + esc(k) + '" data-psig="' + esc(sig) + '" aria-label="고른 항목"><div class="pnin"><div class="pnbox">' +
+      '<header class="pnh"><button type="button" class="pnback" data-pnclose aria-label="목록으로 돌아가기">← 목록</button>' +
+      '<div class="pnht"><h2 class="pntitle" id="pnT" tabindex="-1" title="' + esc(P.title || '') + '">' + esc(P.title || '') + '</h2>' +
+      (P.sub ? '<span class="pnsub">' + esc(P.sub) + '</span>' : '') + '</div>' +
+      (P.chip ? '<span class="pnchip">' + P.chip + '</span>' : '') +
+      '<button type="button" class="pnx" data-pnclose aria-label="닫기" title="닫기">' + ic('close', 16) + '</button></header>' +
+      '<div class="pnb" data-keep="pnpane">' + (P.body || '') + '</div>' +
+      (P.foot ? '<footer class="pnf">' + P.foot + '</footer>' : '') +
+      '</div></div></section>';
+  }
+  /** 목록 + 오른쪽 칸. paneFn(열쇠) → { title, sub, chip, body, foot, sig } | null(그 열쇠가 이제 없음 — 고른 것을 지우고 빈 칸). */
+  function pnWrap(view, listHtml, paneFn, empty) {
+    pnCss();
+    PN_DEF[view] = { fn: paneFn, empty: empty || {} };
+    if (PN_SEL[view] == null) PN_SEL[view] = '';
+    var pane = pnPaneHtml(view);
+    return '<div class="pnwrap' + (PN_SEL[view] ? ' has-pane' : '') + '" data-pnview="' + esc(view) + '">' + listHtml + pane + '</div>';
+  }
+  /** 줄 이름 칸의 여는 단추(결재함 ibopen 꼴) — inner = 단추 안 HTML(화면이 esc 해서 준다) · on = 지금 열린 줄인가. 칸은 #pnPane(aria-controls). */
+  function pnOpenBtn(inner, on) {
+    return '<button type="button" class="pnopen" aria-controls="pnPane" aria-expanded="' + (on ? 'true' : 'false') + '">' + inner + '</button>';
+  }
+  /** 줄 표시 — .on(고른 줄 바탕) · 이름 단추 aria-expanded. */
+  function pnMarkRows(w, k) {
+    Array.prototype.forEach.call(w.querySelectorAll('[data-pnkey]'), function (r) {
+      var on = !!k && r.getAttribute('data-pnkey') === k, b = r.querySelector('.pnopen');
+      if (r.classList.contains('on') !== on) r.classList.toggle('on', on);
+      if (b && b.getAttribute('aria-expanded') !== String(on)) b.setAttribute('aria-expanded', String(on));
+    });
+  }
+  /** 그 열쇠 줄에서 초점을 받을 것 — 이름 단추(없으면 줄). */
+  function pnRowFocus(w, k) {
+    var r = k ? Array.prototype.filter.call(w.querySelectorAll('[data-pnkey]'), function (x) { return x.getAttribute('data-pnkey') === k; })[0] : null;
+    return r ? r.querySelector('.pnopen') || r : null;
+  }
+  /** 지금 화면의 칸 묶음(#inner .pnwrap)과 그 화면 키. */
+  function pnHost() {
+    var w = document.querySelector('#inner .pnwrap');
+    return w ? { w: w, v: w.getAttribute('data-pnview') || '' } : null;
+  }
+  /** 줄 .on · 이름 단추 aria-expanded · .has-pane · 칸 바꿔 끼우기 · 높이 맞춤. 화면 전체는 다시 그리지 않는다. */
+  function pnPaint() {
+    var H = pnHost();
+    if (!H) return;
+    var t = document.createElement('div');
+    t.innerHTML = pnPaneHtml(H.v);
+    var k = PN_SEL[H.v] || '';
+    pnMarkRows(H.w, k);
+    H.w.classList.toggle('has-pane', !!k);
+    var old = $('pnPane');
+    if (old && H.w.contains(old)) old.parentNode.replaceChild(t.firstChild, old); else H.w.appendChild(t.firstChild);
+    pnFit();
+    pnSync();
+  }
+  /** 줄을 열다 — how 'key'(Enter · Space)면 초점을 칸 제목으로(마우스면 줄에 그대로).
+   *  화면 전체 칸(1279 이하)이면 방문 기록에 우리 칸을 넣고(pnPush) 초점은 늘 칸 제목으로.
+   *  이미 열린 그 줄을 또 누르면 칸을 다시 만들지 않는다(칸 스크롤 · 열어 둔 ⋯ 메뉴 그대로) — 초점만 how 대로. */
+  function pnOpen(key, how) {
+    var H = pnHost();
+    if (!H) return;
+    var nk = String(key || ''), cur = $('pnPane');
+    if (nk && PN_SEL[H.v] === nk && cur && H.w.contains(cur) && cur.getAttribute('data-pkey') === nk) {
+      if (how === 'key' || pnSheet()) { var t0 = $('pnT'); if (t0) { try { t0.focus({ preventScroll: true }); } catch (e) { t0.focus(); } } }
+      return;
+    }
+    PN_SEL[H.v] = nk;
+    pnPaint();
+    var sheet = !!PN_SEL[H.v] && pnSheet();
+    if (sheet) pnPush(PN_SEL[H.v]);
+    if (how === 'key' || sheet) { var t = $('pnT'); if (t) { try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } } }
+  }
+  /** 닫다 — 초점은 그 줄 이름 단추로. 뒤로 가기(popstate)가 부른 것이 아니면 우리 칸부터 뺀다(pnBack). */
+  function pnClose(fromPop) {
+    var H = pnHost();
+    if (!H) return;
+    var k = PN_SEL[H.v] || '';
+    if (fromPop !== true) pnBack();
+    PN_SEL[H.v] = '';
+    pnPaint();
+    var r = pnRowFocus(H.w, k);
+    if (r) { try { r.focus({ preventScroll: true }); } catch (e) { r.focus(); } }
+  }
+  /** 화면을 다시 그린 뒤 — 같은 열쇠 · 같은 내용이면 옛 칸 노드를 다시 끼우고 그 안 초점을 되살린다. 줄 표시는 새 목록에 다시 단다. */
+  function pnAdopt(old, ae) {
+    var H = pnHost();
+    if (!H) return;
+    var nw = $('pnPane'), k = PN_SEL[H.v] || '';
+    pnMarkRows(H.w, k);
+    var ow = old ? old.closest('.pnwrap') : null, ok0 = old && ow && ow.getAttribute('data-pnview') === H.v ? old.getAttribute('data-pkey') || '' : '';
+    if (nw && ok0 && nw.getAttribute('data-pkey') === ok0 && nw.getAttribute('data-psig') === old.getAttribute('data-psig')) {
+      nw.parentNode.replaceChild(old, nw);
+      if (ae && ae.isConnected && document.activeElement !== ae) { try { ae.focus({ preventScroll: true }); } catch (e) { } }
+    }
+    pnFit();
+  }
+  /** 화면을 떠날 때(go · 주소 바뀜) — 1279 이하(칸이 화면 전체가 되는 폭)면 떠나는 화면의 고른 열쇠를 지운다.
+   *  메뉴로 돌아왔을 때 화면 전체 칸이 다시 열려 방문 기록 칸이 또 쌓이지 않게. 1280 이상은 그대로 둔다(돌아오면 옆 칸이 다시 열림). */
+  function pnLeave(from) {
+    if (!from || !PN_SEL[from]) return;
+    var narrow = false;
+    try { narrow = window.matchMedia('(max-width:1279px)').matches; } catch (e) { narrow = window.innerWidth <= 1279; }
+    if (narrow) PN_SEL[from] = '';
+  }
+  /** 칸이 화면 전체(position fixed)인가 — 1279 이하에서 고른 칸(pnCss 가 fixed 로 둔다). */
+  function pnSheet() { var b = document.querySelector('#pnPane .pnbox'); return !!b && getComputedStyle(b).position === 'fixed'; }
+
+  /* ── 화면 전체 칸(1279 이하) — 방문 기록 · 뒤 막기 (결재함 온 화면 문서 칸 ibPush · ibBack · ibSync · popstate ①~⑤ 를 본뜸) ──
+     방문 기록 칸 { pnpane: 1, v: 화면 키, k: 열쇠, n: IB_NONCE } — 화면 전체로 열 때 한 칸 넣고(같은 주소라 hashchange 없음), 닫을 때 지금 칸이 우리 칸일 때만 back() 으로 뺀다.
+     결재함 칸(ibdoc)과는 표시로 가른다 — 결재함 처리기는 pnpane 칸을, 이 처리기는 ibdoc 칸을 건드리지 않는다. 모든 history 호출은 try/catch. */
+  /** 우리 칸이 기록에 있다고 보는가 · 우리가 뺀 popstate 를 기다리는 중 · 그 기다림 시계 · 빼는 동안 맡긴 넣기 */
+  var PN_HIST = false, PN_BACKING = false, PN_BACK_T = 0, PN_PEND = '';
+  function pnOurs(st) { return !!st && st.pnpane === 1 && st.n === IB_NONCE; }
+  /** 지금 화면에서 고른 열쇠('' = 없음 · 칸 묶음이 없는 화면도 '') */
+  function pnCur() { var H = pnHost(); return H ? PN_SEL[H.v] || '' : ''; }
+  /** 우리 칸을 넣는다(화면 전체일 때만) — 지금 칸이 우리 칸이면 고쳐 쓴다. 빼는 중이면 끝난 뒤에. */
+  function pnPush(key) {
+    if (!key || !pnSheet()) return;
+    if (PN_BACKING) { PN_PEND = key; return; }
+    var st = { pnpane: 1, v: VIEW, k: key, n: IB_NONCE };
+    try {
+      if (pnOurs(ibHs())) history.replaceState(st, ''); else history.pushState(st, '');
+      PN_HIST = true;
+    } catch (e) { }
+  }
+  /** 우리 칸을 뺀다 — 지금 칸이 우리 칸이면 back()(800ms 안에 popstate 가 안 오면 풀고 맡긴 넣기를 한다), 아니면 그 자리에서 state 만 지운다. */
+  function pnBack() {
+    var st = ibHs();
+    if (pnOurs(st)) {
+      PN_HIST = false; PN_BACKING = true;
+      clearTimeout(PN_BACK_T);
+      PN_BACK_T = setTimeout(function () {
+        if (!PN_BACKING) return;
+        PN_BACKING = false;
+        var p = PN_PEND; PN_PEND = '';
+        if (p && p === pnCur()) pnPush(p);
+      }, 800);
+      try { history.back(); } catch (e) { PN_BACKING = false; clearTimeout(PN_BACK_T); }
+      return;
+    }
+    if (st && st.pnpane) { try { history.replaceState(null, ''); PN_HIST = false; } catch (e) { } }
+  }
+  /** 뒤의 것 막기 — 화면 전체 칸이 열린 동안 머리띠 · 메뉴 · 칸 밖 #inner 를 inert + aria-hidden. 우리가 건 것만(data-pninert) 푼다. <html> 에 pnsheet(쪽 스크롤 막음). */
+  function pnSync() {
+    var pane = $('pnPane'), on = !!pnCur() && !!pane && pnSheet();
+    var de = document.documentElement, want = [];
+    if (de.classList.contains('pnsheet') !== on) de.classList.toggle('pnsheet', on);
+    if (on) {
+      var inner = $('inner');
+      want.push(document.querySelector('#app header.top'), $('nav'));
+      // 칸에서 #inner 까지 올라가며 그 칸마다 다른 자식(.pnwrap 의 목록 · .sect 의 머리 · #inner 의 다른 묶음)
+      for (var el = pane; el && el !== inner && el.parentNode && inner && inner.contains(el); el = el.parentNode) {
+        Array.prototype.forEach.call(el.parentNode.children, function (c) { if (c !== el) want.push(c); });
+      }
+    }
+    want = want.filter(Boolean);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pninert]'), function (e) {
+      if (want.indexOf(e) >= 0) return;
+      e.removeAttribute('data-pninert');
+      if (e.hasAttribute('data-ibinert')) return;          // 결재함이 건 것은 결재함이 푼다
+      e.removeAttribute('inert'); e.removeAttribute('aria-hidden');
+    });
+    want.forEach(function (e) {
+      if (e.hasAttribute('data-pninert')) return;
+      e.setAttribute('inert', ''); e.setAttribute('aria-hidden', 'true'); e.setAttribute('data-pninert', '');
+    });
+  }
+  /** 화면을 다시 그린 뒤(render) — 화면 전체 칸이 열려 있는데 우리 칸이 없으면 넣고(다른 화면에서 돌아옴 · 칸 연 채 화면 이동),
+   *  우리 칸이 남았는데 칸이 닫혔으면(고른 것이 목록에서 빠짐) 뺀다. 그리고 뒤 막기를 맞춘다.
+   *  초점은 여기서 만지지 않는다 — keepRestore(data-fk 단추로 되돌림)가 먼저 돌아야 해서 render 끝의 pnRefocus 가 맡는다. */
+  function pnAfterRender() {
+    if (!PN_BACKING) {
+      var k = pnCur(), st = ibHs();
+      if (k && pnSheet() && !pnOurs(st)) pnPush(k);
+      else if (!k && pnOurs(st) && st.v === VIEW && pnHost()) pnBack();
+    }
+    pnSync();
+  }
+  /** render 끝(keepRestore 뒤) — 칸이 열려 있고 초점이 갈 데를 잃었으면(body · 떨어진 단추 · 잠긴 단추 — 알림을 보내 「오늘 보냄」으로 잠김 등) 칸 제목으로.
+   *  had = 다시 그리기 전 초점이 칸 안에 있었나. 화면 전체 칸(1279 이하)은 뒤가 막혀 있어 had 가 아니어도(돌아와 칸이 다시 열림) 칸 제목으로. */
+  function pnRefocus(had) {
+    var p = $('pnPane');
+    if (!p || !p.getAttribute('data-pkey') || !pnCur() || !(had || pnSheet())) return;
+    var ae = document.activeElement;
+    if (ae && ae !== document.body && ae.isConnected && !ae.disabled) return;
+    var t = $('pnT'); if (t) { try { t.focus({ preventScroll: true }); } catch (e) { } }
+  }
+  window.addEventListener('popstate', function (e) {
+    var st = e.state;
+    // ① 우리가 뺀 것 — 끝(빼는 동안 맡긴 넣기를 한다)
+    if (PN_BACKING) {
+      PN_BACKING = false; clearTimeout(PN_BACK_T);
+      var p = PN_PEND; PN_PEND = '';
+      if (p && p === pnCur()) pnPush(p);
+      return;
+    }
+    // ② writeHash 가 주소를 바꾸는 중(조각 이동 popstate) — 닫기가 아니다
+    if (HASH_LOCK) { PN_HIST = pnOurs(ibHs()); return; }
+    // ③ 새로 고치기 전 · 다른 판 페이지가 남긴 칸 — 평범한 칸으로(결재함 칸 ibdoc 은 결재함 처리기 몫)
+    if (st && st.pnpane && !pnOurs(st)) { try { history.replaceState(null, ''); } catch (er) { } st = null; }
+    // ④ 화면 전체 칸이 열린 채 우리 칸을 떠남 — 옆 창이 열려 있으면 창부터(적은 것이 있으면 지금처럼 묻는다) · 칸을 다시 넣는다, 아니면 칸만 닫는다
+    var k = pnCur();
+    if (PN_HIST && k && pnSheet() && !pnOurs(st)) {
+      if ($('panel').classList.contains('open')) { PN_HIST = false; askClose(); pnPush(k); return; }
+      PN_HIST = false; pnClose(true);
+      return;
+    }
+    // ⑤ 우리 칸에 다시 옴(앞으로 · 뒤로) — 그 화면의 고른 열쇠로 둔다(지금 그 화면이면 바로 칸을 연다 · 다른 화면이면 hashchange 가 그릴 때 열린다)
+    if (pnOurs(st)) {
+      PN_HIST = true;
+      var v = String(st.v || ''), sk = String(st.k || '');
+      if (v && sk) {
+        PN_SEL[v] = sk;
+        var H = pnHost();
+        if (H && H.v === v && v === VIEW) {
+          pnPaint();
+          if (!pnCur()) { try { history.replaceState(null, ''); } catch (er) { } PN_HIST = false; return; }   // 그 열쇠가 이제 없음 — 그 칸 state 를 지운다(결재함 ibRestore 와 같음)
+          var t = $('pnT'); if (t && pnSheet()) { try { t.focus({ preventScroll: true }); } catch (er) { } }
+        }
+      }
+    }
+  });
+  /** 창 크기 바뀜 — 열린 칸이 화면 전체가 됐고 지금 칸이 우리 칸이 아니면 넣고, 옆 칸이 되면 우리 칸을 바로 뺀다(넓은 화면에는 칸 기록이 없다). */
+  window.addEventListener('resize', function () {
+    var k = pnCur();
+    if (!k || !$('pnPane')) { if (document.querySelector('[data-pninert]') || document.documentElement.classList.contains('pnsheet')) pnSync(); return; }
+    var sh = pnSheet(), st = ibHs();
+    if (sh && !pnOurs(st)) pnPush(k);
+    else if (!sh && pnOurs(st)) pnBack();
+    pnSync();
+    pnFit();
+  });
+  /** 칸 높이 — sticky 일 때만 화면에 맞춘다(ibFit 과 같은 식: 위 끝 = 칸 위와 머리띠 아래 + 12 가운데 큰 것, 아래 끝 = 화면 − 12, 최소 320 은 짧은 목록에만). */
+  function pnFit() {
+    var box = document.querySelector('#pnPane .pnbox');
+    if (!box) return;
+    var v = '';
+    if (getComputedStyle(box).position === 'sticky') {
+      var hd = document.querySelector('#app header.top'), hb = hd ? hd.getBoundingClientRect().bottom : 0;
+      var r = box.getBoundingClientRect(), din = box.parentNode.getBoundingClientRect(), T = Math.max(r.top, hb + 12);
+      var room = window.innerHeight - T - 12;
+      v = Math.round(Math.max(120, Math.min(room, Math.max(320, din.bottom - T))) * 100) / 100 + 'px';
+    }
+    if (box.style.height !== v) box.style.height = v;
+  }
+  var PN_RAF = 0;
+  function pnFitSoon() { if (PN_RAF || !$('pnPane')) return; PN_RAF = requestAnimationFrame(function () { PN_RAF = 0; pnFit(); }); }
+  window.addEventListener('scroll', pnFitSoon, { passive: true });
+  window.addEventListener('resize', pnFitSoon);
+  try { new MutationObserver(pnFitSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] }); } catch (e) { }
+  /** 칸 모양 — <style id="pnCss"> 를 한 번. */
+  function pnCss() {
+    if ($('pnCss')) return;
+    var s = document.createElement('style');
+    s.id = 'pnCss';
+    s.textContent = [
+      // 모든 폭 — 목록 칸은 줄어들 수 있게 · 고른 줄 · 칸 모양(머리 52 · 가운데만 스크롤 · 아래 단추 줄)
+      '.pnwrap{display:grid;grid-template-columns:minmax(0,1fr);row-gap:16px}',
+      '.pnwrap > *{min-width:0}',
+      'tbody tr.clk[data-pnkey].on > td,tbody tr.clk[data-pnkey].on:hover > td{background:var(--red-50)}',
+      '[data-pnkey]{cursor:pointer}',
+      '[data-pnkey]:focus-visible{outline:2px solid var(--red);outline-offset:-2px}',
+      // 줄 이름 단추(pnOpenBtn) — 글처럼 보이게(여백 0 · 글꼴 그대로 · 칸 폭 안 「…」은 안의 글이) · 자판 초점은 줄 전체에 빨간 테두리(결재함 줄과 같은 색)
+      '.pnopen{display:block;width:100%;max-width:100%;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;overflow:hidden}',
+      '.pnopen:focus{outline:none}',
+      '[data-pnkey]:has(.pnopen:focus-visible){outline:2px solid var(--red);outline-offset:-2px}',
+      // :has() 를 모르는 브라우저 — 이름 단추 자체에 테두리
+      '@supports not selector(:has(*)){.pnopen:focus-visible{outline:2px solid var(--red);outline-offset:-2px}}',
+      '#pnPane .pnbox{box-sizing:border-box;display:flex;flex-direction:column;min-width:0;border:1px solid var(--ink-200);border-radius:var(--r);background:var(--surface);box-shadow:0 8px 24px rgba(15,23,42,.10);font-variant-numeric:tabular-nums}',
+      '#pnPane .pnh{flex:none;display:flex;align-items:center;gap:8px;height:52px;box-sizing:border-box;padding:0 8px 0 16px;border-bottom:1px solid var(--ink-100)}',
+      '#pnPane .pnback{display:none}',
+      '#pnPane .pnht{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px}',
+      '#pnPane .pntitle{flex:0 1 auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px;line-height:22px;font-weight:700;color:var(--ink-900)}',
+      '#pnPane .pnsub{flex:0 100000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--ink-600)}',
+      '#pnPane .pnchip{flex:none;display:inline-flex;align-items:center}',
+      '#pnPane .pnx{flex:none;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;margin:0;padding:0;border:0;border-radius:8px;background:none;color:var(--ink-600);cursor:pointer}',
+      '#pnPane .pnx:hover{background:var(--sunken);color:var(--ink-900)}',
+      '#pnPane .pnb{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 16px 16px}',
+      '#pnPane .pnf{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--ink-100)}',
+      '#pnPane .pnf .btn{flex:none}',
+      '#pnPane .pnempty{display:flex;flex-direction:column;gap:6px;padding:40px 24px;text-align:center}',
+      '#pnPane .pnempty .t{font-size:15px;line-height:20px;font-weight:700;color:var(--ink-800)}',
+      '#pnPane .pnempty .d{font-size:13px;line-height:18px;color:var(--ink-500);word-break:keep-all}',
+      // 1280 이상 — 목록 | 400 칸. 칸 높이는 목록에 셈되지 않는다(.pnin absolute) · 짧은 목록에서도 칸 자리는 320
+      '@media (min-width:1280px){',
+      '.pnwrap{grid-template-columns:minmax(0,1fr) 400px;column-gap:16px;row-gap:0;align-items:start}',
+      '.pnwrap > #pnPane{grid-column:2;grid-row:1;align-self:stretch;position:relative;min-height:320px;pointer-events:none}',
+      '.pnwrap > :not(#pnPane){grid-column:1}',
+      '#pnPane .pnin{position:absolute;inset:0;pointer-events:none}',
+      '#pnPane .pnbox{pointer-events:auto;position:sticky;top:calc(var(--head) + 12px)}',
+      'html.has-verbar #pnPane .pnbox{top:calc(var(--head) + var(--verbar-h,0px) + 12px)}',
+      '}',
+      /* 1279 이하 — 고른 칸은 화면 전체(결재함 온 화면 문서 칸과 같은 층: 머리띠 50 위 · 옆 창 70 · @ 목록 80 · 알림 90 아래). 빈 칸은 숨김.
+         조상(.pnwrap · #pnPane · .pnin)은 쌓임 맥락을 만들지 않는다 · #pnPane 은 흐름에서 높이 0(칸 사이 16 을 되돌려 쪽 높이가 안 바뀐다).
+         머리 「← 목록」 40(900 이하 44) · 닫기 × 숨김 · 가운데만 스크롤 · 아래 단추 줄은 화면 아래(노치 밑 여백 더함) */
+      '@media (max-width:1279px){',
+      '#pnPane.empty{display:none}',
+      '.pnwrap,.pnwrap > #pnPane,#pnPane .pnin{z-index:auto;transform:none}',
+      '.pnwrap > #pnPane{margin-top:-16px}',
+      '#pnPane .pnbox{position:fixed;inset:0;top:var(--verbar-h,0px);z-index:55;border:0;border-radius:0;box-shadow:none}',
+      '#pnPane .pnh{height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));gap:4px}',
+      '#pnPane .pnback{flex:none;display:inline-flex;align-items:center;justify-content:center;height:40px;min-width:40px;margin:0;padding:0 8px;border:0;border-radius:8px;background:none;',
+      'font:inherit;font-size:15px;line-height:20px;font-weight:600;color:var(--ink-800);white-space:nowrap;cursor:pointer}',
+      '#pnPane .pnback:active,#pnPane .pnback:hover{background:var(--sunken)}',
+      '#pnPane .pnx{display:none}',
+      '#pnPane .pnb{padding-left:max(16px, env(safe-area-inset-left));padding-right:max(16px, env(safe-area-inset-right))}',
+      '#pnPane .pnf{padding:10px max(16px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left))}',
+      'html.pnsheet,html.pnsheet body{overflow:hidden}',
+      '}',
+      // 901~1279(태블릿 가로 · 작은 PC) — 화면 전체 칸이라도 글 줄은 가운데 720 안(1024 에서 반려 글이 1000px 한 줄로 늘어졌다). 머리 「← 목록」은 그 안쪽 여백 8 만큼 왼쪽
+      '@media (min-width:901px) and (max-width:1279px){',
+      '#pnPane .pnh{padding-left:max(8px, env(safe-area-inset-left), calc((100% - 720px) / 2 - 8px));padding-right:max(8px, env(safe-area-inset-right), calc((100% - 720px) / 2 - 8px))}',
+      '#pnPane .pnb{padding-left:max(16px, env(safe-area-inset-left), calc((100% - 720px) / 2));padding-right:max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2))}',
+      '#pnPane .pnf{padding-left:max(16px, env(safe-area-inset-left), calc((100% - 720px) / 2));padding-right:max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2))}',
+      '}',
+      '@media (max-width:900px){#pnPane .pnback{height:44px;min-width:44px}}'
     ].join('\n');
     document.head.appendChild(s);
   }
@@ -10677,7 +11018,7 @@
   }
 
   /** 관리 화면의 점검 줄 — 직원용 문장(「영수증을 올리세요」) 대신 몇 건·몇 명인지와 누르면 무엇을 보는지(2026-10-19).
-      현황에서 누르면 전체 운행 기록을 소속·이름 순으로 연다(data-issue 처리). */
+      누르면 그 갈래로 거른 운행 기록을 연다(data-issue 처리 · 2026-12-04 부터 현황에는 이 줄이 없다). */
   function adminIssueRow(f, byPerson) {
     var who = {}; (f.rows || []).forEach(function (t) { if (t && t.username) who[t.username] = 1; });
     var np = Object.keys(who).length, g = {};
@@ -10802,6 +11143,35 @@
      예전 주소(#/a_close · #/a_verify · #/a_settle)는 이 화면으로 돌려보낸다(OLD_VIEWS — 북마크·알림 링크가 깨지지 않게). */
   // 분류 넷(결재 완료·결재 중·반려·미상신)을 현황·결재 완료 출력이 같이 쓴다(2026-10-19 웹 사용성 1차). 회수는 다시 올리기 전까지 미상신.
   var ST_LABEL = { approved: ['결재 완료', 'ok'], submitted: ['결재 중', 'warn'], rejected: ['반려', 'bad'], withdrawn: ['상신 전', 'dim'] };
+  /* 현황 A(2026-12-04 관리 화면 개편 1단계) — 단계 단추 다섯으로 표를 거른다. 값 이름은 statusRows 의 st 그대로 · 회수 · 결재 건 없음은 'none'(상신 전).
+     다른 화면으로 가면 「전체」로 되돌린다(clearFilters). */
+  var STATUS_STG = 'all';
+  var STG_DEF = [['all', '전체', ''], ['approved', '결재 완료', 'ok'], ['submitted', '결재 중', 'warn'], ['rejected', '반려', 'bad'], ['none', '상신 전', 'dim']];
+  /** 줄의 단계 — 결재 완료 · 결재 중 · 반려 · 그 밖(상신 전 · 회수)은 'none' */
+  function stgOf(x) { return x.st === 'approved' || x.st === 'submitted' || x.st === 'rejected' ? x.st : 'none'; }
+  /** 고른 단계에 드는 줄인가 */
+  function stgIn(x) { return STATUS_STG === 'all' || stgOf(x) === STATUS_STG; }
+  /** 고른 단계 이름(「결재 완료」 · 「상신 전」 …) — 목록 CSV 파일 이름 · 단추 title. */
+  function stgName() { var d = STG_DEF.filter(function (x) { return x[0] === STATUS_STG; })[0]; return d ? d[1] : '전체'; }
+  /** 단계 단추 다섯(위 이름 · 아래 사람 수). 0명 단추도 누를 수 있다(빈 표 글). */
+  function stgBar(rows) {
+    var c = { all: rows.length, approved: 0, submitted: 0, rejected: 0, none: 0 };
+    rows.forEach(function (x) { c[stgOf(x)]++; });
+    return '<div class="stgbar" role="group" aria-label="상신 단계로 거르기">' + STG_DEF.map(function (d) {
+      var on = STATUS_STG === d[0];
+      return '<button type="button" class="stg' + (d[2] ? ' ' + d[2] : '') + '" id="stg_' + d[0] + '" data-stg="' + d[0] + '" aria-pressed="' + on + '"' +
+        ' aria-label="' + esc(d[1]) + ' ' + n0(c[d[0]]) + '명"><span class="sl">' + esc(d[1]) + '</span><span class="sn">' + n0(c[d[0]]) + '</span></button>';
+    }).join('') + '</div>';
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('#inner .stgbar button.stg[data-stg],#inner .stools a[data-v]');
+    if (!t) return;
+    // 「확인할 기록」 링크는 href 를 새 탭 열기용으로만 둔다 — 보통 누름은 공통 처리기(data-v → go)가 한다
+    if (t.tagName === 'A') { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) e.preventDefault(); return; }
+    if (VIEW !== 'a_status') return;
+    STATUS_STG = t.getAttribute('data-stg') || 'all';
+    renderKeepFocus(t.id);
+  });
   /** 현황 표의 줄 — 사람별 금액(perPersonTotals) + 이 기간 결재 상태 + 검증 요약. */
   function statusRows(V) {
     var cyc = CYCKEY();
@@ -10813,53 +11183,12 @@
     });
   }
 
-  /* ══════════════════ 관리 현황 맨 위 — 상신 현황 · 챙길 사람(팀즈 알림) · 팀별 결재 완료 (2026-10-20 D2 시안 P_Status) ══════════════════
-     지금 현황 표·기능(검증·비용·바로 봐야 할 기록·팀별 비용·직원별 표)은 그 아래 그대로 둔다. 「챙길 사람」 조각(followCard)과
-     팀즈 알림 창은 개인경비·법인카드 현황도 같이 쓴다(C.follow). 보내는 것은 서버 approval-act op 'remind'(remind.ts)가 다시 확인하고 한다. */
+  /* ══════════════════ 챙길 사람(팀즈 알림) — 세 시스템 공용 (2026-10-20 D2 시안 P_Status) ══════════════════
+     운행일지 현황은 2026-12-04 현황 A 에서 카드(상신 현황 막대 · 챙길 사람 · 팀별 결재 완료)를 걷고 단계 단추 · 도구 줄 모아 보내기로 옮겼다.
+     「챙길 사람」 조각(followCard)과 팀즈 알림 창은 개인경비·법인카드 현황이 계속 쓴다(C.follow). 보내는 것은 서버 approval-act op 'remind'(remind.ts)가 다시 확인하고 한다. */
   /** 보내기 그림(종이비행기) — 공통 아이콘 묶음에 없어 이 조각에서만 그린다. */
   function sendIco(n) {
     return '<svg width="' + (n || 15) + '" height="' + (n || 15) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>';
-  }
-  /** 상신 현황 — 결재 완료 · 결재 중 · 반려 · 미상신 쌓은 막대. 색만으로 가르지 않게 막대 아래에 이름·숫자를 같이 쓴다.
-   *  색은 아래 표 딱지와 같은 뜻(결재 완료 초록 · 결재 중 주황 · 반려 빨강 · 미상신 회색). */
-  function apprSumCard(c, total, sub) {
-    var seg = [['ok', '결재 완료', c.approved], ['mid', '결재 중', c.submitted], ['bad', '반려', c.rej], ['none', '상신 전', c.none]];
-    var pct = function (n) { return total ? Math.round(n / total * 1000) / 10 : 0; };
-    return '<section class="sect d2top" aria-labelledby="d2sumh"><div class="panel d2pad">' +
-      '<div class="d2hd"><div class="d2t"><h2 id="d2sumh">상신 현황</h2><span class="cnt">' + n0(total) + '명</span></div><span class="d2asof">' + sub + '</span></div>' +
-      '<div class="d2bar" data-apvbar role="img" aria-label="' + n0(total) + '명 중 ' + seg.map(function (s) { return s[1] + ' ' + n0(s[2]) + '명'; }).join(', ') + '">' +
-        seg.filter(function (s) { return s[2] > 0; }).map(function (s) { return '<i class="' + s[0] + '" data-k="' + s[1] + '" style="width:' + pct(s[2]) + '%"></i>'; }).join('') + '</div>' +
-      '<div class="d2leg">' + seg.map(function (s) {
-        return '<div class="d2lg ' + s[0] + '"><span class="k"><i aria-hidden="true"></i>' + s[1] + '</span><b>' + n0(s[2]) + '<small>명</small></b></div>';
-      }).join('') + '</div></div></section>';
-  }
-  /** 팀별 결재 완료 — 팀(팀을 골랐으면 파트·센터)마다 인원 · 결재 완료 · 완료율. 이름을 누르면 그 팀으로 좁힌다(아래 팀별 비용과 같은 길). */
-  function teamDoneCard(rows) {
-    var byUnit = !!ORGF.team, by = {}, out = [];
-    rows.forEach(function (x) {
-      var p = orgPath(x.u), k = byUnit ? (p.unit || '') : p.div + '|' + p.team;
-      if (!by[k]) {
-        by[k] = { label: byUnit ? (p.unit || '팀 직속') : orgName(p), rank: orgRank(p), n: 0, done: 0,
-          attr: byUnit ? (p.unit ? ' data-orgunit="' + esc(p.unit) + '"' : '') : ' data-orgteam="' + esc(p.div + '|' + p.team) + '"' };
-        out.push(by[k]);
-      }
-      by[k].n++; if (x.st === 'approved') by[k].done++;
-    });
-    out.sort(function (a, b) { return a.rank - b.rank || a.label.localeCompare(b.label, 'ko'); });
-    var pct = function (d, n) { return n ? Math.round(d / n * 100) : 0; };
-    var bar = function (d, n) { return '<span class="d2pc"><span class="d2pbar" aria-hidden="true"><i style="width:' + pct(d, n) + '%"></i></span><span class="d2pn">' + pct(d, n) + '%</span></span>'; };
-    var tn = rows.length, td = rows.filter(function (x) { return x.st === 'approved'; }).length;
-    var title = byUnit ? '파트·센터별 결재 완료' : '팀별 결재 완료';
-    return '<section class="sect d2top d2s4" aria-labelledby="d2teamh"><div class="panel d2pad">' +
-      '<div class="d2hd"><div class="d2t"><h2 id="d2teamh">' + title + '</h2></div></div>' +
-      (out.length ? '<table class="d2tbl d2team"><caption class="sr">' + title + '</caption><thead><tr><th scope="col">' + (byUnit ? '파트·센터' : '팀') + '</th>' +
-        '<th scope="col" class="n">인원</th><th scope="col" class="n">완료</th><th scope="col" class="n">완료율</th></tr></thead><tbody>' +
-        out.map(function (g) {
-          return '<tr><td>' + (g.attr ? '<button type="button" class="plink"' + g.attr + ' title="' + esc(g.label) + '만 보기">' + esc(g.label) + '</button>' : esc(g.label)) + '</td>' +
-            '<td class="n">' + n0(g.n) + '</td><td class="n">' + n0(g.done) + '</td><td class="n">' + bar(g.done, g.n) + '</td></tr>';
-        }).join('') + '</tbody><tfoot><tr><td>합계</td><td class="n">' + n0(tn) + '</td><td class="n">' + n0(td) + '</td><td class="n"><span class="d2pn">' + pct(td, tn) + '%</span></td></tr></tfoot></table>'
-        : '<div class="d2empty">이 기간에 운행한 사람이 없어요.</div>') +
-      '</div></section>';
   }
   /** 운행일지 챙길 사람 — 이 기간 운행이 있는데 상신 전 · 회수 · 반려(결재 완료 출력 「챙겨야 할 사람」·서버 remind 와 같은 규칙).
    *  남은 일 = 화면이 이미 센 것만(업무 운행 · 통행료 미확정 · 검증 요약, 반려면 반려 사유). 마지막 활동 = 이 기간 운행·영수증 날짜·결재 건 시각 중 늦은 것. */
@@ -10918,16 +11247,11 @@
   }
   function followCard(kind, cyc, people, opt) {
     opt = opt || {};
-    var order = { rejected: 0, withdrawn: 1, none: 2 };
-    people = people.slice().sort(function (a, b) {
-      var pa = orgPath(a.u), pb = orgPath(b.u);
-      return (order[a.st] - order[b.st]) || (orgRank(pa) - orgRank(pb)) || nameOf(a.u).localeCompare(nameOf(b.u), 'ko');
-    });
+    people = followSort(people);
     FOLLOW_LIST[kind] = { cyc: cyc, people: people };
     var seen = remindSeen(kind) || {};
-    // 오늘 보낸 것 = 팀즈가 받은 것(2xx)과 보내는 중(pending)만 — 팀즈가 받지 않은 것(500 등)은 「못 보냄」, 그날 다시 보낼 수 있다(2026-10-20 V3 B9, 서버 remind.ts 와 같은 판정)
-    //   push_only = 회사 메일이 없어 팀즈 대신 앱 알림만 보낸 줄(2026-11-24 B6) — 보낸 것으로 센다(하루 한 번 · 다시 알림 없음)
-    var gone = function (u) { var s = seen[u]; return !!s && (/^2\d\d$/.test(String(s.result)) || s.result === 'pending' || s.result === 'push_only'); };
+    // 오늘 보낸 것 판정은 remindSent 한 곳(팀즈가 받은 것 · 보내는 중 · 앱 알림만)
+    var gone = function (u) { return remindSent(seen[u]); };
     var notYet = people.filter(function (p) { return p.st !== 'rejected'; }), bulk = notYet.filter(function (p) { return !gone(p.u); });
     var all = !!FOLLOW_ALL[kind], shown = all ? people : people.slice(0, FOLLOW_N);
     var stChip = function (p) {
@@ -10935,21 +11259,7 @@
         : '<span class="d2chip neu"' + (p.st === 'withdrawn' ? ' title="회수한 뒤 다시 상신하지 않았어요"' : '') + '>상신 전</span>';
     };
     var who = function (u) { var o = orgPath(u); return [orgName(o), o.unit].filter(Boolean).join(' · '); };
-    var btn = function (p) {
-      var s = seen[p.u];
-      // 다른 기간 안내를 보낸 날이면 그 기간 이름(「10월분 보냄」) — 한 사람에게 하루 한 번이라 오늘은 더 못 보낸다(V3 U8)
-      var other = s && s.cycle && s.cycle !== cyc ? keyShort(s.cycle, s.cycle) : '';
-      // 앱 알림만 보냄(push_only) — 회사 메일이 없어 팀즈 대신 앱 알림. 다시 알림 없음. 다른 기간에 보낸 날이면 그 기간 이름은 title 에
-      //   (딱지에 붙이면 칸이 넘친다 — 1280 에서 표가 상자 밖으로 24px)
-      if (s && s.result === 'push_only') return '<span class="d2sent" title="' + esc(hm(s.at) + (other ? ' ' + other + ' 마감 안내.' : '') + ' 회사 메일이 없어 팀즈 대신 앱 알림만 보냈어요' +
-        (other ? '. 한 사람에게 하루 한 번만 보낼 수 있어요.' : '')) + '">' + ic('check', 13) + '앱 알림 보냄</span>';
-      if (s && gone(p.u)) return '<span class="d2sent" title="' + esc(hm(s.at) + ' ' + (other ? other + ' 마감 안내 ' : '') + (s.result === 'pending' ? '보내는 중' : '보냄') +
-        (other ? '. 한 사람에게 하루 한 번만 보낼 수 있어요.' : '')) + '">' + ic('check', 13) + (s.result === 'pending' ? '보내는 중' : other ? esc(other) + ' 보냄' : '오늘 보냄') + '</span>';
-      // 팀즈가 받지 않음 — 폰에서도 보이게 글로(예전엔 「오늘 보냄」에 마우스를 올려야 보였다) + 다시 보내기
-      var fail = s ? '<span class="d2fail" title="' + esc(hm(s.at) + ' 팀즈 응답 ' + s.result) + '">' + ic('alert', 13) + '못 보냄</span>' : '';
-      return fail + '<button type="button" class="btn sm d2rbtn" data-remind="' + esc(kind + '|' + p.u) + '" aria-label="' + esc(nameOf(p.u)) + ' 님에게 팀즈 알림' + (s ? ' 다시 보내기' : '') + '">' +
-        sendIco(14) + (s ? '다시 알림' : '알림') + '</button>';
-    };
+    var btn = function (p) { return remindBtn(kind, p.u, cyc, seen, false); };
     var hd = '<div class="d2hd"><div class="d2t"><h2 id="d2fh-' + kind + '">챙길 사람</h2><span class="cnt">' + n0(people.length) + '명</span></div>' +
       // 「새 기능」 딱지는 REMIND_NEW_UNTIL(한국 날짜)까지만 — 뗄 날이 없었다(2026-10-20 V3 다듬기). 늘리려면 날짜만 고친다.
       '<div class="d2act">' + (ymd(Date.now()) <= REMIND_NEW_UNTIL ? '<span class="d2new" title="' + REMIND_NEW_UNTIL + '까지 보여요">새 기능</span>' : '') +
@@ -10976,6 +11286,46 @@
       // 알림 3판(2026-12-02 웹 2차): 팀즈 먼저 · 팀즈로 못 받으면 회사 메일 · 회사 메일이 없으면 앱 알림만(서버 notifyRoute)
       '<div class="d2note">알림은 한 사람씩 팀즈와 앱으로 가고, 팀즈로 못 받는 분은 회사 메일로 받아요. 한 사람에게는 하루 한 번만 가요. 보내기 전에 받는 사람과 글을 보여 드려요.</div>' +
       '</div></section>';
+  }
+  /* 현황 A(2026-12-04) 모아 보내기 · 사람 칸이 같이 쓰는 두 규칙 — followCard · 모아 보내기 처리기([data-remindall])와 같은 판정 · 같은 차례(그 둘은 그대로 둔다). */
+  /** 오늘 보낸 것인가(오늘 보낸 기록 한 줄 s) — 팀즈가 받은 것(2xx) · 보내는 중(pending) · 앱 알림만(push_only, 회사 메일이 없어 팀즈 대신 — 2026-11-24 B6).
+   *  팀즈가 받지 않은 것(500 등)은 「못 보냄」, 그날 다시 보낼 수 있다(2026-10-20 V3 B9, 서버 remind.ts 와 같은 판정). */
+  function remindSent(s) {
+    return !!s && (/^2\d\d$/.test(String(s.result)) || s.result === 'pending' || s.result === 'push_only');
+  }
+  /** 한 사람의 알림 자리 — 챙길 사람 표 줄(pane 거짓 · 예전 그대로의 글자)과 현황 사람 칸 아래 줄(pane 참 · #pnRemind)이 같이 쓴다.
+   *  앱 알림만 보냄 · 보내는 중 · 다른 기간에 보냄(「10월분 보냄」 — 한 사람에게 하루 한 번이라 오늘은 더 못 보낸다, V3 U8) · 오늘 보냄 = 보낸 표시
+   *  (칸에서는 누를 수 없는 단추) / 팀즈가 받지 않음 = 「못 보냄」 + 다시 알림 / 기록 없음 = 알림. */
+  function remindBtn(kind, u, cyc, seen, pane) {
+    var s = seen ? seen[u] : null;
+    var other = s && s.cycle && s.cycle !== cyc ? keyShort(s.cycle, s.cycle) : '';
+    var done = '', tip = '';
+    // 앱 알림만 보냄 — 다른 기간에 보낸 날이면 그 기간 이름은 title 에(딱지에 붙이면 칸이 넘친다 — 1280 에서 표가 상자 밖으로 24px)
+    if (s && s.result === 'push_only') {
+      tip = hm(s.at) + (other ? ' ' + other + ' 마감 안내.' : '') + ' 회사 메일이 없어 팀즈 대신 앱 알림만 보냈어요' + (other ? '. 한 사람에게 하루 한 번만 보낼 수 있어요.' : '');
+      done = '앱 알림 보냄';
+    } else if (remindSent(s)) {
+      tip = hm(s.at) + ' ' + (other ? other + ' 마감 안내 ' : '') + (s.result === 'pending' ? '보내는 중' : '보냄') + (other ? '. 한 사람에게 하루 한 번만 보낼 수 있어요.' : '');
+      done = s.result === 'pending' ? '보내는 중' : other ? other + ' 보냄' : '오늘 보냄';
+    }
+    if (done) {
+      return pane ? '<button type="button" class="btn" id="pnRemind" data-fk="pnRemind" data-remind="' + esc(kind + '|' + u) + '" disabled title="' + esc(tip) + '">' + ic('check', 15) + esc(done) + '</button>'
+        : '<span class="d2sent" title="' + esc(tip) + '">' + ic('check', 13) + esc(done) + '</span>';
+    }
+    // 팀즈가 받지 않음 — 폰에서도 보이게 글로(예전엔 「오늘 보냄」에 마우스를 올려야 보였다) + 다시 보내기
+    var fail = s ? '<span class="d2fail' + (pane ? ' pnfail' : '') + '" title="' + esc(hm(s.at) + ' 팀즈 응답 ' + s.result) + '">' + ic('alert', 13) + '못 보냄</span>' : '';
+    if (pane) return fail + '<button type="button" class="btn" id="pnRemind" data-fk="pnRemind" data-remind="' + esc(kind + '|' + u) + '" title="' + esc(nameOf(u) + ' 님에게 팀즈 알림' + (s ? ' 다시 보내기' : '')) + '">' +
+      sendIco(15) + (s ? '다시 알림' : '알림 보내기') + '</button>';
+    return fail + '<button type="button" class="btn sm d2rbtn" data-remind="' + esc(kind + '|' + u) + '" aria-label="' + esc(nameOf(u)) + ' 님에게 팀즈 알림' + (s ? ' 다시 보내기' : '') + '">' +
+      sendIco(14) + (s ? '다시 알림' : '알림') + '</button>';
+  }
+  /** 챙길 사람 차례 — 반려 → 회수 → 상신 전, 그 안은 조직 차례 · 이름. 알림 창은 앞 30명만 보내서 차례가 곧 누가 먼저 받는지다. */
+  function followSort(people) {
+    var order = { rejected: 0, withdrawn: 1, none: 2 };
+    return people.slice().sort(function (a, b) {
+      var pa = orgPath(a.u), pb = orgPath(b.u);
+      return (order[a.st] - order[b.st]) || (orgRank(pa) - orgRank(pb)) || nameOf(a.u).localeCompare(nameOf(b.u), 'ko');
+    });
   }
   function remindCall(payload) {
     return apiRetry('/functions/v1/approval-act', { method: 'POST', body: JSON.stringify(payload) })
@@ -11069,11 +11419,13 @@
       var k1 = t.getAttribute('data-remindall'), L = FOLLOW_LIST[k1], seen = remindSeen(k1) || {};
       if (!L) return;
       // 팀즈가 받지 않은(못 보낸) 사람도 다시 보낸다 — 받은 것(2xx)·보내는 중만 뺀다(2026-10-20 V3 B9)
-      var sentOk = function (u) { var s = seen[u]; return !!s && (/^2\d\d$/.test(String(s.result)) || s.result === 'pending' || s.result === 'push_only'); };
+      var sentOk = function (u) { return remindSent(seen[u]); };
       openRemind(k1, L.people.filter(function (p) { return p.st !== 'rejected' && !sentOk(p.u); }).map(function (p) { return p.u; }));
       return;
     }
     var v = String(t.getAttribute('data-remind') || ''), i = v.indexOf('|');
+    // 현황 사람 칸의 「알림 보내기」 — 창을 닫으면 이 단추로 초점을 돌려준다(아래 공통 처리기는 창이 이미 열린 뒤에 돈다 · 챙길 사람 표 줄은 예전 그대로)
+    if (i > 0 && t.closest('#pnPane') && !$('panel').classList.contains('open')) PANEL_FROM = t;
     if (i > 0) openRemind(v.slice(0, i), [v.slice(i + 1)]);
   });
 
@@ -11220,55 +11572,43 @@
   function viewStatus() {
     if (!LOADED) return head('현황') + skeleton();
     if (isMulti()) return viewPeriod();
-    var T = totals(TRIPS, { allUsers: true }), A = audit();
+    var A = audit();
     var V = EXT.statusVerify ? EXT.statusVerify(CYCKEY()) : null;
     var rows = statusRows(V);
-    var c = { approved: 0, submitted: 0, rej: 0, none: 0, vbad: 0, vwarn: 0, vnone: 0 };
-    rows.forEach(function (x) {
-      if (x.st === 'approved') c.approved++; else if (x.st === 'submitted') c.submitted++;
-      else if (x.st === 'rejected') c.rej++; else c.none++;          // 회수(withdrawn)는 미상신
-      if (V) { if (!x.v) c.vnone++; else if (x.v.bad) c.vbad++; else if (x.v.warn) c.vwarn++; }
-    });
-    var r = cycleRange(CYC), now = Date.now(), closed = now >= r.hi;
     var drivers = Object.keys(USERS).filter(function (u) { return USERS[u].uses_driving !== false && orgMatch(u); }).length;
     // 「전체 직원」은 전체 관리자만 — 팀 · 사업부 관리자는 그 이름(scopeWho, scope1203 Task 10)
-    var h = head('현황', (orgFilterOn() ? esc(orgScopeName()) + ' ' : scopeWho()) + n0(drivers) + '명 · 이 기간 운행한 사람 ' + n0(rows.length) + '명');
+    // 기간 · 마감 상태(마감 D-n · 오늘 마감 · 마감 N일 지남 · 마감 종료 — dueText) — 예전 상신 현황 카드 머리(.d2asof)에 있던 글을 머리 부제 끝으로(2026-12-04 Task 5).
+    //   조각마다 한 덩이(dnJoin — 줄은 조각 사이에서만 바뀌고 줄 끝 · 처음에 「·」가 없다)로 두고, 매분 바뀌는 「HH:MM 기준」은 붙이지 않는다(머리 글이 새로 받을 때마다 바뀌지 않게)
+    var h = head('현황', dnJoin([(orgFilterOn() ? esc(orgScopeName()) + ' ' : scopeWho()) + n0(drivers) + '명', '이 기간 운행한 사람 ' + n0(rows.length) + '명',
+      esc(cycleName(CYC)), esc(cycleSpan(CYC)), '<span class="sdue">' + esc(dueText(cycleRange(CYC), Date.now())) + '</span>']));
 
-    // ── 맨 위(2026-10-20 D2 시안 P_Status): 상신 현황 쌓은 막대 → 챙길 사람(팀즈 알림) · 팀별 결재 완료 ──
-    //   예전 큰 제목(「결재 완료 N명 · 결재 중 · 반려 · 미상신」)과 두 색 막대는 「상신 현황」으로 옮겼다(같은 네 갈래 · 회수는 미상신).
-    h += apprSumCard(c, rows.length, esc(cycleName(CYC)) + ' · ' + esc(cycleSpan(CYC)) + ' · ' + dueText(r, now) +
-      (closed ? '' : ' · ' + hm(now) + ' 기준'));
-    h += '<div class="d2grid">' + followCard('driving', CYCKEY(), followOfDriving(rows, V), { none: '이 기간 운행한 사람은 모두 상신했어요' }) + teamDoneCard(rows) + '</div>';
+    // ── 현황 A(2026-12-04 관리 화면 개편 1단계): 범위 막대(stepChrome) 아래 단계 단추 다섯 → 도구 줄 → 팀별 사람 표 + 오른쪽 칸 ──
+    //   예전 위 카드(상신 현황 막대 · 챙길 사람 · 팀별 결재 완료 · 검증·업무용 비용 · 바로 봐야 할 기록 · 팀별 비용)는 걷었다.
+    //   그 정보는 단계 단추(사람 수) · 표 칸(상신 · 검증 · 비용) · 오른쪽 칸 · 도구 줄(확인할 기록 · 모아 보내기)로 옮긴다.
+    h += stgBar(rows);
 
-    // ── 검증 · 업무용 비용 — 회사(보는 범위) 전체(관리자 본인에게 시키는 말이 아니다) ──
-    h += '<div class="hero fade d2facts"><div class="eyebrow"><span class="dot' + (rows.length && c.approved === rows.length ? ' ok' : '') + '"></span>검증 · 업무용 비용</div>' +
-      '<div class="facts">' +
-      // 결재 상태 숫자는 위 큰 제목 한 줄이 말한다(예전에는 숫자 칸에 한 번 더, 분류도 달랐다 — 2026-10-19). 여기는 검증·금액만.
-      // 불일치와 확인 필요를 나눠 센다(2026-10-19 사용성 2차 — 「불일치 0명」인데 표에는 「확인 1」이 붙은 사람이 있어 헷갈렸다)
-      fact('검증 불일치', V && !V.fail ? n0(c.vbad) + '<small>명</small>' : '—', V ? (V.fail ? '검증 결과를 불러오지 못했어요' : '검증 전 ' + n0(c.vnone) + '명') : '검증 결과를 받는 중…', c.vbad > 0) +
-      (V && !V.fail ? fact('검증 확인 필요', n0(c.vwarn) + '<small>명</small>', c.vwarn ? '불일치는 없고 한 번 볼 것만 있어요' : '') : '') +   // 0명이면 설명 없음(2026-10-20)
-      // 「유류비 ₩ · 통행료 ₩ · 주차비 ₩」는 조각 사이에서만 줄을 바꾼다(390·768 줄 끝 「·」, 360 「주차비 / 25,500원」 — 2026-11-03 화면 다듬기)
-      fact('업무용 비용', won(T.cost), { html: dnHtml('유류비 ' + won(T.fuel) + ' · 통행료 ' + won(T.toll) + ' · 주차비 ' + won(T.park) +
-        (T.unk ? ' · 통행료 미확정 ' + n0(T.unk) + '건(0원)' : '')) }) +
-      '</div></div>';
+    // 도구 줄 — 확인할 기록(있을 때만) · 상신 전 모아 보내기(상신 전 · 반려가 있을 때만) · 목록 CSV
+    //   모아 보내기는 챙길 사람 카드가 하던 일 그대로(같은 사람 목록 FOLLOW_LIST · 오늘 보낸 사람 빼기 · remindSeen 이 오늘 보낸 기록을 받는다)
+    //   사람 차례는 챙길 사람 카드와 같게(followSort — 알림 창은 앞 30명만 보낸다)
+    var key = CYCKEY(), people = followSort(followOfDriving(rows, V));
+    FOLLOW_LIST.driving = { cyc: key, people: people };
+    var seen = remindSeen('driving') || {};
+    var notYet = people.filter(function (p) { return p.st !== 'rejected'; }), bulk = notYet.filter(function (p) { return !remindSent(seen[p.u]); });
+    var issueN = statusIssueN(A);
+    STATUS_CTX = { rows: rows, V: V, people: people, seen: seen };
+    //   단추는 보통 크기 .btn(PC 40 · 900 이하 44 — 운행 기록 「목록 CSV」와 같은 높이) · 모아 보내기는 예전 챙길 사람 카드처럼 빨간 단추
+    h += '<div class="stools">' +
+      (issueN ? '<a class="btn" href="#/a_check/' + esc(key) + '" data-v="a_check" data-keeporg>' + ic('alert', 15) + '확인할 기록 ' + n0(issueN) + '건</a>' : '') +
+      (people.length ? '<button type="button" class="btn pri" data-remindall="driving"' + (bulk.length ? '' : ' disabled') + '>' + sendIco(15) +
+        (bulk.length ? '상신 전 ' + n0(bulk.length) + '명에게 알림' : notYet.length ? '상신 전 모두 오늘 보냄' : '상신 전 없음') + '</button>' : '') +
+      '<button type="button" class="btn" id="btnStatusCsv" title="' + (STATUS_STG === 'all' ? '이 표를 CSV로 다운로드해요' : '이 표(' + esc(stgName()) + ')를 CSV로 다운로드해요') + '">' + ic('dl', 15) + '목록 CSV</button></div>';
 
-    // 바로 봐야 할 기록(계기판 튐·목적 미선택 등) — 있을 때만
-    var issues = A.filter(function (f) { return f.n > 0; }).slice(0, 4);
-    if (issues.length) {
-      h += sect('바로 봐야 할 기록', null,
-        '<button class="btn sm" data-keeporg data-v="a_check">기록 확인 ' + ic('chev', 13) + '</button>',
-        '<div class="panel">' + issues.map(function (f) { return adminIssueRow(f, true); }).join('') + '</div>');
-    }
-    var tc = teamCards(rows);
-    // 위 「팀별 결재 완료」와 헷갈리지 않게 이름에 「비용」(2026-10-20 D2)
-    if (tc) h += sect(ORGF.team ? '파트·센터별 비용' : '팀별 비용', null, '', tc);
-
-    h += sect('직원별', rows.length + '명',
-      '<button class="btn sm" id="btnStatusCsv" title="이 표를 CSV로 다운로드해요">' + ic('dl', 13) + '목록 CSV</button>',
-      statusTable(rows, V));
+    // 팀별 사람 표 + 공용 오른쪽 칸(사람 칸 statusPane) — 단계 단추로 빠진 사람은 칸 함수가 null(칸을 조용히 닫는다)
+    var stTbl = statusTable(rows, V);
+    h += rows.length ? pnWrap('a_status', stTbl, statusPane, { t: '사람을 골라 주세요', d: '왼쪽 표에서 사람을 누르면 결재 상황과 비용이 여기에 보여요.' }) : stTbl;
 
     h += '<div class="anote">상신 칸은 이 기간 운행일지 결재 상태예요. 검증 칸은 상신했으면 상신할 때의 결과, 상신 전이면 마지막 검증 결과예요. ' +
-      '결재 완료 문서 다운로드, 관리자 반려, 정정 열기는 ‘결재 완료 문서’에서 하세요. 이름을 누르면 그 사람의 운행 기록으로 가요.</div>';
+      '결재 완료 문서 다운로드, 관리자 반려, 정정 열기는 ‘결재 완료 문서’에서 하세요. 사람 줄을 누르면 그 사람을 자세히 볼 수 있어요.</div>';
     h += sect('산정 기준', null, '',
       '<div class="panel" style="padding:18px 20px;font-size:13px;line-height:1.7;color:var(--ink-3)">' +
       '업무용(<b style="color:var(--ink-2)">' + BUSINESS + '</b>) 운행만 집계해요.<br>' +
@@ -11276,59 +11616,140 @@
       '주차비·통행료 = 금액 규칙 v3: 운행 금액(영수증과 비교), 운행 금액이 없는 날은 영수증 금액, 운행 없는 날의 영수증은 제외<br>' +
       '<b style="color:var(--ink-2)">회사 월간 리포트와 같은 식</b>으로 계산해요. 리포트와 다르면 알려 주세요.</div>');
     return h;
-
-    function fact(k, v, sub, alert) {
-      // 설명이 { html } 이면 이미 만든 HTML 그대로(「 · 」 조각 dnHtml — 2026-11-03 화면 다듬기)
-      return '<div class="fact"><div class="k">' + esc(k) + '</div><div class="v' + (alert ? ' alert' : '') + '">' + v + '</div>' +
-        '<div class="sub">' + (sub && sub.html != null ? sub.html : esc(sub || '')) + '</div></div>';
-    }
   }
-  /** 현황 표 — 소속별로 묶고(팀 합계), 사람마다 상신 상태 · 검증 · 금액 · 인쇄. */
+  /** 현황 사람 칸이 읽는 것 — viewStatus 가 그릴 때마다 새로 둔다(줄 · 검증 · 챙길 사람 · 오늘 보낸 기록). */
+  var STATUS_CTX = null;
+  /** 확인할 기록 수 — 운행 하나하나가 걸리는 갈래(계기판 · 목적 · 통행료 미확정 · 시간 겹침 · 0km)는 걸린 운행을 한 번씩만 센다
+   *  (한 운행이 0km · 통행료 미확정 두 갈래에 들어도 한 건). 번호판 갈래(한 차를 두 사람)는 번호판 수, 유류단가 미등록은 단가 열쇠 수 —
+   *  기록 확인 화면(adminIssueRow)이 갈래마다 보이는 f.n 그대로. */
+  function statusIssueN(A) {
+    var ids = {}, n = 0;
+    (A || []).forEach(function (f) {
+      if (!(f.n > 0)) return;
+      if (f.k === 'shared' || !(f.rows || []).length) { n += f.n; return; }
+      f.rows.forEach(function (t) {
+        if (!t || t.id == null) { n++; return; }
+        if (!ids[t.id]) { ids[t.id] = 1; n++; }
+      });
+    });
+    return n;
+  }
+  /** 글의 짧은 지문(칸 data-psig) — 같은 글이면 같은 값. */
+  function strSig(s) {
+    s = String(s == null ? '' : s);
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36) + '.' + s.length;
+  }
+  /** 단추 HTML 첫 <button 에 data-fk 를 단다 — 칸을 다시 그려도(내용이 바뀌어 새 칸) 그 단추에 초점이 돌아오게(keepRestore). */
+  function withFk(html, k) { return String(html || '').replace(/^(\s*<button)\b/, '$1 data-fk="' + k + '"'); }
+  /** 현황 사람 칸(2026-12-04 현황 A) — 제목 이름 · 부제 팀 · 파트 · 칩 상신 단계 /
+   *  반려 상자(반려한 사람 · 시각 · 의견) · 결재선(apprTrack 그대로 · 상신 전이면 한 줄) · 남은 일(챙길 사람과 같은 글) · 검증(딱지 = 결과 보기 · 다시 검증) ·
+   *  비용(유류비 · 통행료 · 주차비 · 합계 — 표와 같은 셈 perPersonTotals) · 업무 운행 n건 · km (전체 m건) /
+   *  아래 줄 알림 보내기(챙길 사람일 때만) · 운행 기록([data-person] — 예전 이름 단추와 같은 길) · 인쇄([data-print]). 폰(600 이하)은 인쇄를 ⋯ 메뉴 안에.
+   *  sig = 칸에 보이는 글 전체의 지문 — 상태 · 결재 단계 · 반려 글 · 검증 요약 · 비용 숫자 · 오늘 보냄이 바뀔 때만 칸을 새로 그린다(pnAdopt).
+   *  검증 결과를 받기 전(V 없음)에는 같은 자리 · 같은 높이에 「받는 중」 줄. 단계 단추로 빠진 사람이면 null(칸을 조용히 닫는다). */
+  function statusPane(u) {
+    var X = STATUS_CTX;
+    if (!X) return null;
+    var x = X.rows.filter(function (y) { return y.u === u && stgIn(y); })[0];
+    if (!x) return null;
+    var a = x.a, V = X.V, p = orgPath(u), nm = nameOf(u), L = ST_LABEL[x.st] || ['상신 전', 'dim'];
+    var dt = function (iso) { var ms = Date.parse(iso || ''); return isFinite(ms) ? md(ms) + ' ' + hm(ms) : ''; };
+    var sec = function (k, t, inner) { return '<section class="pnsec" data-sec="' + k + '"><h3>' + esc(t) + '</h3>' + inner + '</section>'; };
+    var body = '';
+    // 반려 상자 — 반려한 사람(관리자 권한 반려 · 승인 취소는 상태 글과 같게 바꿔 적음) · 시각 · 의견(부른 이름은 파란 굵게). 정정 중이면 연 관리자 · 까닭
+    if (a && a.status === 'rejected') {
+      var ro = reopenInfo(a), rs = rejStep(a), rw = '', rt = '', rc = '';
+      if (ro) {
+        rw = '관리자(' + nameOf(ro.reopened_by) + ')'; rt = dt(ro.reopened_at);
+        rc = ro.reopen_reason ? esc(String(ro.reopen_reason)) : '고친 뒤 다시 상신하면 돼요.';
+      } else if (rs) {
+        rw = (rs.forced_by ? '관리자(' + nameOf(rs.forced_by) + ')' : stepWho(rs) || nameOf(rs.approver)) + (rs.recalled && !rs.forced_by ? '(승인 취소)' : '');
+        rt = dt(rs.acted_at);
+        rc = rs.comment ? stepMenHtml(a, rs, String(rs.comment)) : '사유를 적지 않았어요.';
+      }
+      body += '<div class="pnrej" role="note" aria-label="' + (ro ? '정정 사유' : '반려 사유') + '"><div class="pnrh"><b class="pnrl">' + (ro ? '정정 중' : '반려') + '</b>' +
+        '<span class="pnrw">' + esc(rw) + '</span>' + (rt ? '<span class="pnrt">' + rt + '</span>' : '') + '</div><p class="pnrc">' + rc + '</p></div>';
+    }
+    // 결재선 — 상신 전 · 회수면 한 줄
+    var line;
+    if (a && a.status === 'withdrawn') line = '<p class="pnone">회수해서 아직 상신 전이에요.</p>';
+    else if (!a || !(a.steps || []).length) line = '<p class="pnone">아직 상신 전이에요.</p>';
+    else line = apprTrack(a) + '<p class="pnmeta">' + esc('상신 ' + dt(a.submitted_at) +
+      (a.status === 'submitted' ? ' · ' + apprStatusText(a).t : a.status === 'approved' && a.closed_at ? ' · 결재 완료 ' + dt(a.closed_at) : '')) + '</p>';
+    body += sec('line', '결재선', line);
+    // 남은 일 — 챙길 사람(반려 · 회수 · 상신 전)이면 그 글 그대로(반려는 위 상자에 사유가 있어 할 일만)
+    var fp = X.people.filter(function (q) { return q.u === u; })[0], left;
+    if (fp) left = fp.st === 'rejected' ? '반려 사유를 보고 고친 뒤 다시 상신해야 해요.' : fp.left;
+    else if (x.st === 'approved') left = '남은 일이 없어요.';
+    else if (x.st === 'submitted') left = '결재를 기다리고 있어요.';
+    else if (!isMulti() && noneEffective('driving', u, CYCKEY(), x.n, x.st)) left = '‘내역 없음’으로 표시했어요.';
+    else left = '이 기간 운행이 없어요. 운행이 없는 날의 영수증은 정산하지 않아요.';
+    body += sec('left', '남은 일', '<p class="pnleft">' + esc(left) + '</p>');
+    // 검증 — 받기 전에도 같은 두 줄(딱지 줄 · 언제 줄)이라 결과가 와도 칸 높이가 그대로
+    var vl, va = '', vw = '';
+    if (!V) vl = '<span class="dim">검증 결과를 받는 중이에요</span>';
+    else { vl = withFk(V.chip(u), 'pnVshow'); va = withFk(V.act(u), 'pnVrun'); vw = V.when(u) || ''; }
+    body += sec('ver', '검증', '<div class="pnver"><span class="pnvl">' + vl + '</span><span class="pnva">' + va + '</span></div><p class="pnvw">' + (vw ? esc(vw) : '&nbsp;') + '</p>');
+    // 비용 — 표와 같은 셈(perPersonTotals)의 숫자 그대로
+    var kv = function (l, v, cls) { return '<div class="pnkv' + (cls ? ' ' + cls : '') + '"><span>' + esc(l) + '</span><b>' + v + '</b></div>'; };
+    body += sec('cost', '비용', kv('유류비', won(x.fuel)) + kv('통행료', won(x.toll)) + kv('주차비', won(x.park)) + kv('합계', won(x.cost), 'pnsum') +
+      (x.unk ? kv('통행료 미확정', n0(x.unk) + '건', 'pnunk') : '') +
+      '<p class="pntrip">업무 운행 ' + n0(x.biz) + '건 · ' + km(x.bizKm) + 'km (전체 ' + n0(x.n) + '건)</p>');
+    // 아래 줄 — 알림 보내기(챙길 사람일 때만 · 오늘 보냈으면 잠금) · 운행 기록 · 인쇄(폰은 ⋯ 안)
+    var foot = '';
+    if (fp) foot += remindBtn('driving', u, CYCKEY(), X.seen, true);
+    foot += '<button type="button" class="btn" id="pnTrips" data-fk="pnTrips" data-person="' + esc(u) + '" title="' + esc(nm + ' 님 운행 기록 보기') + '">' + ic('list', 15) + '운행 기록</button>' +
+      '<button type="button" class="btn pnprt" id="pnPrint" data-fk="pnPrint" data-print="' + esc(u) + '" title="' + esc(nm + ' 님 운행기록부 인쇄') + '">' + ic('receipt', 15) + '인쇄</button>' +
+      '<span class="pnmore">' + kmenu('더 보기', [['data-print="' + esc(u) + '"', '인쇄']]) + '</span>';
+    var chip = '<span class="d2chip ' + ({ ok: 'ok', warn: 'warn', bad: 'bad' }[L[1]] || 'neu') + '">' + esc(L[0]) + '</span>';
+    var sub = [orgName(p), p.unit].filter(Boolean).join(' · ');
+    // 지문에서 그릴 때마다 새로 붙는 그림 id(다시 검증 단추의 AI 마크 그라데이션 aigm<번호>)는 뺀다 — 안 빼면 같은 내용도 매번 새 칸이 됐다
+    return { title: nm, sub: sub, chip: chip, body: body, foot: foot, sig: strSig((nm + '|' + sub + '|' + chip + body + foot).replace(/aigm\d+/g, 'aigm')) };
+  }
+  /** 현황 표 — 팀별로 묶고(팀 이름 · 사람 수 · 팀 합계), 사람마다 이름·파트 · 상신 · 검증 · 업무 운행 · 합계 · 미확정. 고른 단계(STATUS_STG)의 사람만.
+   *  2026-12-04 현황 A: 칸 열하나 → 여섯(유류비 · 통행료 · 주차 · 인쇄 · 검증 단추는 오른쪽 칸으로) — 1280 에서 표가 목록 칸(옆 칸 400)을 넘지 않게. */
   function statusTable(rows, V) {
     if (!rows.length) return scopeBlank('집계할 운행이 없어요.', null, 'users');
-    // 2026-10-16 3차: 1280 폭에서 표(1068px)가 칸(954px)을 넘었다 — 운행·거리를 한 칸으로, 「통행료 미확정」은 「미확정」, 단추 칸은 줄을 바꿀 수 있게.
-    var cols = 11;
+    var list = rows.filter(stgIn);
+    if (!list.length) return blank('이 단계인 사람이 없어요.', null, 'users');
+    var cols = 6;
     var stCell = function (x) {
       var L = ST_LABEL[x.st] || ['상신 전', 'dim'];
       return '<span class="st ' + L[1] + '" title="' + esc(x.a ? apprStatusText(x.a).p : '아직 상신하지 않았어요') + '">' + esc(L[0]) + '</span>';
     };
-    var h = '<div class="panel"><div class="scroll tall" data-rows><table class="ptable stable mc"><thead><tr>' +
-      '<th>파트·센터</th><th>이름</th><th>상신</th><th>검증</th><th class="n bz" title="업무 운행 건수·거리(괄호는 출퇴근 등을 더한 전체 건수)">업무 운행</th>' +
-      '<th class="n">유류비</th><th class="n">통행료</th><th class="n">주차</th><th class="n">합계</th><th class="n" title="통행료 미확정(0원으로 정산)">미확정</th><th></th></tr></thead><tbody>';
+    var h = '<div class="panel"><div class="scroll tall" data-rows><table class="ptable stable mc"><caption class="sr">직원별 상신 · 검증 · 비용</caption><thead><tr>' +
+      '<th class="snm">이름</th><th class="sst">상신</th><th class="sv">검증</th><th class="n bz" title="업무 운행 건수 · 거리">업무 운행</th>' +
+      '<th class="n stot">합계</th><th class="n sunk" title="통행료 미확정(0원으로 정산)">미확정</th></tr></thead><tbody>';
     var row = function (x) {
-      var u = USERS[x.u] || {};
-      return '<tr>' + orgCell(x.u, true) +
-        '<td class="m1"><button type="button" class="plink lead" data-person="' + esc(x.u) + '" title="' + esc(u.name || x.u) + ' 님 운행 기록 보기">' + esc(u.name || x.u) + '</button></td>' +
-        '<td class="m1">' + stCell(x) + '</td>' +
-        '<td class="m2" style="white-space:nowrap">' + (V ? V.chip(x.u) : '<span class="dim">…</span>') + '</td>' +
-        // 금액은 업무 운행만이라 건수·거리도 업무 운행으로 — 「업무 운행 N건 · X km (전체 M건)」(2026-10-20, 마감 화면과 같은 말)
-        '<td class="n bz" data-l="업무 운행">' + n0(x.biz) + '건<div class="dim skm">' + km(x.bizKm) + 'km</div>' + (x.biz !== x.n ? '<div class="dim skm skt">(전체 ' + n0(x.n) + '건)</div>' : '') + '</td>' +
-        '<td class="n mx">' + n0(x.fuel) + '</td><td class="n mx">' + n0(x.toll) + '</td>' +
-        '<td class="n mx">' + (x.park ? n0(x.park) : '—') + '</td>' +
-        '<td class="n total mr">' + n0(x.cost) + '</td>' +
-        '<td class="n ' + (x.unk ? 'unk' : 'dim mx') + '"' + (x.unk ? ' data-l="미확정"' : '') + '>' + (x.unk ? n0(x.unk) + '건' : '—') + '</td>' +
-        // 작업 단추는 한 줄 고정 자리 두 칸(검증 · 인쇄 — 2026-10-19 사용성 2차 #9). 결과 보기는 검증 칸 딱지를 누른다.
-        '<td class="n sact mact"><div class="sacts"><span class="sslot">' + (V ? V.act(x.u) : '') + '</span>' +
-          '<span class="sslot"><button class="btn sm" data-print="' + esc(x.u) + '" title="' + esc(u.name || x.u) + ' 님 운행기록부 인쇄">' + ic('receipt', 13) + '인쇄</button></span></div></td></tr>';
+      var u = USERS[x.u] || {}, nm = u.name || x.u, p = xPath(x.u);
+      // 이름은 여는 단추(pnOpenBtn — 화면 읽기 · 자판은 이 단추로 연다 · 줄 누름은 그대로)
+      var on = !!PN_SEL.a_status && PN_SEL.a_status === x.u;
+      return '<tr class="clk" data-pnkey="' + esc(x.u) + '">' +
+        '<td class="m1 snm">' + pnOpenBtn('<b class="snb" title="' + esc(nm) + '">' + esc(nm) + '</b>', on) + '<span class="snu">' + esc(p.unit || '팀 직속') + '</span></td>' +
+        '<td class="m2 sst">' + stCell(x) + '</td>' +
+        // 검증 결과를 받기 전에는 같은 자리에 「받는 중」(결과가 오면 그 자리에 딱지)
+        '<td class="m2 sv">' + (V ? V.chip(x.u) : '<span class="dim">받는 중</span>') + '</td>' +
+        '<td class="n bz m2" data-l="업무">' + n0(x.biz) + '건<div class="dim skm">' + km(x.bizKm) + 'km</div></td>' +
+        '<td class="n total mr"><span class="snum">' + n0(x.cost) + '</span></td>' +
+        (x.unk ? '<td class="n unk m2" data-l="미확정">' + n0(x.unk) + '건</td>' : '<td class="n dim mx">—</td>') + '</tr>';
     };
-    var sum = function (list, k) { return list.reduce(function (a, x) { return a + (Number(x[k]) || 0); }, 0); };
-    orgGroups(rows, function (x) { return x.u; }).forEach(function (g) {
-      var done = g.list.filter(function (x) { return x.st === 'approved'; }).length;
-      h += orgGroupRow(g, cols, '결재 완료 ' + n0(done) + ' / ' + n0(g.list.length) + '명 · 합계 <b>' + won(sum(g.list, 'cost')) + '</b>' +
-        (sum(g.list, 'unk') ? ' · <span class="unk">미확정 ' + n0(sum(g.list, 'unk')) + '건</span>' : ''));
+    var sum = function (l, k) { return l.reduce(function (a, x) { return a + (Number(x[k]) || 0); }, 0); };
+    orgGroups(list, function (x) { return x.u; }).forEach(function (g) {
+      h += orgGroupRow(g, cols, '합계 <b>' + won(sum(g.list, 'cost')) + '</b>');
       g.list.forEach(function (x) { h += row(x); });
     });
-    h += '</tbody><tfoot><tr><td colspan="4">' + n0(rows.length) + '명 합계</td>' +
-      '<td class="n bz">' + n0(sum(rows, 'biz')) + '건<div class="dim skm">' + km(sum(rows, 'bizKm')) + 'km</div>' + (sum(rows, 'biz') !== sum(rows, 'n') ? '<div class="dim skm skt">(전체 ' + n0(sum(rows, 'n')) + '건)</div>' : '') + '</td>' +
-      '<td class="n">' + n0(sum(rows, 'fuel')) + '</td><td class="n">' + n0(sum(rows, 'toll')) + '</td>' +
-      '<td class="n">' + n0(sum(rows, 'park')) + '</td><td class="n total">' + n0(sum(rows, 'cost')) + '</td>' +
-      '<td class="n">' + (sum(rows, 'unk') ? n0(sum(rows, 'unk')) + '건' : '—') + '</td><td></td></tr></tfoot>';
+    h += '</tbody><tfoot><tr><td colspan="3">' + n0(list.length) + '명 합계</td>' +
+      '<td class="n bz">' + n0(sum(list, 'biz')) + '건<div class="dim skm">' + km(sum(list, 'bizKm')) + 'km</div></td>' +
+      '<td class="n total">' + n0(sum(list, 'cost')) + '</td>' +
+      '<td class="n">' + (sum(list, 'unk') ? n0(sum(list, 'unk')) + '건' : '—') + '</td></tr></tfoot>';
     return h + '</table></div></div>';
   }
-  /** 현황 표를 그대로 CSV 로(목록 CSV). */
+  /** 현황 표를 그대로 CSV 로(목록 CSV) — 표에 보이는 사람만(보는 범위 · 고른 단계 단추). 「전체」가 아니면 파일 이름 끝에 단계 이름. */
   function statusCsv() {
     var V = EXT.statusVerify ? EXT.statusVerify(CYCKEY()) : null;
-    var rows = statusRows(V);
+    var rows = statusRows(V).filter(stgIn);
     var lines = [['사업부', '팀', '파트·센터', '이름', '상신', '검증', '운행', '거리km', '유류비', '통행료', '주차비', '합계', '통행료미확정'].join(',')];
     orgGroups(rows, function (x) { return x.u; }).forEach(function (g) {
       g.list.forEach(function (x) {
@@ -11346,7 +11767,8 @@
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'ATEC_운행일지_현황_' + cycKey(CYC) + (orgFilterOn() ? '_' + orgScopeName().replace(/[\\/:*?"<>|\s]+/g, '') : '') + '.csv';
+    a.download = 'ATEC_운행일지_현황_' + cycKey(CYC) + (orgFilterOn() ? '_' + orgScopeName().replace(/[\\/:*?"<>|\s]+/g, '') : '') +
+      (STATUS_STG !== 'all' ? '_' + stgName().replace(/\s+/g, '') : '') + '.csv';
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     toast('현황 목록을 CSV로 다운로드했어요.');
@@ -17459,6 +17881,11 @@ window.EduGuard = {
       var ibA0 = document.activeElement;
       ibAe = ibPrevDoc && ibA0 && ibPrevDoc.contains(ibA0) ? ibA0 : null;
     }
+    // 공용 오른쪽 칸(pn) — 바꾸기 전 고른 칸과 그 안 초점을 잡아 둔다(그린 뒤 pnAdopt 가 같은 열쇠 · 같은 내용이면 다시 끼운다)
+    var pnPrev = $('pnPane'), pnAe = null;
+    if (pnPrev && !pnPrev.getAttribute('data-pkey')) pnPrev = null;
+    if (pnPrev) { var pnA0 = document.activeElement; pnAe = pnA0 && pnPrev.contains(pnA0) ? pnA0 : null; }
+    var pnHad = !!pnAe || !!(keep && /^pn/.test(keep.fk || ''));     // 다시 그리기 전 초점이 칸 안(render 끝 pnRefocus)
     $('inner').classList.toggle('ibwide', VIEW === 'inbox' && ibOn());      // 결재함 A안 — 1800 이상에서만 본문을 넓힌다(CSS)
     $('inner').classList.toggle('orgwide', VIEW === 'org');                  // 조직도만 본문을 넓힌다(최대 1600 — 2026-12-03 사람 표 가로 스크롤)
     // 적재가 실패했으면 스켈레톤 대신 사유와 다시 시도 버튼을 보여 준다.
@@ -17469,6 +17896,8 @@ window.EduGuard = {
         '<button class="btn pri" id="btnRetryLoad">다시 불러오기</button></div></section>'
       : (LOADED ? stepChrome((VIEWS[VIEW] || viewClose)()) : (VIEWS[VIEW] || viewClose)());
     if (ibA) ibAdopt(ibPrevDoc, ibAe);  // afterPaint(apvMount)보다 먼저 — 다시 끼운 문서 보기 그림을 다시 그리지 않게
+    pnAdopt(pnPrev, pnAe);
+    pnAfterRender();               // 화면 전체 칸(1279 이하) — 방문 기록 칸 · 뒤 막기 맞춤
     paintNavMode();
     portalHint();
     // 기간과 상관없는 화면(내 계정·조직도·권한 관리·교육 관리·안전교육)에서는 위 기간 단추를 숨긴다 — 눌러도 아무 일이 없었다(2026-10-15 2차)
@@ -17486,6 +17915,10 @@ window.EduGuard = {
     bindDrop($('hpDrop'), hpFiles);
     afterPaint();
     keepRestore(keep);             // .tall(자기 스크롤)·찾기로 숨긴 줄이 정해진 뒤에 되돌린다
+    // 공용 오른쪽 칸 — 초점이 갈 데를 잃었으면 칸 제목으로(keepRestore 뒤라 data-fk 단추가 먼저) · 칸 높이를 다 그린 뒤 모양으로 다시 맞춤
+    //   (pnAdopt 때는 afterPaint 전이라 목록이 다 자라지 않아(1280 시험: 목록 552 → 700, 쪽 높이 1328 → 1475) 목록 끝에 맞춘 칸이 12~18px 줄었다)
+    pnRefocus(pnHad);
+    pnFit();
     // 결재함 A안 — 다른 문서가 열렸으면(다음 문서 · 알림) 그 문서는 맨 위부터(keepRestore 가 옛 문서 스크롤을 옮겨 놓았다)
     if (IB_TOP0) { IB_TOP0 = false; var ibdb = document.querySelector('#ibDoc .ibdb'); if (ibdb) ibdb.scrollTop = 0; }
     if (VIEW === 'inbox' && INBOX_SEL && ibSheet()) {
@@ -17531,6 +17964,7 @@ window.EduGuard = {
     // ★ 함께 쓰는 화면(결재함·내 계정·사람·조직도·권한)은 기간과 무관하다 — 개인경비 갈래에서 들어가도
     //   운행일지 규칙으로 기간을 당기지 않는다(돌아왔을 때 기간이 말없이 바뀌어 있지 않게, 2026-10-08).
     var clampCyc = enterX || (!RANGE && SHARED_VIEWS.indexOf(v) < 0 && cmpCycle(CYC, curCyc(v)) > 0);
+    if (v !== VIEW) pnLeave(VIEW);     // 1279 이하 — 떠나는 화면의 고른 칸을 지운다(돌아와서 화면 전체 칸이 다시 열리지 않게)
     VIEW = v;
     if (clampCyc) setPeriod({ cyc: enterX ? defCyc(v) : curCyc(v) }, { silent: true });
     // 보던 추가 기간(…-12b)이 이 화면 갈래에는 없으면 그 달로(2026-10-20 연말 마감)
@@ -17563,6 +17997,7 @@ window.EduGuard = {
   function clearFilters() {
     FILT.who = ''; FILT.car = ''; FILT.q = ''; FILT.chip = 'all'; FILT.purp = BUSINESS;
     DATEF = { from: '', to: '' }; EVF.cat = 'all'; PAGES = {};
+    STATUS_STG = 'all';           // 현황 단계 단추(2026-12-04 현황 A)
   }
   /** 주소(#)에 적힌 화면·기간으로 맞춘다. 기간이 바뀌었으면 true. */
   function applyHash(h) {
@@ -17591,6 +18026,7 @@ window.EduGuard = {
       if (VIEW !== v) {
         if (v !== VIEW && !(TAB_OF[v] && TAB_OF[v] === TAB_OF[VIEW])) ORGF = { div: '', team: '', unit: '' };
         notifyGo(v, VIEW);
+        pnLeave(VIEW);                 // go() 와 같음 — 1279 이하면 떠나는 화면의 고른 칸을 지운다
         VIEW = v; AUDIT = null; clearFilters();
         // go() 와 같은 이유 — 관리 화면에서 맞춰 둔 남의 대조 결과가 개인 화면에 남으면 안 된다.
         HP = { groups: [], batch: '', busy: false, note: '' };
@@ -17788,12 +18224,10 @@ window.EduGuard = {
       var issue = el.dataset.issue;
       // 미확정 통행료는 2단계 영수증 › 통행료 차례로(예전 「통행료 채우기」 화면은 없앴다 — 2026-10-15 사용자: 영수증으로만).
       if (issue === 'unk' && !isAll()) { tollBack(); return; }
-      var fromStatus = VIEW === 'a_status';
       KEEP_ORG = true;                     // 같은 범위를 그대로 들고 간다(팀을 골라 놓고 미확정을 누르면 그 팀 것만)
       go(isAll() ? 'a_trips' : 'trips');
       FILT.chip = issue; FILT.who = ''; FILT.purp = '';   // 점검 항목은 목적과 관계없이 다 보인다
-      // 관리 현황 「바로 봐야 할 기록」은 「사람별로 봅니다」라고 말한다 — 전체 운행 기록을 소속·이름 순으로 묶어 연다(2026-10-19 로봇)
-      if (fromStatus) SORTS.tr = 'who:1';
+      // (예전 관리 현황 「바로 봐야 할 기록」은 소속·이름 순으로 열었다 — 2026-12-04 현황 A안에서 그 줄은 기록 확인 화면으로만 남아 그 갈래를 뺐다)
       render(); return;
     }
     // 줄 전체를 누르면 그 운행 고치기 — 단 줄 안의 「다른 운행에 붙이기」(두 번 정산 의심 줄, 2026-10-20)는 그 단추가 먼저다(아래 data-evlink)
@@ -17850,6 +18284,12 @@ window.EduGuard = {
       go(isAll() ? 'a_trips' : 'trips');
       FILT.who = el.dataset.person; FILT.chip = 'all';
       render(); return;
+    }
+    // 공용 오른쪽 칸(pn) — ✕ · 줄 누름. 줄 안 단추 · 링크 · 칸(인쇄 · 알림 · 검증 딱지)은 그 일만 — 그래서 [data-print] · [data-person] 보다 뒤에 본다
+    if (e.target.closest('#pnPane [data-pnclose]')) { pnClose(); return; }
+    if ((el = e.target.closest('#inner .pnwrap [data-pnkey]'))) {
+      var pnx = e.target.closest('button,a,input,select,textarea,label,[data-print],[data-remind],[data-vshow],[data-vrunfor]');
+      if (!pnx || pnx.classList.contains('pnopen')) { pnOpen(el.getAttribute('data-pnkey'), e.detail === 0 ? 'key' : 'mouse'); return; }
     }
     if ((el = e.target.closest('[data-car]'))) {
       // 차량 목록은 관리 화면에만 있다. 개인 운행일지로 보내면 내 차가 아니라 빈 표가 된다.
@@ -18449,6 +18889,10 @@ window.EduGuard = {
     }
     // tabindex 만 주면 눌리지 않는다 — Enter·Space 를 클릭으로 바꿔 준다.
     //   상신 창 결재란의 채운 칸(div[data-agset] — 「다른 분으로 바꾸기」, 2026-12-01)도. 칸 안 × 는 단추라 따로 눌린다
+    // 공용 오른쪽 칸(pn) 줄 — Enter · Space 로 열면 초점이 칸 제목으로
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('#inner .pnwrap [data-pnkey]')) {
+      e.preventDefault(); pnOpen(e.target.getAttribute('data-pnkey'), 'key'); return;
+    }
     if ((e.key === 'Enter' || e.key === ' ') &&
         e.target.matches && e.target.matches('a[data-v],tr.clk,tr[data-person],tr[data-car],span[data-eduplay],div[data-agset]')) {
       e.preventDefault(); e.target.click(); return;
@@ -18466,12 +18910,17 @@ window.EduGuard = {
       }
       // 결재함 A안 문서 칸 — 옆 창 · @ 목록이 닫혀 있고 글 칸에 초점이 없고 한글 조합 중이 아닐 때만 닫는다(초점은 그 줄 단추로)
       if (!$('panel').classList.contains('open') && INBOX_SEL && VIEW === 'inbox' && !cmtTextFocus() && !IME && !cmtIme() && !cmtPopOpen()) { ibClose(); return; }
+      // 공용 오른쪽 칸(pn) — 결재함 문서 칸과 같은 조건: 칸이 열려 있고 옆 창이 닫혀 있고 글 칸에 초점이 없고 한글 조합 중이 아니면(초점이 어디 있든 — 알림을 보내 단추가 잠겨 초점이 body 로 떨어져도) 닫는다
+      if (!$('panel').classList.contains('open') && !IME && !e.isComposing && !cmtTextFocus()) {
+        var pnH = pnHost();
+        if (pnH && PN_SEL[pnH.v] && $('pnPane') && $('pnPane').getAttribute('data-pkey')) { pnClose(); return; }
+      }
       askClose(); document.body.classList.remove('nav-open');
     }
     // [ ] 로 앞뒤 주기 — 글자를 치는 중이거나 창이 열려 있으면 건드리지 않는다.
     if ((e.key === '[' || e.key === ']') && ME && !e.ctrlKey && !e.metaKey && !e.altKey &&
         !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !(document.activeElement || {}).isContentEditable &&
-        !$('panel').classList.contains('open') && !(VIEW === 'inbox' && INBOX_SEL && ibSheet())) {
+        !$('panel').classList.contains('open') && !(VIEW === 'inbox' && INBOX_SEL && ibSheet()) && !document.documentElement.classList.contains('pnsheet')) {
       e.preventDefault(); stepCycle(e.key === '[' ? -1 : 1); return;
     }
     if (e.key === 'Enter' && (e.target.id === 'u' || e.target.id === 'p')) doLogin();
@@ -19908,6 +20357,8 @@ window.EduGuard = {
         sel: function () { return INBOX_SEL; }, open: ibOpen, close: ibClose, find: ibFind, fit: ibFit, sheet: ibSheet,
         // 온 화면 문서 칸(Task 5) — 시험이 writeHash 와 같은 길로 기간을 바꾸고 · 자판을 가짜 값으로 흉내 낸다
         stepCycle: stepCycle, vv: function (o) { ibVvApply(o || {}); } },      // 내 차례 줄 차례(읽기만 — 시험이 turnOrder 와 견준다)
+      // 공용 오른쪽 칸(2026-12-04 관리 화면 개편) — 관리 화면 모듈(개인경비 · 법인카드)도 같은 칸 · 시험이 고른 열쇠를 읽고 열고 닫는다
+      pane: { wrap: pnWrap, open: pnOpen, close: pnClose, sel: function (v) { return PN_SEL[v] || ''; }, paint: pnPaint, sheet: pnSheet },
       // 마감 단계 진행 위치(2026-10-20 디자인 v2) — 검증 화면 단계 카드가 앞 단계 차례인지 본다(AU6-L9)
       stepNow: stepNow,
       addCycle: addCycle, cmpCycle: cmpCycle, currentCycle: currentCycle, kd: kd,

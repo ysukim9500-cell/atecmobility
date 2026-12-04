@@ -55,10 +55,12 @@
       if (a > 0) parts.push('상신 전 ' + a + '명');
       if (r > 0) parts.push('반려 ' + r + '명');
       if (!parts.length) return null;
+      // 운행일지 현황은 2026-12-04 현황 A안에서 챙길 사람 카드를 걷었다(알림은 사람 칸 아래 줄). 개인경비 · 법인카드 현황은 챙길 사람 카드 그대로
+      var drvK = x.kind === 'driving';
       return row('period-' + x.kind, SYS[x.kind], short(x.key) + ' ' + parts.join(' · '),
-        '현황 화면의 챙길 사람에서 바로 알림을 보낼 수 있어요.',
+        drvK ? '현황에서 사람을 누르면 바로 알림을 보낼 수 있어요.' : '현황 화면의 챙길 사람에서 바로 알림을 보낼 수 있어요.',
         [a > 0 ? ddc(num(x.dday)) : '', dd(num(x.dday))], md(x.hi) + ' 마감',
-        { text: '챙길 사람 보기', href: drv + '#/' + CLOSE[x.kind] + '/' + x.key });
+        { text: drvK ? '현황 보기' : '챙길 사람 보기', href: drv + '#/' + CLOSE[x.kind] + '/' + x.key });
     }
     if (x.k === 'waiting') {
       if (!(num(x.n) > 0)) return null;

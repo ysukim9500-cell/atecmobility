@@ -18,7 +18,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="42d63d5d67">
+<meta charset="utf-8"><meta name="atec-ver" content="dcc3a76057">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -1105,19 +1105,97 @@ main{flex:1;min-width:0;padding:32px 32px 88px}
 .cardx .rows div{display:flex;gap:8px}.cardx .rows div span{flex:1}
 .cardx .rows b{color:var(--ink-800);font-weight:500}
 .cardx .lk{display:inline-block;margin-top:8px;font-size:13px;font-weight:700;color:var(--red);background:none;border:0;padding:0;cursor:pointer;font-family:inherit}
-.stable button.plink{background:none;border:0;padding:0;font:inherit;font-weight:600;color:inherit;text-align:left;cursor:pointer;min-height:28px}   /* 현황 표 이름(2026-10-15 2차) */
-.stable button.plink:hover,.stable button.plink:focus-visible{text-decoration:underline}
-/* 현황 표가 PC 칸 안에 들어오게(2026-10-16 3차) — 거리는 운행 아래 작게, 단추(결과 보기·다시 검증·인쇄)는 줄을 바꿔 쌓는다 */
+/* 현황 A(2026-12-04 관리 화면 개편 1단계) — 단계 단추 다섯 · 도구 줄 · 팀별 사람 표(여섯 칸: 이름 · 상신 · 검증 · 업무 운행 · 합계 · 미확정).
+   1280 이상은 옆 칸(400)이 붙어 목록 칸이 약 560px — 표를 칸 폭 고정(table-layout fixed)으로 상자 안에 넣고, 이름 · 파트는 「…」(title 에 전체) */
+.stgbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 12px}
+.stgbar .stg{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-width:0;min-height:56px;box-sizing:border-box;margin:0;padding:8px 12px;
+  border:1px solid var(--ink-200);border-radius:var(--r);background:var(--surface);font:inherit;text-align:left;color:var(--ink-700);cursor:pointer}
+.stgbar .stg:hover{border-color:var(--ink-400)}
+.stgbar .stg[aria-pressed="true"]{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red);background:var(--red-50)}
+.stgbar .stg:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.stgbar .sl{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:16px;color:var(--ink-600)}
+.stgbar .sn{font-size:17px;line-height:22px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink-900)}
+.stgbar .stg.ok .sn{color:var(--ok)} .stgbar .stg.warn .sn{color:var(--warn)} .stgbar .stg.bad .sn{color:var(--red)} .stgbar .stg.dim .sn{color:var(--ink-500)}
+@media (max-width:600px){
+  /* 폰 — 다섯 칸에 「결재 완료」가 다 들어가게 좌우 여백을 줄이고 가운데로 */
+  .stgbar{gap:6px}
+  .stgbar .stg{align-items:center;text-align:center;padding:8px 4px}
+}
+@media (max-width:400px){.stgbar{gap:4px}}
+.stools{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin:0 0 12px}
+.stools .btn{flex:none}
+/* 도구 줄 단추(확인할 기록 · 모아 보내기 · 목록 CSV) — 보통 .btn(PC 40) · 900 이하 누름 높이 44(601~900 에서 38 이었다, 2026-12-04 Task 5) */
+@media screen and (max-width:900px){.stools .btn{min-height:44px;height:44px}}
+/* 폰 — 줄마다 왼쪽 여백 16 에서 시작해 오른쪽 여백까지 채운다(오른쪽 붙임으로 줄이 바뀌면 첫 줄 왼쪽 끝이 52 · 193, 둘째 줄 CSV 혼자 249 에서 시작했다) */
+@media screen and (max-width:600px){
+  .stools{justify-content:flex-start}
+  .stools .btn{flex:1 1 auto;justify-content:center}
+}
+/* 긴 팀 이름(현황 표 팀 묶음 줄) — 이름은 한 줄 「…」(title 에 전체). 721 이상은 한 줄(사업부 글이 먼저 줄고 사람 수 · 합계는 그대로),
+   720 이하는 지금처럼 합계가 둘째 줄(이름만 칸 폭에서 줄어든다) */
+.stable tr.ogrp b{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 팀 묶음 줄 글 왼쪽 끝 = 이름 칸 글 왼쪽 끝(표 모양 821 이상 — 칸 안쪽 여백 10 · 묶음 줄은 12 · 16 이라 2~6px 어긋났다) */
+@media screen and (min-width:821px){.stable tr.ogrp td{padding-left:10px !important;padding-right:10px !important}}
+@media (min-width:721px){
+  .stable tr.ogrp td>div{flex-wrap:nowrap;min-width:0}
+  .stable tr.ogrp .od{flex:0 100000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .stable tr.ogrp .on,.stable tr.ogrp .or{flex:none;white-space:nowrap}
+}
+/* 현황 사람 칸(2026-12-04 현황 A · 공용 오른쪽 칸 #pnPane 안만) — 섹션 제목 13/700 · 이름-값 줄(숫자 오른쪽) · 반려 상자(red-50) · 결재선(apprTrack 그대로) · 아래 단추 줄 */
+#pnPane .pnsec{margin:0 0 16px}
+#pnPane .pnsec:last-child{margin-bottom:0}
+#pnPane .pnsec > h3{margin:0 0 6px;font-size:13px;line-height:18px;font-weight:700;color:var(--ink-700)}
+#pnPane .pnsec p{margin:0}
+#pnPane .pnone,#pnPane .pnleft{font-size:14px;line-height:1.5;color:var(--ink-800);word-break:keep-all;overflow-wrap:anywhere}
+#pnPane .pnone{color:var(--ink-500)}
+#pnPane .pnmeta{margin-top:6px !important;font-size:12px;line-height:1.5;color:var(--ink-500)}
+#pnPane .aprog{margin-top:2px}
+#pnPane .pnrej{margin:0 0 16px;padding:10px 12px;border-radius:var(--r-sm);background:var(--red-50)}
+#pnPane .pnrh{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:13px;line-height:18px}
+#pnPane .pnrl{color:var(--red-700);font-weight:700}
+#pnPane .pnrw{min-width:0;color:var(--ink-800);font-weight:600}
+#pnPane .pnrt{margin-left:auto;color:var(--ink-500);font-variant-numeric:tabular-nums;white-space:nowrap}
+#pnPane .pnrc{margin-top:4px !important;font-size:14px;line-height:1.5;color:var(--ink-800);word-break:keep-all;overflow-wrap:anywhere}
+#pnPane .pnver{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px}
+#pnPane .pnvl{min-width:0;font-size:14px;line-height:20px}
+#pnPane .pnva{flex:none;display:inline-flex}
+#pnPane .pnver .vchip,#pnPane .pnver .btn{min-height:40px;height:auto}
+#pnPane .pnver .vchip{max-width:100%;text-align:left}
+#pnPane .pnvw{min-height:18px;font-size:12px;line-height:18px;color:var(--ink-500)}
+#pnPane .pnkv{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:12px;padding:5px 0;font-size:14px;line-height:20px;color:var(--ink-600)}
+#pnPane .pnkv > b{font-weight:600;color:var(--ink-900);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+#pnPane .pnkv.pnsum{margin-top:2px;padding-top:8px;border-top:1px solid var(--ink-100);color:var(--ink-800);font-weight:700}
+#pnPane .pnkv.pnsum > b{font-weight:700}
+#pnPane .pnkv.pnunk > b{color:var(--red-700)}
+#pnPane .pntrip{margin-top:6px !important;font-size:13px;line-height:18px;color:var(--ink-500)}
+#pnPane .pnf .btn{min-height:40px}
+#pnPane .pnf .pnfail{flex:none;margin:0 auto 0 0}   /* 「못 보냄」 — 아래 줄 왼쪽 끝(단추들은 오른쪽 그대로) */
+#pnPane .pnmore{display:none}
+#pnPane .pnmore details.kmenu > summary{min-width:40px;min-height:40px;height:auto}
+@media (max-width:900px){
+  #pnPane .pnver{min-height:44px}
+  #pnPane .pnver .vchip,#pnPane .pnver .btn,#pnPane .pnf .btn{min-height:44px}
+  #pnPane .pnmore details.kmenu > summary{min-width:44px;min-height:44px}
+}
+/* 폰 — 알림 보내기 · 운행 기록은 반씩, 인쇄는 ⋯(더 보기) 메뉴 안 */
+@media (max-width:600px){
+  #pnPane footer.pnf .btn{flex:1 1 0;min-width:0;justify-content:center}
+  #pnPane footer.pnf .pnprt{display:none}
+  #pnPane .pnmore{display:inline-flex;flex:none}
+  #pnPane .pnmore .kitem{min-height:44px}
+}
 .stable .skm{font-size:12px;margin-top:1px;white-space:nowrap}
-.stable .skm.skt{font-size:12px;letter-spacing:-.02em}
-@media (min-width:601px){.stable th.bz,.stable td.bz{padding-left:6px;padding-right:8px}}   /* 「(전체 N건)」 — 1280 에서 표가 칸을 넘지 않게(2026-10-20) */
-/* 2026-10-19 사용성 2차 #9: 단추는 한 줄 고정 자리 두 칸(검증 · 인쇄), 결과 보기는 검증 칸 딱지(.vchip) */
-.stable td.sact{white-space:nowrap;padding-left:4px}
-.stable .sacts{display:inline-grid;grid-template-columns:84px 54px;gap:4px;justify-content:end;vertical-align:middle}
-.stable .sslot{display:flex;justify-content:stretch}
-.stable .sslot .btn{width:100%;justify-content:center;padding:0 6px;gap:5px}
-.stable .vchip{white-space:nowrap;text-align:left;padding:3px 8px}
-.stable .vchip .vsumc{flex-wrap:nowrap;gap:5px}
+.stable .snb{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:var(--ink-900)}
+.stable .snu{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--ink-500)}
+.stable .vchip{white-space:nowrap;text-align:left;padding:3px 8px;max-width:100%}
+.stable .vchip .vsumc{flex-wrap:wrap;gap:2px 5px}
+@media screen and (min-width:821px){
+  .scroll table.stable{min-width:0;table-layout:fixed}
+  .stable th,.stable td{box-sizing:border-box;padding-left:10px;padding-right:10px}
+  .stable tbody td{overflow:hidden}
+  .stable th.sst{width:84px} .stable th.sv{width:132px} .stable th.bz{width:76px} .stable th.stot{width:96px} .stable th.sunk{width:60px}
+  .stable td.sv .vchip{border-radius:12px}   /* 딱지 셋(불일치 · 확인 · 참고)이면 칸 안에서 두 줄 — 둥근 알약이 덩어리가 되지 않게 */
+}
 /* 「⋯」 메뉴(권한 관리 등, 2026-10-19 사용성 2차 #14) */
 details.kmenu{display:inline-block;position:relative;vertical-align:middle}
 details.kmenu>summary{list-style:none;min-width:36px;justify-content:center;font-size:17px;letter-spacing:.05em;padding:0 10px}
@@ -2191,7 +2269,7 @@ body{font-size:15px;line-height:1.6;letter-spacing:-.01em;color:var(--ink-700);
 .btn.sm{height:32px;font-size:13px}
 /* 작은 단추와 한 줄에 서는 딱지 단추(검증 결과 · 출력 기록)도 같은 높이(2026-10-25 다듬기 5단계 — 결재함 카드 줄에서 「미출력」만 26px 이었다) */
 .prb,.vchip{min-height:32px}
-.stable .vchip{min-height:0}   /* 현황 표 검증 칸 딱지는 단추와 한 줄에 서지 않는다 — 예전 크기(폰 카드 높이 170px 안, r14ui) */
+.stable .vchip{min-height:0}   /* 현황 표 검증 칸 딱지 — 예전 크기(폰 카드 높이 안, r14ui) */
 .field{height:38px} .field select,.field input{font-size:14px}
 .seg button{font-size:14px;padding:7px 13px}
 .seg button .c{font-size:12px;color:var(--ink-500)}
@@ -2553,8 +2631,7 @@ tr.justrow > td{animation:justtd 1.5s ease-out}
   .scroll table.mc td.m1,.scroll table.mc td.m1:first-child{order:1;font-size:14px;color:var(--ink-900)}
   .scroll table.mc td.mr,.scroll table.mc td.mr:first-child{order:2;margin-left:auto;font-size:14px;font-weight:600;color:var(--ink-900);text-align:right}
   .scroll table.mc td.m2,.scroll table.mc td.m2:first-child{order:6;flex:1 1 0;overflow:hidden;text-overflow:ellipsis}
-  /* 관리 현황(stable) 둘째 줄의 검증 딱지는 제 폭 그대로 — 「업무 운행 N건 · X km (전체 M건)」이 길어 딱지가 32px 로 잘려 「• 확」만 보였다(2026-10-20 AU6).
-     남는 칸(업무 운행·미확정)은 다음 줄로 내려간다(flex-wrap). */
+  /* 관리 현황(stable) 둘째 줄 칸은 제 폭 그대로 — 검증 딱지가 32px 로 잘려 「• 확」만 보였다(2026-10-20 AU6) */
   .scroll table.mc.stable td.m2,.scroll table.mc.stable td.m2:first-child{flex:0 0 auto;overflow:visible}
   .scroll table.mc td.mx,.scroll table.mc td.mx:first-child{display:none !important}
   .scroll table.mc td.mact,.scroll table.mc td.mact:first-child{order:9;flex:1 1 100%;display:flex !important;justify-content:flex-end;padding-top:4px !important}
@@ -2571,7 +2648,6 @@ tr.justrow > td{animation:justtd 1.5s ease-out}
   table.mc tfoot tr{justify-content:space-between;background:var(--sunken)}
   table.mc tfoot td{display:none !important}
   table.mc tfoot td:first-child,table.mc tfoot td.total{display:block !important;font-weight:600;color:var(--ink-900)}
-  table.mc .stable td.sact,table.stable.mc td.sact{white-space:nowrap}
   /* 2026-10-20 폰 마무리 — 영수증 「내역」(evtab)·하이패스(hptab)도 두 줄 카드. 고르기 칸은 첫 칸 안, 「모두 고르기」는 표 위 한 줄 */
   .mselallm.evtab,.mselallm.hptab{display:block}
   table.mc thead th .mselhit{display:none}
@@ -2998,7 +3074,6 @@ table.ctrip td.cday .dim{margin-left:1px}
 .btn.ai-busy .ai-who{color:var(--e)}
 .btn.ai-busy .gl{position:relative;z-index:1}
 .btn.ai-busy.ai-short .ai-rest{display:none}   /* 단추보다 글이 길면(좁은 단계 카드 901~975 등) 「✦ Claude」만 — 전체 글은 aria-label(aiBusyFit) */
-.stable .sslot .btn.ai-busy .ai-sp.sm{width:16px}     /* 관리 현황 표 고정 자리(84px) — 마크 + 이름이 칸 안에 */
 /* AI 검증 판(.aimo)에 엔진이 정해지면 — 머리 = 상태 줄(마크 · 「Claude가 … 있어요」 · 진행 글) + 오른쪽 지난 초·셈, 막대·사진 빛·흐름 점·줄 빛은 엔진 색 */
 .aimo-top{display:grid;grid-template-columns:36px minmax(0,1fr) auto;column-gap:10px;row-gap:0;align-items:baseline}
 .aimo-top > .ai-sp{grid-column:1;grid-row:1 / span 2;align-self:center}
@@ -3234,18 +3309,6 @@ table.mday td.mact .mlinkb{margin-top:0}
 .d2more{display:inline-flex;align-items:center;gap:4px;margin-top:10px;min-height:40px;padding:0 2px;border:0;background:none;
   color:var(--red);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
 .d2more:hover{color:var(--red-700)}
-/* 팀별 결재 완료 — 두 칸 배치(오른쪽 360px)는 시안 칸 폭(인원 44 · 완료 44 · 완료율 96), 쌓이면 완료율 막대를 넓게 */
-.d2tbl.d2team thead th,.d2tbl.d2team tbody td,.d2tbl.d2team tfoot td{padding-left:10px;padding-right:10px}
-.d2team th:nth-child(2),.d2team th:nth-child(3){width:42px} .d2team th:nth-child(4){width:96px}
-.d2tbl.d2team tbody td:first-child{font-size:14px}      /* 「수도권버스지원팀」이 360px 칸 안 한 줄에 들어가게 */
-@media screen and (max-width:1399px){.d2team th:nth-child(2),.d2team th:nth-child(3){width:64px} .d2team th:nth-child(4){width:40%}}
-.d2team tbody td{height:52px}
-.d2team .plink{background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;min-height:32px;word-break:keep-all;overflow-wrap:anywhere}
-.d2team .plink:hover,.d2team .plink:focus-visible{text-decoration:underline}
-.d2pc{display:inline-flex;align-items:center;justify-content:flex-end;gap:8px;width:100%}
-.d2pbar{flex:1 1 auto;min-width:24px;max-width:240px;height:6px;border-radius:3px;background:var(--ink-100);overflow:hidden}
-.d2pbar i{display:block;height:100%;background:var(--ok)}
-.d2pn{min-width:36px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
 /* 팀즈 알림 확인 창 — 받는 사람 · 보낼 글 그대로 */
 .d2rmh{margin:16px 0 8px;font-size:14px;font-weight:700;color:var(--ink-900)}
 .d2rmh .dim{font-size:13px;font-weight:400}
@@ -3428,10 +3491,9 @@ table.mday td.mact .mlinkb{margin-top:0}
   .d2fol td.d2left{grid-area:left} .d2fol td.d2go{grid-area:go;justify-self:end}
   .d2tbl.d2fol tbody td.d2last{grid-area:last;align-self:center;text-align:left;font-size:13px;color:var(--ink-600)}
   .d2fol td.d2last::before{content:attr(data-l) " "}
-  .d2team th:nth-child(2),.d2team th:nth-child(3){width:44px} .d2team th:nth-child(4){width:96px}
   .d2go .btn{min-height:44px;height:44px;padding:0 16px}
   .d2sent{height:44px}
-  .d2more,.d2team .plink{min-height:44px}
+  .d2more{min-height:44px}
   .d2rmlist summary{min-height:44px}
 }
 </style>
@@ -3643,24 +3705,22 @@ atec-cmt .cmt-chip.adj,.cmt-men.adj{margin-left:.2em}   /* 앞 칩에 바로 붙
   .bar > .btn{font-size:14px}
 }
 @media screen and (max-width:820px){
-  /* 현황 직원 카드(표 → 카드는 820 이하) — 둘째 줄 「소속 · 검증 딱지」, 셋째 줄 「업무 운행 N건 · X km (전체 M건) · 미확정」을 늘 왼쪽 끝에서.
-     예전엔 딱지·소속 폭이 사람마다 달라 뒤따르는 숫자 자리가 카드마다 달랐다 */
-  .scroll table.mc.stable td.orgc,.scroll table.mc.stable td.orgc:first-child{order:6}
-  .scroll table.mc.stable tbody tr:not(.ogrp)::before{content:"";order:7;flex-basis:100%;height:0}
-  .scroll table.mc.stable td.bz,.scroll table.mc.stable td.unk{order:8}
+  /* 현황 A 직원 카드(표 → 카드는 820 이하, 2026-12-04) — 첫 줄 이름(+ 파트 작게, 「…」) · 합계 오른쪽 / 둘째 줄 상태 점 · 업무 n건 km · 미확정 · 검증 딱지.
+     둘째 줄은 늘 상태 칸부터 왼쪽 끝에서 시작한다 */
+  .scroll table.mc.stable td.snm,.scroll table.mc.stable td.snm:first-child{flex:1 1 0;min-width:0;display:flex !important;align-items:baseline;gap:6px;overflow:hidden}
+  .scroll table.mc.stable .snb{flex:0 1 auto}
+  .scroll table.mc.stable td.snm > .pnopen{flex:0 1 auto;width:auto;min-width:0}   /* 이름 단추(pnopen)가 폭 100%로 줄을 다 먹어 파트 글(.snu)이 0폭이 되던 것 — 이름 글만큼만 */
+  .scroll table.mc.stable .snu{flex:0 100000 auto}
+  .scroll table.mc.stable td.mr{flex:none}
+  .scroll table.mc.stable td.sst{order:6}
+  .scroll table.mc.stable td.bz{order:7}
+  .scroll table.mc.stable td.unk{order:8}
+  .scroll table.mc.stable td.sv{order:9}
+  .scroll table.mc.stable td.sv .vsumc .st.dim:not(:only-child){display:none}   /* 카드 둘째 줄 한 줄에 — 참고 수는 빼고(불일치 · 확인만), 다 보려면 딱지를 누른다 */
 }
 @media screen and (min-width:601px){
   /* 남은 일 단추 — 글자 13.5 → 14px 로 「하이패스 PDF」 단추가 129px 이 되어 둘째 단추 폭(128)이 줄마다 달라졌다. 좌우 여백 14 → 12 */
   .ctb .btn{padding:0 12px}
-}
-@media screen and (min-width:821px) and (max-width:1280px){
-  /* 현황 표 — 「(전체 N건)」을 11 → 12px 로 올리자 1280 에서 표가 상자보다 6px 넓어졌다. 금액 칸 좌우 여백만 12 → 10 */
-  .stable th.n:not(.bz),.stable td.n:not(.bz):not(.sact){padding-left:10px;padding-right:10px}
-}
-@media screen and (max-width:400px){
-  /* 팀별 결재 완료 — 360 폭에서 긴 팀 이름이 「…지원 / 팀」으로 끊겼다. 완료율 칸은 막대 없이 숫자만 두고 팀 이름 칸을 넓힌다 */
-  .d2team th:nth-child(4){width:64px}
-  .d2team .d2pbar{display:none}
 }
 </style>
 <style id="tabcss">
@@ -3708,9 +3768,6 @@ atec-cmt .cmt-chip.adj,.cmt-men.adj{margin-left:.2em}   /* 앞 칩에 바로 붙
   table.xtab tbody tr:not(.xsec):not(.xsub):not(.xgrp) td.xact{grid-column:2;grid-row:2 / span 4;align-self:end}
 }
 @media screen and (min-width:601px) and (max-width:820px){
-  /* R6-12 팀별 결재 완료 — 팀 칸만 500px 이고 인원·완료·완료율이 오른쪽 190px 에 몰려 막대가 30px → PC(≤1399)와 같은 폭 */
-  .d2team th:nth-child(2),.d2team th:nth-child(3){width:64px}
-  .d2team th:nth-child(4){width:40%}
   /* R6-09 영수증 등 목록 카드 — 「사진」「삭제」 단추가 셋째 줄에 혼자(줄마다 120px 넘게) → 둘째 줄 오른쪽 끝(넘치면 그때만 다음 줄) */
   .scroll table.mc td.mact,.scroll table.mc td.mact:first-child{flex:0 0 auto;margin-left:auto;padding-top:0 !important}
 }
@@ -4240,39 +4297,39 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=42d63d5d67"></script>
-<script src="base-merge.js?v=42d63d5d67"></script>
+<script src="cycle-rules.js?v=dcc3a76057"></script>
+<script src="base-merge.js?v=dcc3a76057"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=42d63d5d67"></script>
+<script src="filer.js?v=dcc3a76057"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03 — window.LoginMail, 순수 계산 · 가린 메일 · 메일 꼴). 없어도 화면은 돈다(서버 검사만) -->
-<script src="login-mail.js?v=42d63d5d67"></script>
-<script src="appr-boxes.js?v=42d63d5d67"></script>
-<script src="hipass.js?v=42d63d5d67"></script>
-<script src="xlsx.js?v=42d63d5d67"></script>
-<script src="money-rule.js?v=42d63d5d67"></script>
+<script src="login-mail.js?v=dcc3a76057"></script>
+<script src="appr-boxes.js?v=dcc3a76057"></script>
+<script src="hipass.js?v=dcc3a76057"></script>
+<script src="xlsx.js?v=dcc3a76057"></script>
+<script src="money-rule.js?v=dcc3a76057"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=42d63d5d67"></script>
+<script src="toll-suggest.js?v=dcc3a76057"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=42d63d5d67"></script>
-<script src="drv-verify.js?v=42d63d5d67"></script>
-<script src="drv-prints.js?v=42d63d5d67"></script>
-<script src="drv-org.js?v=42d63d5d67"></script>
-<script src="drv-expense.js?v=42d63d5d67"></script>
+<script src="sheetpdf.js?v=dcc3a76057"></script>
+<script src="drv-verify.js?v=dcc3a76057"></script>
+<script src="drv-prints.js?v=dcc3a76057"></script>
+<script src="drv-org.js?v=dcc3a76057"></script>
+<script src="drv-expense.js?v=dcc3a76057"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=42d63d5d67"></script>
-<script src="card-erp.js?v=42d63d5d67"></script>
-<script src="card-sheet.js?v=42d63d5d67"></script>
-<script src="drv-card.js?v=42d63d5d67"></script>
+<script src="card-rules.js?v=dcc3a76057"></script>
+<script src="card-erp.js?v=dcc3a76057"></script>
+<script src="card-sheet.js?v=dcc3a76057"></script>
+<script src="drv-card.js?v=dcc3a76057"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=42d63d5d67"></script>
+<script src="drv-cycles.js?v=dcc3a76057"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=42d63d5d67"></script>
+<script src="live.js?v=dcc3a76057"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=42d63d5d67"></script>
+<script src="comments.js?v=dcc3a76057"></script>
 <!-- 의견 칸 칩 칸 <atec-cmt>(2026-12-01 의견 멘션 칩 — window.AtecCmtBox). 문서 capture 듣기를 본체보다 먼저 단다. 없거나 쓸 수 없으면 의견 칸이 지금 칸으로 돈다 -->
-<script src="cmt-box.js?v=42d63d5d67"></script>
+<script src="cmt-box.js?v=dcc3a76057"></script>
 <!-- 결재 완료 문서 각각 받기 실행기(2026-12-03 시안 B — window.FinDl, 순수 차례 실행기). 없으면 「PDF 받기」가 새로고침 안내만 한다 -->
-<script src="fin-dl.js?v=42d63d5d67"></script>
-<script src="driving-app.js?v=42d63d5d67"></script>
+<script src="fin-dl.js?v=dcc3a76057"></script>
+<script src="driving-app.js?v=dcc3a76057"></script>
 </body>
 </html>
