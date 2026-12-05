@@ -14149,6 +14149,72 @@
       '<div class="tact">' + (r.acts || '') + '</div>' +
       '<span class="tmore">' + (menu.length ? kmenu(r.menuLabel || (r.name + ' 님 문서'), menu) : '') + '</span></div>';
   }
+  /* ── 합계 엑셀(2026-12-04 docs/superpowers/specs/2026-12-04-fin-sum-xlsx-design.md — 세 화면 공통 조각, 예전 「금액 요약표(CSV)」 자리) ──
+     모듈(drv-verify · drv-expense · drv-card)은 사람 줄만 만든다. 단추 모양 · 받는 동안 표시 · 줄 차례 · 합계 줄 · 파일 이름 · 알림은 여기서 같게.
+     btn(attr, busy) — 도구 줄 단추(받는 동안 aria-busy · 「만드는 중…」 · .fbswap 이 긴 글 폭을 잡아 둬 단추 폭 그대로) · Xlsx.table 이 없으면 ''
+     paint(attr, busy) — 다시 그리지 않고 그 자리에서 단추만 바꾼다(초점 · 스크롤 그대로)
+     order(items) — 화면 카드(finBoard)와 같은 차례: 결재 상태(st) → 이름(name) → 팀 묶음(파트·센터 — x 로 자리) · 돌려주는 것은 items 를 그 차례로
+     head(p, name, per, st) — 줄 앞 여섯 칸 [사업부, 팀, 파트/센터, 이름, 기간, 상태]
+     total(rows, n, sum, d1) — 맨 아래 「합계」 줄(n 칸 · sum = 더할 칸 번호 목록(금액 · 업무 km · 건수 · 식비 초과만)만 위 줄 합 — 줄이 없으면 0 ·
+       목록 밖 칸(글 · 아이디 · 결재 완료 일시 · 결재 번호)은 비움 · d1 칸은 소수 첫째 자리)
+     name(a) — 문서 줄의 이름 칸: 법인차 문서면 「제출자 이름 (법인차 계정 이름)」(그 사람 자기 줄과 가르게), 아니면 계정 이름
+     when(a) — 결재 완료 일시 「YYYY-MM-DD HH:MM」(예전 CSV 와 같은 꼴) · 결재 완료가 아니면 ''
+     dec(key) — 그 기간이 합산 켠 해의 12월분 2차인가(감가상각비를 1월분에 더해 0 으로 내는 기간 — 운행일지 안내 줄)
+     save(o) — o = { title: '운행일지'|'개인경비'|'법인카드', key, sheet, cols, rows, total, note, warn } → 파일 「<title>_합계_<key>[_<보는 범위>].xlsx」 + 알림(warn 이 있으면 뒤에 이어 경고) */
+  var FSUM_T = ['합계 엑셀', '만드는 중…'], FSUM_RK = { ok: 0, going: 1, rej: 2, wd: 3, pre: 4 };
+  function fsumBtn(attr, busy) {
+    if (!window.Xlsx || !window.Xlsx.table) return '';
+    return '<button type="button" class="btn sm" data-' + attr + (busy ? ' aria-busy="true" aria-disabled="true"' : '') + '>' + ic('dl', 13) +
+      '<span class="fbswap" data-t="' + FSUM_T[busy ? 0 : 1] + '">' + FSUM_T[busy ? 1 : 0] + '</span></button>';
+  }
+  function fsumPaint(attr, busy) {
+    var b = document.querySelector('#inner [data-' + attr + ']'), s = b && b.querySelector('.fbswap');
+    if (!b || !s) return;
+    if (busy) { b.setAttribute('aria-busy', 'true'); b.setAttribute('aria-disabled', 'true'); } else { b.removeAttribute('aria-busy'); b.removeAttribute('aria-disabled'); }
+    s.textContent = FSUM_T[busy ? 1 : 0]; s.setAttribute('data-t', FSUM_T[busy ? 0 : 1]);
+  }
+  function fsumOrder(items) {
+    var ordered = items.map(function (it, i) { return { it: it, i: i }; }).sort(function (x, y) {
+      return (FSUM_RK[x.it.st] || 0) - (FSUM_RK[y.it.st] || 0) || String(x.it.name).localeCompare(String(y.it.name), 'ko') || x.i - y.i;
+    }).map(function (x) { return x.it; });
+    var flat = [];
+    orgGroups(ordered, function (it) { return it.x; }, true).forEach(function (g) { flat = flat.concat(g.list); });
+    return flat;
+  }
+  function fsumHead(p, name, per, st) { p = p || {}; return [p.div || '', p.team || '', p.unit || '', name || '', per || '', st || '']; }
+  function fsumTotal(rows, n, sum, d1) {
+    var out = ['합계'];
+    for (var i = 1; i < n; i++) {
+      // 더할 칸 목록에 든 칸만 — 아이디 · 결재 번호처럼 숫자로 읽히는 글 칸을 더하지 않게(목록 밖은 비움)
+      if (!sum || sum.indexOf(i) < 0) { out.push(''); continue; }
+      var s = rows.reduce(function (t, r) { return t + (typeof r[i] === 'number' && isFinite(r[i]) ? r[i] : 0); }, 0);
+      out.push(d1 && d1.indexOf(i) >= 0 ? Math.round(s * 10) / 10 : Math.round(s));
+    }
+    return out;
+  }
+  function fsumName(a) {
+    var f = window.Filer && a ? window.Filer.of(a) : null;
+    if (!f) return nameOf(a ? a.username : undefined);
+    var car = f.car || String(nameOf(a.username) || '').trim();
+    return car ? f.name + ' (' + car + ')' : f.name;
+  }
+  function fsumWhen(a) {
+    var ms = a && a.status === 'approved' ? Date.parse(a.closed_at || '') : NaN;
+    return isFinite(ms) ? ymd(ms) + ' ' + hm(ms) : '';
+  }
+  function fsumDec(key) { var c = parseCyc(key); return !!c && liveRoleOf(CR, c) === 'dec'; }
+  function fsumSave(o) {
+    var scopeName = String(orgScopeName() || ''), scope = scopeName.replace(/[\\/:*?"<>|\s]+/g, '');
+    // 인쇄할 때 쪽 위 글 — 왼쪽 「운행일지 합계 · 2026년 9월분 · 08.21~09.20」(기간 칸 첫 값, 없으면 기간 키) · 오른쪽 「보는 범위 · 받은 날 YYYY-MM-DD HH:MM」
+    var pi = (o.cols || []).map(function (c) { return c.t; }).indexOf('기간'), per = pi >= 0 && o.rows.length ? o.rows[0][pi] : '', now = Date.now();
+    var bytes = window.Xlsx.table({ sheet: o.sheet, cols: o.cols, rows: o.rows, total: o.total, note: o.note, fix: 4,
+      title: o.title + ' 합계 · ' + (per || o.key), sub: (scopeName ? scopeName + ' · ' : '') + '받은 날 ' + ymd(now) + ' ' + hm(now) });
+    // 모듈 · 시험이 보는 C.saveBlob 으로(시험은 그것을 가로채 받은 파일을 읽는다)
+    (IB_C && IB_C.saveBlob ? IB_C.saveBlob : saveBlob)(bytes, o.title + '_합계_' + o.key + (scope ? '_' + scope : '') + '.xlsx');
+    // 줄 = 사람이 아니라 줄(법인차 문서는 그 사람 자기 줄과 따로 한 줄)
+    var msg = n0(o.rows.length) + '줄의 합계 엑셀을 받아요.';
+    if (o.warn) toastOk(msg, o.warn); else toast(msg);
+  }
   /** 팀 카드 화면. m = { rows, unit('명'|'건'), csv(HTML 단추), allId(옛 전체 선택 id), empty(줄이 하나도 없을 때 HTML) } */
   function finBoard(kind, m) {
     var d = FINK[kind] || {}, U = m.unit || d.unit || '명', sel = d.sel ? d.sel() || {} : {}, open = fbOpen(kind);
@@ -20071,12 +20137,46 @@ window.EduGuard = {
         name: 'ATEC Driving 운행일지_' + safe + '_' + ymd(r.lo) + '_' + ymd(r.hi - 1) + '.xlsx',
         bytes: window.Xlsx.build(data),
         // 이 장의 총계(엑셀 수식과 같은 식) — 받는 쪽이 장별 합을 집계 금액과 견준다.
-        sum: window.SheetPdf ? window.SheetPdf.sheetTotals(data).t.all : null
+        sum: window.SheetPdf ? window.SheetPdf.sheetTotals(data).t.all : null,
+        // 합계 엑셀(2026-12-04) — 이 장의 차 번호 · G9 기본지급액 값(Xlsx.g9 — G9 수식과 같은 셈). 파일 내용은 그대로
+        plate: plate, base: window.Xlsx.g9 ? window.Xlsx.g9(data) : null
       };
     };
     // 연말 기본지급액(2026-11-30) — 넘긴 km 표시(1월분)의 차 중 시트가 없는 차는 빈 줄 목록으로 한 장씩 더한다(PDF pdfDocFor 와 같은 차례)
     return g.plates.map(function (plate, i) { return file(plate, g.by[plate], pick[i]); })
       .concat(carryPlates(docBm(mine), g.plates).map(function (plate) { return file(plate, [], {}); }));
+  }
+  /**
+   * 합계 엑셀(2026-12-04 fin-sum-xlsx) — 그 사람 문서 엑셀(xlsxFiles)의 시트마다 G9 기본지급액 합 · 차 번호(시트 차례, 빈 번호 뺌).
+   * 문서와 같은 길이다: 고정본이면 부르는 쪽이 withFrozen 안에서 부른다(연말 합산 표시 · 넘긴 차 시트까지 그대로). 문서처럼 일반업무만 담는다.
+   * 결재 건 a 는 xlsxFiles 와 같다(안 넘기면 그 사람 · 이 기간 결재 건). 엑셀 도구를 못 실었으면 null.
+   */
+  function docSum(who, a) {
+    if (!window.Xlsx || !window.Xlsx.g9) return null;
+    var keep = PRINT_PURPOSES;
+    try {
+      PRINT_PURPOSES = [BUSINESS];
+      var fs = xlsxFiles(who, a);
+      return {
+        base: fs.reduce(function (s, f) { return s + (Number(f.base) || 0); }, 0),
+        plates: fs.map(function (f) { return String(f.plate == null ? '' : f.plate); }).filter(function (p, i, l) { return p && l.indexOf(p) === i; })
+      };
+    } finally { PRINT_PURPOSES = keep; }
+  }
+  /**
+   * 합계 엑셀 — 한 사람(u)의 지금 금액. 현황 표(perPersonTotals → totals)와 같은 셈 + 지금 자료로 만든 문서 엑셀의 기본지급액 · 차 번호(docSum).
+   * 보는 범위로 좁힌 TRIPS · EVID 대신 그 사람 것 전부(ALL_*)로 센다 — 범위 안 사람은 현황 표와 같은 값이고, 법인차 문서처럼 계정 자리가 범위 밖이어도 비지 않는다.
+   * 상신 전 1월분이면 부르는 쪽이 먼저 loadLiveCarry(u) 를 기다린다(문서 엑셀과 같게).
+   */
+  function sumLive(u, a) {
+    var keep = { T: TRIPS, E: EVID };
+    try {
+      TRIPS = ALL_TRIPS.filter(function (t) { return t.username === u; });
+      EVID = ALL_EVID.filter(function (e) { return e.username === u; });
+      var x = totals(TRIPS, { who: u });
+      x.doc = docSum(u, a == null ? null : a);
+      return x;
+    } finally { TRIPS = keep.T; EVID = keep.E; }
   }
   /**
    * 고정본(상신 시점에 서버가 굳힌 자료)으로 전역을 잠깐 바꿔 놓고 fn 을 돌린다.
@@ -20293,6 +20393,8 @@ window.EduGuard = {
       pdfDocFor: pdfDocFor, pdfPrep: pdfPrep, fillSigns: fillSigns, openEdit: openEdit, photoUrl: photoUrl, evLocked: evLocked, xlsxFiles: xlsxFiles, withFrozen: withFrozen, saveBlob: saveBlob,
       // 연말 기본지급액(2026-11-30) — 상신 전 문서(pdfDocFor · xlsxFiles 를 지금 자료로)를 만들기 전에 기다린다: 합산 켠 해의 1월분이면 2차에서 넘긴 km 를 센다(늘 이루어지는 약속)
       loadLiveCarry: loadLiveCarry,
+      // 합계 엑셀(2026-12-04, 읽기만) — 문서 엑셀의 기본지급액 합 · 차 번호(docSum — 고정본이면 withFrozen 안에서) · 한 사람 지금 금액(sumLive — 현황 표와 같은 셈 + docSum)
+      docSum: docSum, sumLive: sumLive,
       // 기다린 뒤에도 넘긴 km 를 못 셌으면(2차 고정본을 못 받음) 다시 시도 안내 글, 아니면 ''(최종 검토 F10 — drv-verify pdfLiveNow 가 「담을 것이 없다」 대신 띄운다)
       carryMissText: function (u) { return carryMiss(u) ? CARRY_RETRY : ''; },
       // pdf.js 불러오기 — 결재 문서 PDF 가 하이패스 영수증 원본(「영수증 출력」 화면을 인쇄한 PDF)의 영수증을 읽을 때(drv-verify parseHipass, 2026-10-23)
@@ -20375,7 +20477,9 @@ window.EduGuard = {
       fin: { reg: finReg, row: finRow, box: finBox, all: finAllAttr, grp: finGrp, bar: finBar, none: finNone,
         match: finMatch, order: finOrder, fileTag: finFileTag, sync: finSync,
         // 시안 B 팀 카드 · 각각 받기(2026-12-03) — 있으면 모듈이 새 화면을, 없으면(앞 판 본체 캐시) 예전 표를 그린다
-        board: finBoard, printed: finPrinted },
+        board: finBoard, printed: finPrinted,
+        // 합계 엑셀(2026-12-04) — 단추 · 줄 차례 · 앞 여섯 칸 · 합계 줄 · 받기(세 화면 공통)
+        sum: { btn: fsumBtn, paint: fsumPaint, order: fsumOrder, head: fsumHead, total: fsumTotal, name: fsumName, when: fsumWhen, dec: fsumDec, save: fsumSave } },
       keepDrop: keepDrop
     };
     IB_C = C;          // 결재함 A안 — 출력 기록 모듈(C.prints)을 그릴 때 늦게 읽는다(ibPrint)

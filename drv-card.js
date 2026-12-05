@@ -2576,12 +2576,6 @@
   function byNameDoc(x, y) { return ownLabel(x).localeCompare(ownLabel(y), 'ko') || docCmp(x, y); }
   /** 팀 머리 줄의 「N명」 — 줄이 문서인 표는 「N건」(팀즈·결재 완료 표, 2026-11-03). orgGroupRow 가 그린 것을 바꾼다. */
   function grpCount(html, n, unit) { return html.replace(/<span class="on">[^<]*<\/span>/, '<span class="on">' + n0(n) + unit + '</span>'); }
-  /** CSV 「카드」 칸 — 「끝 1234 · 추가 1」 · 「여러 카드」 · 「번호 없음」(카드번호 전체는 넣지 않는다). */
-  function csvCard(a) {
-    if (multiDoc(a)) return '여러 카드';
-    var t = cTail(a.card_no);
-    return (t ? '끝 ' + t : '번호 없음') + (seqOf(a) >= 2 ? ' · 추가 ' + (seqOf(a) - 1) : '');
-  }
   /* ── 법인카드 결재 완료 문서 — 시안 B 팀 카드(2026-12-03 관리자 선택, 운행일지 · 개인경비와 같은 모양) ──
      줄 = 문서(한 사람이 카드마다 여러 줄 — 2026-11-03 추가 상신) · 이름 아래 꼬리 「카드 끝 1234 · 추가 1」 · 세는 말 「건」(상신 전은 사람 「명」).
      본체가 앞 판(C.fin.board 없음 — 배포 직후 캐시)이면 예전 화면(viewAdminFinalOld) 그대로. */
@@ -2653,8 +2647,9 @@
       rows.push({ id: 'u:' + x.u, x: x.u, st: m[2], name: C.nameOf(x.u), amt: null, cnt: '', stTxt: m[0], stCls: m[1], sub: esc(unitOf(C.orgPath(x.u))),
         prog2: x.left || '', st2: '' });
     });
+    // 합계 엑셀 — 이 화면 사람 모두(결재 상태 · 「출력 안 한 것만」 · 이름 찾기와 상관없이 보는 범위 안 모두)가 한 사람 한 줄. 사람이 없으면 단추도 없다
     h += C.fin.board('card', { rows: rows, unit: '건', allId: 'cFinAll', tool: done.length > 0,
-      csv: done.length ? '<button class="btn sm" data-cfincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' : '',
+      csv: rows.length || done.length ? finSumBtn() : '',
       empty: done.length && !shown.length
         ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
         : C.blank('아직 결재가 끝난 건이 없어요.', '결재가 끝나면 여기에 모여요.', 'stamp') });
@@ -2696,7 +2691,7 @@
       fact('반려', n0(nRej) + '<small>건</small>', '고쳐서 다시 상신해야 함', nRej > 0) +
       fact('상신 전', n0(pre.length) + '<small>명</small>', nWd ? '이번 기간 카드 내역이 있는데 상신 전(회수 ' + n0(nWd) + '명 포함)' : '이번 기간 카드 내역이 있는데 상신 전', pre.length > 0) + '</div></div>';
     var tools = done.length ? '<button class="btn sm' + (nSel ? ' pri' : '') + '" data-cfinpdf data-finbtn="card"' + (nSel && !FINJOB ? '' : ' disabled') + '>' + ic('dl', 13) + (nSel ? '고른 ' + n0(nSel) + '건 PDF 한 파일로' : 'PDF 한 파일로 묶기') + '</button>' +
-      '<button class="btn sm" data-cfincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' + (C.prints ? C.prints.onlyBtn('card') : '') : '';
+      finSumBtn() + (C.prints ? C.prints.onlyBtn('card') : '') : '';
     h += C.sect('결재 완료', n0(done.length) + '건', tools, done.length && !shown.length
       ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
       // 2026-10-23: 표 위 이름 찾기 · 팀 머리 줄 「이 팀 모두 고르기」 · 고르기는 다시 그리지 않음(C.fin) · 다시 그려도 안쪽 스크롤 그대로(data-keep)
@@ -2751,20 +2746,101 @@
     }
     return h;
   }
-  function finCsv() {
-    // 줄 = 문서(2026-11-03) — 「카드」 칸(「끝 1234 · 추가 1」, 카드번호 전체는 넣지 않는다)
-    var S = C.state(), done = cycAppr().filter(function (a) { return a.status === 'approved' && C.orgMatch(ownArg(a)); }).sort(byNameDoc);
-    var out = [['이름', '아이디', '소속', '카드', '결재 완료', '건수', '금액 합계', '결재 번호']], tn = 0, tc = 0;
-    done.forEach(function (a) {
-      // 이름 = 문서의 사람(법인차 문서는 제출자 이름) · 아이디 = 계정 그대로 · 소속 = 그 사람 자리(2026-12-01 설계 §7-10 · 7-17)
-      var s = a.snapshot || {}, op = ownPath(a);
-      tn += Number(s.n) || 0; tc += Number(s.cost) || 0;
-      out.push([ownName(a), a.username, [C.orgName(op), op.unit].filter(Boolean).join(' · '), csvCard(a), a.closed_at ? C.vx.whenText(a.closed_at) : '', Number(s.n) || 0, Number(s.cost) || 0, a.id]);
+  /* ── 합계 엑셀(2026-12-04 설계 docs/superpowers/specs/2026-12-04-fin-sum-xlsx-design.md — 예전 「금액 요약표(CSV)」 자리) ──
+     이 화면 사람(결재 완료 · 결재 중 문서의 사람 + 챙겨야 할 사람 followList — 보는 범위 안 모두)이 **한 사람 한 줄**(문서 · 카드가 여럿이어도 합친다):
+     사업부 · 팀 · 파트/센터 · 이름 · 기간 · 상태 · 카드 · 조식대 · 중식대 · 석식대 · 다과비 · 주유비 · 주차비 · 통신비 · 교통비 · 기타 · 총액
+     + 총액 뒤에 예전 CSV 칸 아이디 · 결재 완료 일시 · 건수 · 결재 번호(최종 검토 R1 — 문서 여럿이면 번호 · 일시를 「, 」로 잇는다 · 일시 = 결재 완료만 · 상신 전 몫은 번호 없음).
+     · 사람 = 일반 계정 문서는 계정 · 법인차 문서는 제출자(같은 제출자 · 같은 법인차 계정 문서끼리 합침 — 이름 「제출자 (법인차)」 · 소속 = 제출자 · 아이디 = 법인차 계정) ·
+       반려 · 회수 · 상신 전은 계정(화면과 같다)
+     · 금액 · 건수: 결재 완료 · 결재 중 문서 = 상신 때 굳힌 구분별 합 · 줄 수(snapshot.by_cat · n — 결재하는 숫자, 최종 검토 R3. 요약이 없으면 그 문서 줄 docOfLine) ·
+       반려 · 회수 · 상신 전 = 대상 줄(R.docTargets — 상신 화면 대상과 같은 묶음)
+     · 구분 → 열: 앞뒤 빈칸 뺀 글이 정해진 여덟 구분과 같을 때만 그 열, 나머지 · 빈칸은 기타 · 총액 = 아홉 칸 합
+     · 상태: 문서(대상) 하나면 「결재 완료」 꼴, 여럿이면 「결재 완료 1 · 결재 중 1」 꼴(결재 완료 · 결재 중 · 반려 · 회수 · 상신 전 차례 — 상신 전 = 아직 문서가 없는 카드)
+     · 카드: 끝 4자리만 「1111, 2222」(끝자리 차례 · 끝자리가 같은 다른 카드는 「1234 (1)」 — 관리 「카드」 칸과 같다). 카드번호 전체는 넣지 않는다.
+     자료가 이미 다 있어 바로 만든다(받는 동안 표시 없음). 단추 · 줄 차례 · 합계 줄 · 파일 이름 · 알림은 본체 C.fin.sum(세 화면 같게). */
+  var CS_LBL = { ok: '결재 완료', going: '결재 중', rej: '반려', wd: '회수', pre: '상신 전' }, CS_RK = ['ok', 'going', 'rej', 'wd', 'pre'];
+  var CS_LIST = ['조식대', '중식대', '석식대', '다과비', '주유비', '주차비', '통신비', '교통비'];
+  var CS_COLS = [{ t: '사업부' }, { t: '팀' }, { t: '파트/센터' }, { t: '이름' }, { t: '기간', a: 'c' }, { t: '상태', a: 'c' }, { t: '카드', a: 'c' }]
+    .concat(CS_LIST.concat(['기타']).map(function (t) { return { t: t, n: true }; }), [{ t: '총액', n: true },
+      { t: '아이디', a: 'c' }, { t: '결재 완료 일시', a: 'c' }, { t: '건수', n: true }, { t: '결재 번호', a: 'c' }]);
+  // 합계 줄에서 더하는 칸 — 아홉 구분 · 총액 · 건수(카드 · 아이디 · 일시 · 결재 번호는 비움)
+  var CS_SUM = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19];
+  /** 구분 글 → 금액 칸 번호(0~7 정해진 구분 · 8 기타). */
+  function csCol(c) { var k = CS_LIST.indexOf(str(c).trim()); return k < 0 ? 8 : k; }
+  /** 도구 줄 단추 — 앞 판 본체(C.fin.sum 없음)면 단추 없음. */
+  function finSumBtn() { return C.fin && C.fin.sum ? C.fin.sum.btn('cfinsum', false) : ''; }
+  /** 합계 엑셀의 사람 줄(머리 · 합계 줄 빼고) — 지금 보는 기간 · 보는 범위. 자료를 아직 못 받았으면 null. 숫자 칸은 숫자. */
+  function finSumRows() {
+    var S = C.state(), cyc = S.CYCKEY, all = adminRows();
+    if (!all || all.err) return null;
+    var per = cycName(cyc) + ' · ' + R.span(cyc), mine = {}, P = {}, list = [];
+    var r0 = function (v) { return Math.round(Number(v) || 0); };
+    all.forEach(function (it) { (mine[it.username] = mine[it.username] || []).push(it); });
+    var person = function (key, x, name, path, nm, u) {
+      if (!P[key]) { P[key] = { x: x, name: name, path: path, nm: nm, u: u, units: [], v: [0, 0, 0, 0, 0, 0, 0, 0, 0], keys: {}, n: 0, ids: [], whens: [] }; list.push(P[key]); }
+      return P[key];
+    };
+    var addLine = function (p, it) { p.v[csCol(it.category)] += r0(it.amount); p.keys[cKey(it.card_no)] = 1; p.n++; };
+    var addDoc = function (p, id, when) { if (id != null && p.ids.indexOf(String(id)) < 0) p.ids.push(String(id)); if (when) p.whens.push(when); };
+    // 결재 완료 · 결재 중 문서 — 문서의 사람(법인차 문서는 제출자) 자리
+    cycAppr().filter(function (a) { return (a.status === 'approved' || a.status === 'submitted') && C.orgMatch(ownArg(a)); }).sort(docCmp).forEach(function (a) {
+      var f = window.Filer ? window.Filer.of(a) : null;
+      // 이름 칸 — 법인차 문서는 「제출자 (법인차 계정 이름)」(그 사람 자기 줄과 가르게, 최종 검토 R2)
+      var p = f ? person('f:' + f.org_id + '|' + a.username, ownArg(a), ownLabel(a), ownPath(a), C.fin.sum.name(a), a.username)
+        : person('u:' + a.username, a.username, C.nameOf(a.username), C.orgPath(a.username), C.nameOf(a.username), a.username);
+      var lines = (mine[a.username] || []).filter(function (it) { return docOfLine(it) === a; }), sn = a.snapshot || {}, byc = sn.by_cat;
+      p.units.push(a.status === 'approved' ? 'ok' : 'going');
+      addDoc(p, a.id, C.fin.sum.when(a));
+      if (byc && typeof byc === 'object') { Object.keys(byc).forEach(function (c) { p.v[csCol(c)] += r0((byc[c] || {}).sum); }); p.n += sn.n != null ? r0(sn.n) : lines.length; }
+      else { lines.forEach(function (it) { p.v[csCol(it.category)] += r0(it.amount); }); p.n += lines.length; }
+      if (a.card_no != null) p.keys[cKey(a.card_no)] = 1; else lines.forEach(function (it) { p.keys[cKey(it.card_no)] = 1; });
     });
-    out.push(['합계', '', '', '', '', tn, tc, '']);
-    C.saveBlob(new TextEncoder().encode(csvText(out)), '법인카드_결재완료_금액요약_' + S.CYCKEY + scopeSuffix() + '.csv', 'text/csv;charset=utf-8');
-    C.toast('요약표를 다운로드해요(' + n0(done.length) + '건).');
+    // 챙겨야 할 사람(반려 · 회수 · 상신 전 줄 — 현황 「챙길 사람」과 같은 사람) — 계정 자리 · 대상마다 한 몫(죽은 문서 · 문서 없는 카드)
+    followList(all.filter(function (it) { return C.orgMatch(it.username); }), cyc).forEach(function (x) {
+      var u = x.u, p = person('u:' + u, u, C.nameOf(u), C.orgPath(u), C.nameOf(u), u), lines = mine[u] || [], ds = docsOf(u, cyc);
+      var tg = R.docTargets ? R.docTargets(lines, ds) : null;
+      // 대상이 없을 때 — 앞 판 card-rules.js(docTargets 없음)이거나, 챙길 사람인데 대상 묶음이 비었을 때(빈 죽은 문서뿐 등): 열린 줄을 한 몫으로 ·
+      //   번호는 그 상태의 가장 늦은 문서(반려 · 회수 — followOf 와 같은 차례)
+      if (!tg || !tg.length) {
+        var open = openOf(lines), want = x.st === 'rejected' ? ['rejected'] : x.st === 'withdrawn' ? ['withdrawn', 'draft'] : [];
+        var last = ds.filter(function (a) { return want.indexOf(a.status) >= 0; })
+          .sort(function (a, b) { return cmpS(b.closed_at || b.updated_at, a.closed_at || a.updated_at) || (Number(b.id) || 0) - (Number(a.id) || 0); })[0];
+        tg = [{ status: x.st === 'rejected' ? 'rejected' : x.st === 'withdrawn' ? 'withdrawn' : '', items: open, approval_id: last ? last.id : null }];
+      }
+      tg.forEach(function (t) {
+        p.units.push(t.status === 'rejected' ? 'rej' : t.status === 'withdrawn' || t.status === 'draft' ? 'wd' : 'pre');
+        addDoc(p, t.approval_id, '');
+        (t.items || []).forEach(function (it) { addLine(p, it); });
+      });
+    });
+    var items = list.map(function (p) {
+      var n = {}; p.units.forEach(function (k) { n[k] = (n[k] || 0) + 1; });
+      var ks = CS_RK.filter(function (k) { return n[k]; });
+      p.st = ks[0] || 'pre';
+      p.stText = p.units.length === 1 ? CS_LBL[p.units[0]] : ks.map(function (k) { return CS_LBL[k] + ' ' + n0(n[k]); }).join(' · ');
+      return p;
+    });
+    return C.fin.sum.order(items).map(function (p) {
+      var keys = Object.keys(p.keys).sort(function (a, b) { return cmpS(cTail(a), cTail(b)) || cmpS(a, b); }), dm = dupMap(keys);
+      var cards = keys.map(function (k) { return (cTail(k) || '번호 없음') + (dm[k] || ''); }).join(', ');
+      return C.fin.sum.head(p.path, p.nm, per, p.stText).concat([cards], p.v, [p.v.reduce(function (t, v) { return t + v; }, 0), p.u, p.whens.join(', '), p.n, p.ids.join(', ')]);
+    });
   }
+  /** 합계 엑셀 받기 — 한 파일(법인카드_합계_<기간>[_<보는 범위>].xlsx). */
+  function finSum() {
+    if (!C.fin || !C.fin.sum) return;
+    try {
+      var rows = finSumRows();
+      if (!rows) { C.toast('법인카드 내역을 아직 불러오는 중이에요. 잠시 후 다시 해 주세요.', true); return; }
+      C.fin.sum.save({ title: '법인카드', key: C.state().CYCKEY, sheet: '법인카드 합계', cols: CS_COLS, rows: rows, total: C.fin.sum.total(rows, CS_COLS.length, CS_SUM) });
+    } catch (e) {
+      console.warn('법인카드 합계 엑셀', e);
+      C.toast('합계 엑셀을 만들지 못했어요. 잠시 후 다시 해 주세요.', true);
+    }
+  }
+  // 시험이 줄을 바로 볼 수 있게(읽기만)
+  C.finSum = C.finSum || {};
+  C.finSum.card = finSumRows;
   /** 고른 결재 완료 문서를 PDF 한 파일로 — 문서마다 고정본으로 만든 뒤 이어 붙인다(한 번에 20건까지 — 2026-11-03 줄 = 문서). */
   function finBundle() {
     var S = C.state();
@@ -2937,7 +3013,7 @@
     if (e.target.closest('[data-ccsv]')) { listCsv(); return; }
     if ((el = e.target.closest('[data-cperson]'))) { var who = el.dataset.cperson; C.go('ca_list'); CL = { cat: '', who: who, blank: false }; C.render(); return; }
     if (e.target.closest('[data-cfinpdf]')) { finBundle(); return; }
-    if (e.target.closest('[data-cfincsv]')) { finCsv(); return; }
+    if (e.target.closest('[data-cfinsum]')) { finSum(); return; }
   });
   document.addEventListener('input', function (e) {
     var t = e.target;

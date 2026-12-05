@@ -1352,7 +1352,7 @@
     }
     if ((el = e.target.closest('[data-fzpdf]'))) { pdfFrozen(el.dataset.fzpdf); return; }
     if (e.target.closest('[data-finpdf]')) { finBundle(); return; }
-    if (e.target.closest('[data-fincsv]')) { finCsv(); return; }
+    if (e.target.closest('[data-finsum]')) { finSum(); return; }
     if ((el = e.target.closest('[data-pdfok]'))) {
       setPreviewed(el.dataset.pdfok, true);
       C.closePanel();
@@ -1374,7 +1374,7 @@
 
   /* ══════════════════ 결재 완료 출력 (관리자, 2026-10-06) ══════════════════
      한 주기의 결재가 끝난 문서를 모아 본다 — 한 사람씩 PDF·엑셀, 고른 사람들을 PDF 한 파일로 묶어 받기,
-     금액 요약표(CSV). 결재 중·아직 상신 안 한 사람도 같이 보여 누구를 챙겨야 하는지 알게 한다.
+     합계 엑셀(한 사람 한 줄 — 2026-12-04, 예전 금액 요약표 CSV 자리). 결재 중·아직 상신 안 한 사람도 같이 보여 누구를 챙겨야 하는지 알게 한다.
      문서는 모두 상신 때 저장한 고정본(driving_frozen)으로 만든다 — 결재자가 본 그 문서다. */
   var FINSEL = {}, FINJOB = null;
   // 고르기 · 이 팀 모두 고르기 · 이름으로 찾기는 화면을 다시 그리지 않고 그 자리에서 맞춘다(C.fin — driving-app.js, 2026-10-23).
@@ -1425,24 +1425,32 @@
       });
     });
   }
+  /** 이 화면의 사람(시안 B 줄과 합계 엑셀이 같이 쓴다) — 사람을 가르는 규칙은 예전 그대로: 결재 완료 · 결재 중은 문서의 사람 자리(법인차 문서는 제출자 자리),
+   *  반려 · 회수 · 상신 전은 계정 자리. 상신 전 = 이 기간 운행이 있는데 결재 건이 없는 사람. has = 사람마다 이 기간 운행 수. */
+  function finPeople(cyc) {
+    var S = C.state();
+    var inCyc = S.APPR.filter(function (a) { return a.cycle === cyc; });
+    var list = inCyc.filter(function (a) { return C.orgMatch(ownArg(a)); });
+    var acct = inCyc.filter(function (a) { return C.orgMatch(a.username); });
+    var r = keyRange(cyc), has = {};
+    (S.ALL_TRIPS || []).forEach(function (t) {
+      if (t.start_time >= r.lo && t.start_time < r.hi && S.USERS[t.username] && C.orgMatch(t.username)) has[t.username] = (has[t.username] || 0) + 1;
+    });
+    var sent = {}; acct.forEach(function (a) { sent[a.username] = 1; });
+    return {
+      done: list.filter(function (a) { return a.status === 'approved'; }),
+      going: list.filter(function (a) { return a.status === 'submitted'; }),
+      back: acct.filter(function (a) { return a.status === 'rejected' || a.status === 'withdrawn'; }),
+      notYet: Object.keys(has).filter(function (u) { return !sent[u]; }),
+      has: has
+    };
+  }
   function viewFinalB() {
     var S = C.state();
     if (!S.LOADED) return C.head('결재 완료 문서') + C.skeleton();
     if (C.isMulti()) return C.singleOnly('결재 완료 문서', '결재 완료 문서');
     var cyc = S.CYCKEY, cname = cycName(S.CYCKEY);
-    // 사람을 가르는 규칙은 예전 그대로 — 결재 완료 · 결재 중은 문서의 사람 자리(법인차 문서는 제출자 자리), 반려 · 회수 · 상신 전은 계정 자리
-    var inCyc = S.APPR.filter(function (a) { return a.cycle === cyc; });
-    var list = inCyc.filter(function (a) { return C.orgMatch(ownArg(a)); });
-    var acct = inCyc.filter(function (a) { return C.orgMatch(a.username); });
-    var done = list.filter(function (a) { return a.status === 'approved'; });
-    var going = list.filter(function (a) { return a.status === 'submitted'; });
-    var back = acct.filter(function (a) { return a.status === 'rejected' || a.status === 'withdrawn'; });
-    var r = keyRange(S.CYCKEY), has = {};
-    (S.ALL_TRIPS || []).forEach(function (t) {
-      if (t.start_time >= r.lo && t.start_time < r.hi && S.USERS[t.username] && C.orgMatch(t.username)) has[t.username] = (has[t.username] || 0) + 1;
-    });
-    var sent = {}; acct.forEach(function (a) { sent[a.username] = 1; });
-    var notYet = Object.keys(has).filter(function (u) { return !sent[u]; });
+    var P = finPeople(cyc), done = P.done, going = P.going, back = P.back, notYet = P.notYet, has = P.has;
     var total = done.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0);
     var okIds = {}; done.forEach(function (a) { okIds[a.id] = 1; });
     Object.keys(FINSEL).forEach(function (k) { if (!okIds[k]) delete FINSEL[k]; });
@@ -1498,8 +1506,9 @@
         prog2: '이번 기간 운행 ' + n0(has[u] || 0) + '건', st2: '',
         acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>' });
     });
+    // 합계 엑셀 — 이 화면 사람 모두(결재 상태 · 「출력 안 한 것만」 · 이름 찾기와 상관없이 보는 범위 안 모두)가 한 줄씩. 사람이 없으면 단추도 없다
     h += C.fin.board('driving', { rows: rows, unit: '명', allId: 'finAll', tool: done.length > 0,
-      csv: done.length ? '<button class="btn sm" data-fincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' : '',
+      csv: done.length + going.length + back.length + notYet.length ? finSumBtn() : '',
       empty: done.length && !shown.length && !going.length && !back.length && !notYet.length
         ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
         : C.blank('아직 결재가 끝난 건이 없어요.', '결재가 끝나면 여기에 모여요.', 'stamp') });
@@ -1570,7 +1579,7 @@
     var tools = done.length
       ? '<button class="btn sm' + (nSel ? ' pri' : '') + '" data-finpdf data-finbtn="driving"' + (nSel && !FINJOB ? '' : ' disabled') + '>' + ic('dl', 13) +
         (nSel ? '고른 ' + n0(nSel) + '명 PDF 한 파일로' : 'PDF 한 파일로 묶기') + '</button>' +
-        '<button class="btn sm" data-fincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' +
+        finSumBtn() +
         (C.prints ? C.prints.onlyBtn('driving') : '')
       : '';
     h += C.sect('결재 완료', n0(done.length) + '명', tools, done.length && !shown.length
@@ -1746,37 +1755,140 @@
     });
     C.render();
   }
-  /** 결재 완료 금액 요약표(엑셀에서 바로 열리게 BOM 붙은 CSV). */
-  function finCsv() {
-    var S = C.state(), cyc = S.CYCKEY;
-    var done = S.APPR.filter(function (a) { return a.cycle === cyc && a.status === 'approved' && C.orgMatch(ownArg(a)); });
-    var NL = String.fromCharCode(13, 10);
-    // ★ 글자 칸이 = + - @ 탭·CR 로 시작하면 엑셀이 수식으로 실행한다 — 앞에 ' 를 붙여 글자로 둔다(2026-10-06 검증로봇 5).
-    //   숫자 칸(typeof number)은 그대로. 줄바꿈(LF 하나)도 따옴표로 감싼다.
-    var q = function (v) {
-      if (typeof v === 'number') return String(v);
-      var s = String(v == null ? '' : v);
-      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-    };
-    var rows = [['이름', '아이디', '소속', '결재 완료', '업무 km', '유류비', '통행료', '주차', '금액 합계', '결재 번호']];
-    var sum = 0, sk = 0, sf = 0, st = 0, sp = 0;
-    done.forEach(function (a) {
-      var sn = a.snapshot || {}, p = S.USERS[a.username] || {};
-      sum += Number(sn.cost) || 0; sk += Number(sn.biz_km) || 0;
-      sf += Math.round(sn.fuel || 0); st += Math.round(sn.toll || 0); sp += Math.round(sn.parking || 0);
-      // 이름 = 문서의 사람(법인차 문서는 제출자 이름) · 아이디 = 계정 그대로 · 소속 = 그 사람 자리(2026-12-01 설계 §7-10 · 7-17)
-      var op = ownPath(a);
-      rows.push([ownName(a), a.username, [C.orgName(op), op.unit].filter(Boolean).join(' · ') || p.dept || '', a.closed_at ? whenText(a.closed_at) : '',
-        Math.round((Number(sn.biz_km) || 0) * 10) / 10,
-        Math.round(sn.fuel || 0), Math.round(sn.toll || 0), Math.round(sn.parking || 0), Math.round(sn.cost || 0), a.id]);
-    });
-    rows.push(['합계', '', '', '', Math.round(sk * 10) / 10, sf, st, sp, Math.round(sum), '']);
-    var text = String.fromCharCode(0xFEFF) + rows.map(function (r) { return r.map(q).join(','); }).join(NL) + NL;
-    var scope = C.orgScopeName ? C.orgScopeName() : '';
-    C.saveBlob(new TextEncoder().encode(text), '결재완료_금액요약_' + cyc + (scope ? '_' + scope.replace(/[\\/:*?"<>|\s]+/g, '') : '') + '.csv');
-    C.toast(n0(done.length) + '명의 요약표를 다운로드해요.');
+  /* ── 합계 엑셀(2026-12-04 설계 docs/superpowers/specs/2026-12-04-fin-sum-xlsx-design.md — 예전 「금액 요약표(CSV)」 자리) ──
+     이 화면 사람(finPeople — 결재 상태와 상관없이 보는 범위 안 모두)이 한 줄씩: 소속 · 이름 · 차량번호 · 기간 · 상태 · 업무 km · 주차비 · 통행료 · 유류비 · 감가상각비(기본지급액) · 총액
+     + 총액 뒤에 예전 CSV 칸 아이디 · 결재 완료 일시 · 결재 번호(최종 검토 R1 — 아이디 = 문서 계정 · 일시 = 결재 완료만 · 번호 = 문서가 있을 때만).
+     결재 완료 · 결재 중 = 상신 때 굳힌 금액(snapshot — 결재하는 숫자 · 화면 카드 · 문서와 같다, 최종 검토 R3) · 감가상각비 = 그 사람 문서 엑셀과 같은 길
+     (고정본 withFrozen → docSum, G9 합 — 연말 합산 표시 그대로. 고정본이 없는 옛 건만 지금 자료로).
+     그 밖(반려 · 회수 · 상신 전) = 지금 금액(sumLive — 현황 표와 같은 셈) · 감가상각비도 지금 자료로 만든 문서 엑셀에서.
+     줄 차례는 화면 카드와 같다(팀 → 파트·센터 → 결재 완료 · 결재 중 · 반려 · 회수 · 상신 전 → 이름). 법인차 문서는 그 문서 한 줄(이름 「제출자 (법인차)」 · 소속 = 제출자). */
+  var FSJOB = null;
+  var FS_ST = { ok: '결재 완료', going: '결재 중', rej: '반려', wd: '회수', pre: '상신 전' };
+  var FS_COLS = [{ t: '사업부' }, { t: '팀' }, { t: '파트/센터' }, { t: '이름' }, { t: '차량번호', a: 'c' }, { t: '기간', a: 'c' },
+    { t: '상태', a: 'c' }, { t: '업무 km', n: true, d: 1 }, { t: '주차비', n: true }, { t: '통행료', n: true }, { t: '유류비', n: true },
+    { t: '감가상각비(기본지급액)', n: true }, { t: '총액', n: true }, { t: '아이디', a: 'c' }, { t: '결재 완료 일시', a: 'c' }, { t: '결재 번호', a: 'c' }];
+  // 합계 줄에서 더하는 칸 — 업무 km · 금액(아이디 · 일시 · 결재 번호는 비움)
+  var FS_SUM = [7, 8, 9, 10, 11, 12];
+  var FS_NOTE = '총액에는 감가상각비(기본지급액)가 들어가요. 문서의 당월 차량운행비 총계에는 들어가지 않아요.';
+  // 12월분 2차(합산 켠 해)이거나 합산 표시(dec) 문서가 있으면 덧붙인다(최종 검토 M3)
+  var FS_NOTE_DEC = ' 12월분 2차에서 1월분으로 넘긴 분은 감가상각비가 0이에요. 1월분에 더해서 나가요.';
+  // 지금 자료로 센 1월분 줄의 넘긴 km 를 못 셌을 때(최종 검토 M2) — 파일은 그대로 받는다
+  var FS_CARRY = '1월분 감가상각비에 12월분 2차에서 넘긴 km가 빠졌을 수 있어요. 잠시 후 다시 받아 주세요.';
+  /** 도구 줄 단추(본체 C.fin.sum.btn — 세 화면 같은 모양). 앞 판 본체(docSum · C.fin.sum 없음)면 단추 없음. */
+  function finSumBtn() {
+    if (!C.docSum || !C.sumLive || !C.fin || !C.fin.sum) return '';
+    return C.fin.sum.btn('finsum', !!FSJOB);
   }
+  /** 그 자리에서 단추만 바꾼다(다시 그리지 않는다 — 초점 · 스크롤 그대로). 다시 그려도 finSumBtn 이 같은 모양. */
+  function finSumPaint() { if (C.fin && C.fin.sum) C.fin.sum.paint('finsum', !!FSJOB); }
+  /** 차 번호를 문서에서 못 얻었을 때(일반업무 운행 · 영수증이 없어 시트가 없는 사람) — 그 사람 이 기간 운행의 차 번호(첫 운행 차례). */
+  function fsPlates(trips, u, cyc) {
+    var r = keyRange(cyc), first = {};
+    (trips || []).forEach(function (t) {
+      var s = Number(t.start_time), p = String(t.plate_no == null ? '' : t.plate_no);
+      if (t.username !== u || !p || t.deleted_at || !(s >= r.lo && s < r.hi)) return;
+      if (!(p in first) || s < first[p]) first[p] = s;
+    });
+    return Object.keys(first).sort(function (x, y) { return first[x] - first[y]; });
+  }
+  /**
+   * 합계 엑셀의 사람 줄(머리 · 합계 줄 빼고) — 지금 보는 기간 · 보는 범위. 결재 완료 · 결재 중 문서의 고정본은 finSum 이 미리 받아 둔다
+   * (아직 안 받은 문서가 있으면 NOT_LOADED 를 던진다 — 지금 자료로 몰래 세지 않는다).
+   * 줄 = [사업부, 팀, 파트/센터, 이름, 차량번호, 기간, 상태, 업무 km, 주차비, 통행료, 유류비, 감가상각비, 총액, 아이디, 결재 완료 일시, 결재 번호] — 숫자 칸은 숫자.
+   * 돌려주는 배열에 덧붙임: live = 지금 자료로 센 줄의 계정(1월분 넘긴 km 못 셈 알림 — finSum) · dec = 합산 표시(dec) 고정본이 있거나 합산 켠 12월분 2차(안내 줄).
+   */
+  function finSumRows() {
+    var S = C.state(), cyc = S.CYCKEY, P = finPeople(cyc), per = cycName(cyc) + ' · ' + keySpan(cyc);
+    var items = [], live = [], dec = !!(C.fin.sum.dec && C.fin.sum.dec(cyc));
+    P.done.forEach(function (a) { items.push({ a: a, st: 'ok', x: ownArg(a), name: ownLabel(a) }); });
+    P.going.forEach(function (a) { items.push({ a: a, st: 'going', x: ownArg(a), name: ownLabel(a) }); });
+    P.back.forEach(function (a) { items.push({ a: a, st: a.status === 'rejected' ? 'rej' : 'wd', x: a.username, name: C.nameOf(a.username) }); });
+    P.notYet.forEach(function (u) { items.push({ a: null, st: 'pre', x: u, name: C.nameOf(u) }); });
+    // 화면 카드(C.fin.board)와 같은 차례 — 상태 → 이름 → 팀 묶음(파트·센터 이름순) · 본체 C.fin.sum.order
+    var flat = C.fin.sum.order(items);
+    var r0 = function (v) { return Math.round(Number(v) || 0); }, r1 = function (v) { return Math.round((Number(v) || 0) * 10) / 10; };
+    var rows = flat.map(function (it) {
+      var a = it.a, u = a ? a.username : it.x, doc = it.st === 'ok' || it.st === 'going';
+      // 이름 — 법인차 문서는 「제출자 (법인차 계정 이름)」(그 사람 자기 줄과 가르게, 최종 검토 R2)
+      var p = doc ? ownPath(a) : C.orgPath(u), nm = doc ? C.fin.sum.name(a) : C.nameOf(u);
+      var km, park, toll, fuel, ds, trips;
+      if (doc) {
+        var sn = a.snapshot || {}, fz = FZ[fzKey(a)];
+        // 고정본을 아직 안 받은 문서(받는 사이 보는 범위 · 결재 목록이 바뀌어 새로 들어옴) — 지금 자료로 몰래 세지 않는다(finSum 이 받은 뒤 다시 부른다)
+        if (fz === undefined) { var ne = new Error('NOT_LOADED'); ne.notLoaded = true; throw ne; }
+        km = r1(sn.biz_km); park = r0(sn.parking); toll = r0(sn.toll); fuel = r0(sn.fuel);
+        // 그 사람 문서 엑셀(xlsxFrozen)과 같은 길 — 고정본이 있으면 그것으로, 없는 옛 건이면 지금 자료로(xlsxFrozen 의 liveOk 대비책과 같다)
+        if (fz) {
+          ds = C.withFrozen(fz.data, function () { return C.docSum(u, a); }); trips = fz.data.trips;
+          var bm = fz.data && fz.data.base_merge;
+          if (bm && bm.role === 'dec' && bm.self !== true) dec = true;
+        } else { ds = C.sumLive(u, a).doc; trips = S.ALL_TRIPS; live.push(u); }
+      } else {
+        var L = C.sumLive(u, a);
+        km = r1(L.bizKm); park = r0(L.park); toll = r0(L.toll); fuel = r0(L.fuel); ds = L.doc; trips = S.ALL_TRIPS; live.push(u);
+      }
+      var base = r0(ds && ds.base), plates = ds && ds.plates.length ? ds.plates : fsPlates(trips, u, cyc);
+      // 아이디 = 문서 계정(법인차 문서는 법인차 계정 — 예전 CSV 그대로) · 일시 = 결재 완료만 · 번호 = 문서가 있으면(상신 전은 비움)
+      return [p.div || '', p.team || '', p.unit || '', nm, plates.join(', '), per, FS_ST[it.st], km, park, toll, fuel, base, park + toll + fuel + base,
+        u, C.fin.sum.when(a), a ? String(a.id) : ''];
+    });
+    rows.live = live; rows.dec = dec;
+    return rows;
+  }
+  /** 합계 엑셀 받기 — 결재 완료 · 결재 중 고정본을 받고(20건씩 한 번에 · 받아 둔 것은 그대로) · 상신 전 1월분 넘긴 km 를 센 뒤 줄을 만들어 한 파일로. */
+  function finSum() {
+    if (FSJOB || !C.docSum || !C.sumLive || !C.fin || !C.fin.sum) return;
+    var cyc = C.state().CYCKEY;
+    var job = FSJOB = { cyc: cyc };
+    finSumPaint();
+    /** 그 사람들에 쓸 자료 받기 — 결재 완료 · 결재 중 고정본(20건씩 한 번에, 받아 둔 것은 그대로) · 그 밖 사람 1월분 넘긴 km. 두 번 불러도 받아 둔 것은 다시 받지 않는다. */
+    var gather = function (P) {
+      var docs = P.done.concat(P.going);
+      var need = docs.filter(function (a) { return FZ[fzKey(a)] === undefined; }), chunks = [];
+      for (var i = 0; i < need.length; i += 20) chunks.push(need.slice(i, i + 20));
+      // 한 번에 받기 — 받은 고정본이 이 상신의 것(sameSubmit)일 때만 넣어 둔다. 어긋난 것 · 못 받은 것은 아래 fetchFrozen 이 한 건씩(예전 규칙 그대로)
+      var pre = chunks.reduce(function (p, list) {
+        return p.then(function () {
+          return C.apiRetry('/rest/v1/driving_frozen?approval_id=in.(' + list.map(function (a) { return a.id; }).join(',') + ')&select=*')
+            .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then(function (rows) {
+              var by = {}; (rows || []).forEach(function (x) { by[x.approval_id] = x; });
+              list.forEach(function (a) { var fz = by[a.id]; if (fz && sameSubmit(a, fz)) FZ[fzKey(a)] = fz; else if (!fz) FZ[fzKey(a)] = null; });
+            }).catch(function () { /* 한 건씩 다시(아래) */ });
+        });
+      }, Promise.resolve());
+      return pre.then(function () {
+        return Promise.all(docs.map(function (a) { return fetchFrozen(a); }));
+      }).then(function () {
+        // 상신 전 1월분 — 2차에서 넘긴 km(문서 엑셀과 같게, 늘 이루어지는 약속 · 결재 중은 고정본이 없는 옛 건일 때만 쓴다)
+        var live = P.going.map(function (a) { return a.username; }).concat(P.back.map(function (a) { return a.username; }), P.notYet);
+        return C.loadLiveCarry ? Promise.all(live.map(function (u) { return C.loadLiveCarry(u); })) : null;
+      });
+    };
+    // 받는 사이 보는 범위 · 결재 목록이 바뀌면 새로 들어온 사람이 있다 — 그때 화면 사람으로 한 번 더 받는다(받아 둔 것은 그대로라 바뀌지 않았으면 곧바로 끝).
+    //   그래도 못 받은 결재 완료 · 결재 중 문서가 남으면(그 사이 또 바뀜) 파일을 만들지 않고 다시 눌러 달라고 한다(finSumRows 의 NOT_LOADED)
+    gather(finPeople(cyc)).then(function () {
+      if (FSJOB !== job || C.state().CYCKEY !== cyc) return null;
+      return gather(finPeople(cyc));
+    }).then(function () {
+      if (FSJOB !== job || C.state().CYCKEY !== cyc) return;        // 받는 사이 기간을 바꿨으면 만들지 않는다
+      var rows = finSumRows();
+      // 지금 자료로 센 줄 가운데 1월분 넘긴 km 를 못 센 사람이 있으면(2차 고정본을 못 받음) 파일은 받고 알림에 덧붙인다(최종 검토 M2)
+      var miss = C.carryMissText ? (rows.live || []).some(function (u) { return !!C.carryMissText(u); }) : false;
+      C.fin.sum.save({ title: '운행일지', key: cyc, sheet: '운행일지 합계', cols: FS_COLS, rows: rows, total: C.fin.sum.total(rows, FS_COLS.length, FS_SUM, [7]),
+        note: FS_NOTE + (rows.dec ? FS_NOTE_DEC : ''), warn: miss ? FS_CARRY : '' });
+    }).catch(function (e) {
+      if (e && e.stale) frozenFail(e);
+      else if (e && e.notLoaded) C.toast('받는 사이 목록이 바뀌어 합계 엑셀을 만들지 않았어요. 다시 눌러 주세요.', true);
+      else C.toast('합계 엑셀을 만들지 못했어요. 잠시 후 다시 해 주세요.', true);
+    }).then(function () {
+      if (FSJOB === job) FSJOB = null;
+      finSumPaint();
+    });
+  }
+  // 시험이 줄을 바로 볼 수 있게(읽기만) — 개인경비(C.finSum.expense) · 법인카드(C.finSum.card)와 같은 자리
+  C.finSum = C.finSum || {};
+  C.finSum.driving = finSumRows;
 
   // 결재 완료 출력 — 고르기 칸 · 전체 선택 · 이 팀 모두 고르기는 C.fin(driving-app.js)이 받는다(2026-10-23).
   //   예전 이 처리기는 고를 때마다 C.render() 로 화면 전체를 다시 그려 표 안쪽 스크롤이 맨 위로, 초점이 body 로 갔다.

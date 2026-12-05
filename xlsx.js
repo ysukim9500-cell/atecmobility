@@ -344,5 +344,167 @@
     ]);
   }
 
-  global.Xlsx = { build: build, buildSheetXml: buildSheetXml, zip: zip, colName: colName, esc: esc };
+  /* ── 합계 표 한 장(Xlsx.table, 2026-12-04) — 한 사람 한 줄 합계 엑셀용. 문서 양식(build)과 따로, 기존 부품은 건드리지 않는다.
+     12/4 다듬기(사용자 「뽑았을때 오와열도 정리가 안 되어 있다」): 열 폭은 내용에 맞춰 셈 · 글 앞 · 숫자 뒤 빈칸 하나(서식 " "@ · #,##0" " — 들여쓰기(indent)는 폭 한 장으로 줄여 인쇄하면 글이 가운데로 밀려 안 씀, 12/5 PDF 로 확인) · 짧은 칸(a:'c')은 가운데
+     · 0 은 「-」 · 줄 높이 20(머리 30) · 줄무늬(조건부 서식 — 거름으로 줄을 바꿔도 따라감) · 합계 줄 「합계」는 앞 글 칸을 합쳐 가운데 · 거름 단추
+     · 인쇄 = A4 가로 · 폭 한 장 · 머리 줄 쪽마다 · 위에 제목/받은 날 · 아래 쪽 번호 · 결재 번호 같은 숫자 글의 초록 세모 끔. ── */
+  var T_LINE = '<color rgb="FFC3C8CF"/>', T_DARK = '<color rgb="FF4B5563"/>';
+  var T_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0&quot; &quot;;-#,##0&quot; &quot;;&quot;- &quot;"/><numFmt numFmtId="165" formatCode="#,##0.0&quot; &quot;;-#,##0.0&quot; &quot;;&quot;- &quot;"/><numFmt numFmtId="166" formatCode="&quot; &quot;@"/></numFmts>' +
+    '<fonts count="3"><font><sz val="10"/><name val="맑은 고딕"/></font><font><b/><sz val="10"/><name val="맑은 고딕"/></font><font><sz val="9"/><color rgb="FF5B6470"/><name val="맑은 고딕"/></font></fonts>' +
+    '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFDDE2E8"/><bgColor indexed="64"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFEEF1F4"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+    '<borders count="4"><border><left/><right/><top/><bottom/><diagonal/></border>' +
+    '<border><left style="thin">' + T_LINE + '</left><right style="thin">' + T_LINE + '</right><top style="thin">' + T_LINE + '</top><bottom style="thin">' + T_LINE + '</bottom><diagonal/></border>' +
+    '<border><left style="thin">' + T_LINE + '</left><right style="thin">' + T_LINE + '</right><top style="thin">' + T_DARK + '</top><bottom style="medium">' + T_DARK + '</bottom><diagonal/></border>' +
+    '<border><left style="thin">' + T_LINE + '</left><right style="thin">' + T_LINE + '</right><top style="medium">' + T_DARK + '</top><bottom style="medium">' + T_DARK + '</bottom><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>' +                                                                                                                              // 0 기본
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="2" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' + // 1 머리
+    '<xf numFmtId="166" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>' +                                // 2 글자(왼쪽)
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +       // 3 숫자 #,##0
+    '<xf numFmtId="165" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +       // 4 숫자 #,##0.0
+    '<xf numFmtId="0" fontId="1" fillId="3" borderId="3" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +             // 5 합계 글자
+    '<xf numFmtId="164" fontId="1" fillId="3" borderId="3" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' + // 6 합계 #,##0
+    '<xf numFmtId="165" fontId="1" fillId="3" borderId="3" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' + // 7 합계 #,##0.0
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +                                        // 8 글자(가운데)
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>' +                                  // 9 안내 글
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>' +                                                                           // 10 · 11 자리(안 씀)
+    '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    '<dxfs count="1"><dxf><fill><patternFill patternType="solid"><bgColor rgb="FFF5F7F9"/></patternFill></fill></dxf></dxfs></styleSheet>';
+
+  /** 글자 칸 값 — 수식으로 읽히는 시작 글자(= + - @ 탭 CR)는 앞에 ' 를 붙여 실행을 막는다. */
+  function safeText(v) {
+    var s = String(v);
+    return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  }
+  function tableSheetName(s) {
+    var t = String(s == null ? '' : s).replace(/[\[\]:*?\/\\]/g, '').replace(/^'+|'+$/g, '').slice(0, 31);
+    return t || 'Sheet1';
+  }
+  /** 맑은 고딕 10pt 에서 글이 차지하는 폭(엑셀 열 폭 단위 ≈ 숫자 한 자). 한글 · 한자 ≈ 1.9, 빈칸 · 구두점 ≈ 0.6, 그 밖 ≈ 1.05. */
+  function textW(s) {
+    var w = 0, str = String(s == null ? '' : s);
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      w += c >= 0x1100 && (c <= 0x11ff || c >= 0x2e80) ? 1.9 : /[ .,:;·()\[\]'\-~\/|]/.test(str[i]) ? 0.6 : 1.05;
+    }
+    return w;
+  }
+  function numText(v, d1) {
+    if (typeof v !== 'number' || !isFinite(v)) return '';
+    if (v === 0) return '-';
+    var s = Math.abs(v).toFixed(d1 ? 1 : 0).split('.');
+    return (v < 0 ? '-' : '') + s[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (s[1] ? '.' + s[1] : '');
+  }
+  /** 머리 글 — 빈칸 없이 긴 「낱말(설명)」은 괄호 앞에서 줄을 바꾼다(엑셀이 「감가상각비(기본지 / 급액)」처럼 낱말 가운데서 꺾지 않게). */
+  function headText(t) {
+    var s = String(t == null ? '' : t);
+    return textW(s) > 12 && /^[^\s(]+\([^)]+\)$/.test(s) ? s.replace('(', '\n(') : s;
+  }
+  /** 머리 · 바닥 글(인쇄) — & 는 엑셀 코드라 && 로. */
+  function hfText(s) { return esc(String(s == null ? '' : s).replace(/&/g, '&&')); }
+  /**
+   * 표 한 장 xlsx. o = { sheet, cols:[{t, n?, d?, a?, min?}], rows:[[...]], total?:[...], note?:string, title?:string, sub?:string, fix?:number }
+   *   t 머리 글 · n 숫자 칸 · d=1 소수 첫째 자리 · a:'c' 가운데(짧은 글 — 상태 · 아이디 · 일시 · 번호) · min 최소 폭(없으면 내용으로만)
+   *   title/sub — 인쇄할 때 쪽 위 왼쪽(굵게)/오른쪽 · fix — 왼쪽에 고정할 칸 수(이름까지 — 옆으로 밀어도 보이게)
+   * 1행 머리(고정 · 거름 단추) → 사람 줄 → 합계 줄 → 한 줄 띄고 안내 글(모든 칸을 합친 한 칸).
+   */
+  function table(o) {
+    var cols = o.cols || [], rows = o.rows || [], r = 1, xml = '', last = Math.max(cols.length, 1), L = colName(last - 1);
+    var firstNum = -1;
+    cols.forEach(function (c, i) { if (c.n && firstNum < 0) firstNum = i; });
+    var lab = o.total && firstNum > 1 ? firstNum : 1;                 // 합계 줄 「합계」가 차지할 칸 수(앞 글 칸 모두)
+    // 열 폭 — 머리(두 줄까지 접힘) · 사람 줄 · 합계 줄 숫자 중 가장 긴 것 + 여백
+    var widths = cols.map(function (c, i) {
+      var ht = headText(c.t), hw = textW(c.t) * 1.08, w = ht !== c.t ? Math.max.apply(null, ht.split('\n').map(function (p) { return textW(p) * 1.08; }))
+        : hw <= 9 ? hw : Math.max(hw / 2 + 1, 7);
+      rows.concat(o.total ? [o.total] : []).forEach(function (row, k) {
+        var v = row ? row[i] : null, isTot = o.total && k === rows.length;
+        if (isTot && i < lab) return;
+        var tw = c.n ? textW(numText(v, c.d === 1)) : (v == null ? 0 : textW(safeText(v)));
+        if (isTot) tw *= 1.08;
+        if (tw > w) w = tw;
+      });
+      // 여백(한 칸 띄움 + 테두리) + 15% — 엑셀 「자동 맞춤」만큼만 주면 폭 한 장으로 줄여 인쇄할 때 글이 잘리거나 #### 로 나옴(12/5 PDF 로 확인)
+      w = w * 1.15 + (c.a === 'c' ? 2.4 : 3.2);
+      return Math.round(Math.min(Math.max(w, c.min || 6, 6), 48) * 10) / 10;
+    });
+    function line(vals, head, tot) {
+      var out = '<row r="' + r + '" ht="' + (head ? 30 : tot ? 22 : 20) + '" customHeight="1">';
+      cols.forEach(function (c, i) {
+        var v = vals ? vals[i] : null, st;
+        if (head) st = 1;
+        else if (tot && i < lab) st = 5;
+        else if (c.n) st = (tot ? 6 : 3) + (c.d === 1 ? 1 : 0);
+        else st = tot ? 5 : c.a === 'c' ? 8 : 2;
+        if (head) out += cell(i, r, st, headText(c.t));
+        else if (tot && i > 0 && i < lab) out += cell(i, r, st, null);
+        else if (c.n && typeof v === 'number' && isFinite(v)) out += cell(i, r, st, v, { n: true });
+        else if (v == null || v === '' || (c.n && typeof v === 'number')) out += cell(i, r, st, null);
+        else out += cell(i, r, st, safeText(v));
+      });
+      xml += out + '</row>'; r++;
+    }
+    line(null, true);
+    rows.forEach(function (row) { line(row, false, false); });
+    var lastData = r - 1, merges = [];
+    if (o.total) { if (lab > 1) merges.push('A' + r + ':' + colName(lab - 1) + r); line(o.total, false, true); }
+    if (o.note != null && o.note !== '') {
+      r++;                                                           // 한 줄 띄움
+      var all = widths.reduce(function (s, w) { return s + w; }, 0), nl = Math.max(1, Math.ceil(textW(o.note) * 0.95 / Math.max(all - 2, 10)));
+      xml += '<row r="' + r + '" ht="' + (nl * 15 + 5) + '" customHeight="1">' + cell(0, r, 9, o.note) + '</row>';
+      if (last > 1) merges.push('A' + r + ':' + L + r);
+      r++;
+    }
+    var colsXml = '<cols>' + widths.map(function (w, i) {
+      return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>';
+    }).join('') + '</cols>';
+    var fix = o.fix > 0 && o.fix < last ? o.fix : 0;
+    var pane = fix ? '<pane xSplit="' + fix + '" ySplit="1" topLeftCell="' + colName(fix) + '2" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight"/>'
+      : '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft"/>';
+    var fref = 'A1:' + L + Math.max(lastData, 1);
+    var band = lastData >= 2 ? '<conditionalFormatting sqref="A2:' + L + lastData + '"><cfRule type="expression" dxfId="0" priority="1"><formula>MOD(ROW(),2)=1</formula></cfRule></conditionalFormatting>' : '';
+    var hf = '<headerFooter><oddHeader>' + (o.title ? '&amp;L&amp;"-,Bold"&amp;11' + hfText(o.title) : '') + (o.sub ? '&amp;R&amp;9' + hfText(o.sub) : '') +
+      '</oddHeader><oddFooter>&amp;C&amp;9&amp;P / &amp;N</oddFooter></headerFooter>';
+    var sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:' + L + (r - 1) + '"/>' +
+      '<sheetViews><sheetView workbookViewId="0">' + pane + '</sheetView></sheetViews>' +
+      '<sheetFormatPr defaultRowHeight="20" customHeight="1"/>' + colsXml + '<sheetData>' + xml + '</sheetData>' +
+      '<autoFilter ref="' + fref + '"/>' +
+      (merges.length ? '<mergeCells count="' + merges.length + '">' + merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join('') + '</mergeCells>' : '') +
+      band +
+      '<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.7" bottom="0.6" header="0.3" footer="0.3"/>' +
+      '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>' + hf +
+      '<ignoredErrors><ignoredError sqref="A1:' + L + (r - 1) + '" numberStoredAsText="1"/></ignoredErrors></worksheet>';
+    var sn = tableSheetName(o.sheet), q = "'" + sn.replace(/'/g, "''") + "'";
+    var wb = WORKBOOK.replace('name="운행기록"', 'name="' + esc(sn) + '"').replace('</sheets>', '</sheets><definedNames>' +
+      '<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">' + esc(q + '!$A$1:$' + L + '$' + Math.max(lastData, 1)) + '</definedName>' +
+      '<definedName name="_xlnm.Print_Titles" localSheetId="0">' + esc(q + '!$1:$1') + '</definedName></definedNames>');
+    return zip([
+      { name: '[Content_Types].xml', data: CONTENT_TYPES },
+      { name: '_rels/.rels', data: RELS },
+      { name: 'xl/workbook.xml', data: wb },
+      { name: 'xl/_rels/workbook.xml.rels', data: WORKBOOK_RELS },
+      { name: 'xl/styles.xml', data: T_STYLES },
+      { name: 'xl/worksheets/sheet1.xml', data: sheet }
+    ]);
+  }
+
+  /**
+   * 문서 엑셀(build(o)) G9 「기본지급액(원)」 칸이 엑셀에서 낼 값(합계 엑셀 감가상각비, 2026-12-04). buildSheetXml 의 G9 갈래와 같은 셈:
+   *   C9 = 운행 줄 I(= H − G, 역행이면 음수 그대로)의 합 · 넘긴 km(bp.carryKm)면 MAX(0, 계단(C9 + C10) − G10) · 2차 합산(bp.kind 'dec')이면 값 0 · 그 밖은 계단(C9).
+   *   근거자료 줄(orphans)은 I 칸이 비어 km 에 안 든다. G9 수식을 바꾸면 여기도 같이 바꾼다(test/sum-xlsx.test.js 가 바이트의 수식 꼴과 함께 본다).
+   */
+  function g9(o) {
+    var step = function (k) { return k <= 499 ? 0 : k <= 999 ? 70000 : k <= 1499 ? 90000 : k <= 1999 ? 110000 : k <= 2499 ? 130000 : 150000; };
+    var km = ((o && o.rows) || []).reduce(function (s, t) { return s + ((Number(t.odoE) || 0) - (Number(t.odoS) || 0)); }, 0);
+    var bp = o && o.bp && typeof o.bp === 'object' ? o.bp : null;
+    if (bp && bp.carryKm != null) return Math.max(0, step(km + (Number(bp.carryKm) || 0)) - (Number(bp.paid) || 0));
+    if (bp && bp.kind === 'dec') return 0;
+    return step(km);
+  }
+
+  global.Xlsx = { build: build, buildSheetXml: buildSheetXml, zip: zip, colName: colName, esc: esc, table: table, g9: g9 };
 })(window);

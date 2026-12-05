@@ -2049,15 +2049,7 @@
     if (C.isMulti()) return C.singleOnly('개인경비 결재 완료 문서', '결재 완료 문서');
     var all = adminRows();
     if (!all || all.err) return notReady('개인경비 결재 완료 문서', all);
-    // 사람을 가르는 규칙은 예전 그대로 — 결재 완료 · 결재 중은 문서의 사람 자리, 반려 · 회수 · 상신 전은 계정 자리
-    var list = cycAppr().filter(function (a) { return C.orgMatch(ownArg(a)); });
-    var acct = cycAppr().filter(function (a) { return C.orgMatch(a.username); });
-    var done = list.filter(function (a) { return a.status === 'approved'; });
-    var going = list.filter(function (a) { return a.status === 'submitted'; });
-    var back = acct.filter(function (a) { return a.status === 'rejected' || a.status === 'withdrawn'; });
-    var by = peopleOf(all.filter(function (it) { return C.orgMatch(it.username); }));
-    var sent = {}; acct.forEach(function (a) { sent[a.username] = 1; });
-    var notYet = Object.keys(by).filter(function (u) { return by[u].n > 0 && !sent[u] && C.orgMatch(u); });
+    var P = finPeople(all), done = P.done, going = P.going, back = P.back, by = P.by, notYet = P.notYet;
     var total = done.reduce(function (s, a) { return s + (Number((a.snapshot || {}).cost) || 0); }, 0);
     var ok = {}; done.forEach(function (a) { ok[a.id] = 1; });
     Object.keys(FINSEL).forEach(function (k) { if (!ok[k]) delete FINSEL[k]; });
@@ -2100,8 +2092,9 @@
       rows.push({ id: 'u:' + u, x: u, st: 'pre', name: C.nameOf(u), amt: p.sum, cnt: '', stTxt: '상신 전', stCls: 'warn', sub: esc(unitOf(C.orgPath(u))),
         prog2: '이번 기간 경비 ' + n0(p.n) + '건', st2: '' });
     });
+    // 합계 엑셀 — 이 화면 사람 모두(결재 상태 · 「출력 안 한 것만」 · 이름 찾기와 상관없이 보는 범위 안 모두)가 한 줄씩. 사람이 없으면 단추도 없다
     h += C.fin.board('expense', { rows: rows, unit: '명', allId: 'xFinAll', tool: done.length > 0,
-      csv: done.length ? '<button class="btn sm" data-xfincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' : '',
+      csv: rows.length || done.length ? finSumBtn() : '',
       empty: done.length && !shown.length
         ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
         : C.blank('아직 결재가 끝난 건이 없어요.', '결재가 끝나면 여기에 모여요.', 'stamp') });
@@ -2142,7 +2135,7 @@
       fact('반려', n0(nRej) + '<small>명</small>', '고쳐서 다시 상신해야 함', nRej > 0) +
       fact('상신 전', n0(notYet.length + nWd) + '<small>명</small>', nWd ? '이번 기간 경비가 있는데 상신 전(회수 ' + n0(nWd) + '명 포함)' : '이번 기간 경비가 있는데 상신 전', notYet.length + nWd > 0) + '</div></div>';
     var tools = done.length ? '<button class="btn sm' + (nSel ? ' pri' : '') + '" data-xfinpdf data-finbtn="expense"' + (nSel && !FINJOB ? '' : ' disabled') + '>' + ic('dl', 13) + (nSel ? '고른 ' + n0(nSel) + '명 PDF 한 파일로' : 'PDF 한 파일로 묶기') + '</button>' +
-      '<button class="btn sm" data-xfincsv>' + ic('dl', 13) + '금액 요약표(CSV)</button>' + (C.prints ? C.prints.onlyBtn('expense') : '') : '';
+      finSumBtn() + (C.prints ? C.prints.onlyBtn('expense') : '') : '';
     h += C.sect('결재 완료', n0(done.length) + '명', tools, done.length && !shown.length
       ? C.blank('출력 안 한 결재 완료 문서가 없어요.', '모두 한 번 이상 출력됐어요. ‘출력 안 한 것만’을 다시 누르면 전체가 보여요.', 'stamp')
       // 2026-10-23: 표 위 이름 찾기 · 팀 머리 줄 「이 팀 모두 고르기」 · 고르기는 다시 그리지 않음(C.fin) · 다시 그려도 안쪽 스크롤 그대로(data-keep)
@@ -2197,22 +2190,80 @@
     }
     return h;
   }
-  function finCsv() {
-    var S = C.state(), done = cycAppr().filter(function (a) { return a.status === 'approved' && C.orgMatch(ownArg(a)); });
-    // 「식비 13,000원 초과」(2026-11-02 고침 1차 — 화면과 같은 이름. 굳은 결재본 meal_over 그대로: 예전 결재본은 1인 13,000원으로 센 수)
-    var out = [['이름', '아이디', '소속', '결재 완료', '건수', '소모품비', '식비', '기타비용', '금액 합계', '식비 13,000원 초과', '결재 번호']];
-    var t = [0, 0, 0, 0, 0, 0];
-    done.forEach(function (a) {
-      // 이름 = 문서의 사람(법인차 문서는 제출자 이름) · 아이디 = 계정 그대로 · 소속 = 그 사람 자리(2026-12-01 설계 §7-10 · 7-17)
-      var s = a.snapshot || {}, by = s.by || {}, op = ownPath(a);
-      var v = [Number(s.n) || 0, (by['소모품비'] || {}).sum || 0, (by['식비'] || {}).sum || 0, (by['기타비용'] || {}).sum || 0, Number(s.cost) || 0, Number(s.meal_over) || 0];
-      v.forEach(function (x, i) { t[i] += x; });
-      out.push([ownName(a), a.username, [C.orgName(op), op.unit].filter(Boolean).join(' · '), a.closed_at ? C.vx.whenText(a.closed_at) : ''].concat(v).concat([a.id]));
-    });
-    out.push(['합계', '', '', ''].concat(t).concat(['']));
-    C.saveBlob(new TextEncoder().encode(csvText(out)), '개인경비_결재완료_금액요약_' + S.CYCKEY + scopeSuffix() + '.csv');
-    C.toast('요약표(' + n0(done.length) + '명)를 다운로드했어요.');
+  /** 이 화면의 사람(시안 B 줄과 합계 엑셀이 같이 쓴다) — 사람을 가르는 규칙은 예전 그대로: 결재 완료 · 결재 중은 문서의 사람 자리(법인차 문서는 제출자 자리),
+   *  반려 · 회수 · 상신 전은 계정 자리. 상신 전 = 이 기간 경비가 있는데 결재 건이 없는 사람. all = 이 기간 모든 경비 줄(adminRows). by = 보는 범위 안 사람마다 { n, sum, meal }. */
+  function finPeople(all) {
+    var list = cycAppr().filter(function (a) { return C.orgMatch(ownArg(a)); });
+    var acct = cycAppr().filter(function (a) { return C.orgMatch(a.username); });
+    var by = peopleOf(all.filter(function (it) { return C.orgMatch(it.username); }));
+    var sent = {}; acct.forEach(function (a) { sent[a.username] = 1; });
+    return {
+      done: list.filter(function (a) { return a.status === 'approved'; }),
+      going: list.filter(function (a) { return a.status === 'submitted'; }),
+      back: acct.filter(function (a) { return a.status === 'rejected' || a.status === 'withdrawn'; }),
+      notYet: Object.keys(by).filter(function (u) { return by[u].n > 0 && !sent[u] && C.orgMatch(u); }),
+      by: by
+    };
   }
+  /* ── 합계 엑셀(2026-12-04 설계 docs/superpowers/specs/2026-12-04-fin-sum-xlsx-design.md — 예전 「금액 요약표(CSV)」 자리) ──
+     이 화면 사람(finPeople — 결재 상태와 상관없이 보는 범위 안 모두)이 한 줄씩: 사업부 · 팀 · 파트/센터 · 이름 · 기간 · 상태 · 소모품비 · 식비 · 기타비용 · 총액
+     + 총액 뒤에 예전 CSV 칸 아이디 · 결재 완료 일시 · 건수 · 식비 13,000원 초과 건수 · 결재 번호(최종 검토 R1 — 일시 = 결재 완료만 · 번호 = 문서가 있을 때만).
+     결재 완료 · 결재 중 = 상신 때 굳힌 구분별 합(snapshot.by · n · meal_over — 결재하는 숫자, 최종 검토 R3. 세 구분 밖 이름이 굳어 있으면 기타비용에 더한다 — 현황 sums 와 같은 규칙) ·
+     그 밖(반려 · 회수 · 상신 전) = 그 계정의 지금 줄 구분별 합 · 줄 수 · 13,000원 넘는 식비 줄 수(sums — 현황 · 이번 달 화면과 같은 셈).
+     법인차 문서는 그 문서 한 줄(이름 「제출자 (법인차)」 · 소속 = 제출자 · 아이디 = 법인차 계정).
+     자료가 이미 다 있어 바로 만든다(받는 동안 표시 없음). 단추 · 줄 차례 · 합계 줄 · 파일 이름 · 알림은 본체 C.fin.sum(세 화면 같게). */
+  var XS_ST = { ok: '결재 완료', going: '결재 중', rej: '반려', wd: '회수', pre: '상신 전' };
+  var XS_COLS = [{ t: '사업부' }, { t: '팀' }, { t: '파트/센터' }, { t: '이름' }, { t: '기간', a: 'c' }, { t: '상태', a: 'c' },
+    { t: '소모품비', n: true }, { t: '식비', n: true }, { t: '기타비용', n: true }, { t: '총액', n: true },
+    { t: '아이디', a: 'c' }, { t: '결재 완료 일시', a: 'c' }, { t: '건수', n: true }, { t: '식비 13,000원 초과 건수', n: true }, { t: '결재 번호', a: 'c' }];
+  // 합계 줄에서 더하는 칸 — 금액 넷 · 건수 · 식비 초과(아이디 · 일시 · 결재 번호는 비움)
+  var XS_SUM = [6, 7, 8, 9, 12, 13];
+  /** 도구 줄 단추 — 앞 판 본체(C.fin.sum 없음)면 단추 없음. */
+  function finSumBtn() { return C.fin && C.fin.sum ? C.fin.sum.btn('xfinsum', false) : ''; }
+  /** 합계 엑셀의 사람 줄(머리 · 합계 줄 빼고) — 지금 보는 기간 · 보는 범위. 자료를 아직 못 받았으면 null. 숫자 칸은 숫자. */
+  function finSumRows() {
+    var S = C.state(), cyc = S.CYCKEY, all = adminRows();
+    if (!all || all.err) return null;
+    var P = finPeople(all), per = cycName(cyc) + ' · ' + xSpanKey(cyc), mine = {};
+    all.forEach(function (it) { (mine[it.username] = mine[it.username] || []).push(it); });
+    var items = [];
+    P.done.forEach(function (a) { items.push({ a: a, st: 'ok', x: ownArg(a), name: ownLabel(a) }); });
+    P.going.forEach(function (a) { items.push({ a: a, st: 'going', x: ownArg(a), name: ownLabel(a) }); });
+    P.back.forEach(function (a) { items.push({ a: a, st: a.status === 'rejected' ? 'rej' : 'wd', x: a.username, name: C.nameOf(a.username) }); });
+    P.notYet.forEach(function (u) { items.push({ a: null, st: 'pre', x: u, name: C.nameOf(u) }); });
+    var r0 = function (v) { return Math.round(Number(v) || 0); };
+    return C.fin.sum.order(items).map(function (it) {
+      var a = it.a, u = a ? a.username : it.x, doc = it.st === 'ok' || it.st === 'going', v, n, meal;
+      var sn = doc ? a.snapshot || {} : null;
+      if (sn) {
+        var by = sn.by && typeof sn.by === 'object' ? sn.by : {}, etc = 0;
+        Object.keys(by).forEach(function (c) { if (c !== '소모품비' && c !== '식비') etc += r0((by[c] || {}).sum); });
+        v = [r0((by['소모품비'] || {}).sum), r0((by['식비'] || {}).sum), etc]; n = r0(sn.n); meal = r0(sn.meal_over);
+      } else {
+        // 반려 · 회수 · 상신 전 — 그 계정의 지금 줄
+        var T = sums(mine[u] || []);
+        v = CATS.map(function (c) { return r0(T.by[c].sum); }); n = T.n; meal = T.meal;
+      }
+      // 이름 — 법인차 문서는 「제출자 (법인차 계정 이름)」(최종 검토 R2) · 아이디 = 문서 계정 · 번호 = 문서가 있으면(상신 전은 비움)
+      return C.fin.sum.head(doc ? ownPath(a) : C.orgPath(u), doc ? C.fin.sum.name(a) : C.nameOf(u), per, XS_ST[it.st])
+        .concat(v, [v[0] + v[1] + v[2], u, C.fin.sum.when(a), n, meal, a ? String(a.id) : '']);
+    });
+  }
+  /** 합계 엑셀 받기 — 한 파일(개인경비_합계_<기간>[_<보는 범위>].xlsx). */
+  function finSum() {
+    if (!C.fin || !C.fin.sum) return;
+    try {
+      var rows = finSumRows();
+      if (!rows) { C.toast('개인경비를 아직 불러오는 중이에요. 잠시 후 다시 해 주세요.', true); return; }
+      C.fin.sum.save({ title: '개인경비', key: C.state().CYCKEY, sheet: '개인경비 합계', cols: XS_COLS, rows: rows, total: C.fin.sum.total(rows, XS_COLS.length, XS_SUM) });
+    } catch (e) {
+      console.warn('개인경비 합계 엑셀', e);
+      C.toast('합계 엑셀을 만들지 못했어요. 잠시 후 다시 해 주세요.', true);
+    }
+  }
+  // 시험이 줄을 바로 볼 수 있게(읽기만)
+  C.finSum = C.finSum || {};
+  C.finSum.expense = finSumRows;
   /** 고른 결재 완료 건들을 PDF 한 파일로 — 한 사람씩 고정본으로 만든 뒤 이어 붙인다(한 번에 20명까지). */
   function finBundle() {
     var S = C.state();
@@ -2352,7 +2403,7 @@
     if (e.target.closest('[data-xcsv]')) { listCsv(); return; }
     if ((el = e.target.closest('[data-xperson]'))) { var who = el.dataset.xperson; C.go('xa_list'); XL = { cat: 'all', who: who, meal: false }; C.render(); return; }
     if (e.target.closest('[data-xfinpdf]')) { finBundle(); return; }
-    if (e.target.closest('[data-xfincsv]')) { finCsv(); return; }
+    if (e.target.closest('[data-xfinsum]')) { finSum(); return; }
   });
   /** 식비 13,000원 비고 안내를 칸에 적는 대로 바로 다시(2026-11-02 docs/meal-note/SPEC.md §4 — 예전 2026-10-15 「구분을 바꿔도 남아 있었다」 고침을 이어받음).
    *  올리기 창 줄(구분·금액·사용내역·비고) · 고치기 창(구분·금액·사용내역·비고). 안내 칸 글만 바꾼다 — 줄·창은 다시 그리지 않는다(커서가 튀지 않게). 다룬 칸이면 true. */
