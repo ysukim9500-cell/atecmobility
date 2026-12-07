@@ -649,7 +649,10 @@
     var rules0 = JSON.stringify(CR.raw()), booted = false;
     var rulesP = apiRetry('/rest/v1/app_config?id=eq.1&select=*')
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (rows) { if (rows && rows[0] && CR.set(rows[0].cycle_rules) && booted) rulesChanged(); })
+      .then(function (rows) {
+        if (rows && rows[0]) KMAP_KEY = String(rows[0].kakao_js_key || '');          // 운행 칸 지도 열쇠(2026-12-07 기록 A)
+        if (rows && rows[0] && CR.set(rows[0].cycle_rules) && booted) rulesChanged();
+      })
       .catch(function () { });
     Promise.all([syncProfile(), Promise.race([rulesP, new Promise(function (ok) { setTimeout(ok, 2500); })])]).then(function () {
       booted = true;
@@ -1062,7 +1065,7 @@
     keep(6);
     if ((x = take(7))) {
       var cfg = (x.v || [])[0];
-      if (cfg) { setQuarterBounds(cfg.quarter_bounds); rulesNew = !!CR.set(cfg.cycle_rules); ch = true; }   // 서버 기간 설정이 바뀌었나(2026-10-20 연말 마감)
+      if (cfg) { setQuarterBounds(cfg.quarter_bounds); rulesNew = !!CR.set(cfg.cycle_rules); KMAP_KEY = String(cfg.kakao_js_key || ''); ch = true; }   // 서버 기간 설정이 바뀌었나(2026-10-20 연말 마감)
     }
     if (out[7] && out[7].text != null) keep(7);
     x = out[8];
@@ -8901,6 +8904,7 @@
     if (old && H.w.contains(old)) old.parentNode.replaceChild(t.firstChild, old); else H.w.appendChild(t.firstChild);
     pnFit();
     pnSync();
+    kmapFill();          // 운행 칸 지도 자리(있으면) 채우기
   }
   /** 줄을 열다 — how 'key'(Enter · Space)면 초점을 칸 제목으로(마우스면 줄에 그대로).
    *  화면 전체 칸(1279 이하)이면 방문 기록에 우리 칸을 넣고(pnPush) 초점은 늘 칸 제목으로.
@@ -8942,6 +8946,7 @@
       if (ae && ae.isConnected && document.activeElement !== ae) { try { ae.focus({ preventScroll: true }); } catch (e) { } }
     }
     pnFit();
+    kmapFill();          // 운행 칸 지도 — 다시 끼운 칸은 채운 그대로 · 새로 그린 칸만 채운다
   }
   /** 화면을 떠날 때(go · 주소 바뀜) — 1279 이하(칸이 화면 전체가 되는 폭)면 떠나는 화면의 고른 열쇠를 지운다.
    *  메뉴로 돌아왔을 때 화면 전체 칸이 다시 열려 방문 기록 칸이 또 쌓이지 않게. 1280 이상은 그대로 둔다(돌아오면 옆 칸이 다시 열림). */
@@ -10269,7 +10274,12 @@
     tmp.innerHTML = (VIEWS[VIEW] || viewClose)();
     var fresh = tmp.querySelector('#belowF');
     if (!fresh) { render(); return; }
+    // 공용 오른쪽 칸(pn)이 #belowF 안에 있으면(관리 운행 기록 — 2026-12-07 기록 A) render 처럼 옛 칸과 그 안 초점을 잡아 두었다가 같은 칸이면 다시 끼운다
+    var pnPrev = $('pnPane'), pnAe = null;
+    if (pnPrev && (!pnPrev.getAttribute('data-pkey') || !live.contains(pnPrev))) pnPrev = null;
+    if (pnPrev) { var pnA0 = document.activeElement; pnAe = pnA0 && pnPrev.contains(pnA0) ? pnA0 : null; }
     live.innerHTML = fresh.innerHTML;
+    if (live.querySelector('.pnwrap')) { pnAdopt(pnPrev, pnAe); pnAfterRender(); }
     var h1 = $('inner').querySelector('.phead'), h2 = tmp.querySelector('.phead');
     if (h1 && h2) h1.innerHTML = h2.innerHTML;
     // #belowF 밖에 있지만 조건에 따라 바뀌는 조각(건수 등)은 data-live 이름으로 짝지어 고쳐 쓴다.
@@ -10302,7 +10312,7 @@
     if (MORE_RO) MORE_RO.disconnect();      // 지난 그림의 표는 놓는다(아래에서 지금 표만 다시 본다)
     // 행이 많은 표만 자체 스크롤 + 머리글 고정. 짧은 표까지 가두면 답답하다.
     Array.prototype.forEach.call($('inner').querySelectorAll('.scroll[data-rows]'), function (w) {
-      var n = w.querySelectorAll('tbody tr').length;
+      var n = w.querySelectorAll('tbody tr:not(.tdh)').length;     // 폰 날짜 머리 줄(tr.tdh, 관리 운행 기록)은 세지 않는다 — PC 에서는 숨은 줄이라 상자 높이가 바뀌면 안 된다
       w.classList.toggle('tall', n > 22);
       // 표가 오른쪽으로 더 있으면 감싼 상자(.panel)에 「더 있음」 그림자(좁은 화면 CSS 만 그린다, 2026-10-08)
       if (!w.dataset.moreOn) { w.dataset.moreOn = '1'; w.addEventListener('scroll', function () { scrollMore(w); }, { passive: true }); }
@@ -10319,6 +10329,27 @@
     mselSync();             // 여러 줄 골라 지우기 — 고른 칸·띠를 다시 맞춘다(2026-10-19)
     finSyncAll();           // 결재 완료 출력 — 찾기·팀 칸 반쯤·전체 선택·묶기 단추(2026-10-23)
     try { sfSync(); } catch (e) { console.warn('[안전운전 찾기]', e); }   // 관리 안전운전 직원별 — 찾기 맞춤 · 상자 높이 · 스크롤 상자는 사람 줄 수로(2026-12-01, 뒤 keepRestore · navKick 을 멈추지 않게)
+    vtabKeep();             // 옆으로 밀리는 탭 줄 — 밀어 둔 자리 · 고른 탭 보이게(2026-12-07 기록 A Task 4)
+  }
+  /** 탭 줄(.vtabs)이 옆으로 밀리는 폭(폰 — 관리 기록 탭 다섯). 같은 화면을 다시 그리면(10초 새로 받기 · 거름) 밀어 둔 자리 그대로,
+   *  다른 탭에서 왔으면 고른 탭이 다 보이게 굴린다(예전엔 늘 맨 왼쪽부터라 「통행료 정확도」를 눌러 열면 그 탭이 화면 밖이었다). 탭 줄 안만 굴린다(쪽 스크롤은 그대로). */
+  var VTAB_X = { v: '', x: 0 };
+  function vtabKeep() {
+    var n = document.querySelector('#inner nav.vtabs');
+    if (!n) return;
+    if (n.scrollWidth > n.clientWidth + 1) {
+      if (VTAB_X.v === VIEW) { if (n.scrollLeft !== VTAB_X.x) n.scrollLeft = VTAB_X.x; }
+      else {
+        var b = n.querySelector('button.on');
+        if (b) {
+          var br = b.getBoundingClientRect(), nr = n.getBoundingClientRect();
+          if (br.right > nr.right) n.scrollLeft += Math.ceil(br.right - nr.right);
+          else if (br.left < nr.left) n.scrollLeft -= Math.ceil(nr.left - br.left);
+        }
+      }
+    }
+    VTAB_X = { v: VIEW, x: n.scrollLeft };
+    if (!n.dataset.vtx) { n.dataset.vtx = '1'; n.addEventListener('scroll', function () { if (n.isConnected) VTAB_X = { v: VIEW, x: n.scrollLeft }; }, { passive: true }); }
   }
   /** 하이패스 대조 — 고른 건수·합계와 확정 버튼만 제자리에서 고쳐 쓴다. */
   function paintHpCount() {
@@ -11927,6 +11958,29 @@
   }
 
   /* ══════════════════ 운행일지 ══════════════════ */
+  /** 폰 운행 목록 날짜 머리(2026-12-07 기록 A) — 정렬된 줄에서 날이 바뀌는 자리마다 { at: 줄 번호, k: 날 열쇠, n: 그날 운행 수 }.
+   *  n 은 넘겨받은 줄 전부에서 센다(더 보기로 아직 안 그린 줄도) · 머리는 그리는 줄(upto)까지만. */
+  function tripDayHeads(rows, dayOf, upto) {
+    var cnt = {}, out = [], last = null, i, k;
+    for (i = 0; i < rows.length; i++) { k = dayOf(rows[i]); cnt[k] = (cnt[k] || 0) + 1; }
+    for (i = 0; i < Math.min(upto, rows.length); i++) { k = dayOf(rows[i]); if (k !== last) { out.push({ at: i, k: k, n: cnt[k] }); last = k; } }
+    return out;
+  }
+  /** 날 머리 글 — 'YYYY-MM-DD' → 'MM.DD(요)', 여러 기간(해를 넘을 수 있음)이면 'YY.MM.DD(요)' */
+  function tripDayLabel(k, withYear) { return (withYear ? String(k).slice(2, 4) + '.' : '') + dayDow(k); }
+  /** 폰 운행 한 줄(여는 단추 안 · 601 이상은 CSS 가 숨김) — 1줄 이름 · 파트(목적이 업무가 아니면 목적 · 수기) | 거리, 2줄 시각 · 방문처 | 통행료 · 주차.
+   *  통행료 글은 표와 같은 tollCell 그대로(글자만 — 미확정은 빨강). withDate: 날짜 머리가 없을 때(다른 열로 정렬) 2줄 앞에 날짜. */
+  function tripPhoneRow(t, place, withDate) {
+    var p = orgPath(t.username), unk = isUnknownToll(t);
+    var tags = ((t.purpose || '') === BUSINESS ? '' : ' ' + purposeCell(t.purpose)) + (t.is_manual ? ' <span class="kind">수기</span>' : '');
+    var toll = '<span' + (unk ? ' class="tpwarn"' : '') + '>통행료 ' + tollCell(t).replace(/<[^>]*>/g, '') + '</span>' +
+      (Number(t.parking_cost) ? ' · 주차 ' + n0(t.parking_cost) : '');
+    var when = (withDate ? (isMulti() ? ymd(t.start_time).slice(2).replace(/-/g, '.') : md(t.start_time)) + ' ' : '') + hm(t.start_time);
+    return '<span class="tpm"><span class="tpm1"><b class="tpnm">' + esc(nameOf(t.username)) + '</b> <span class="tpun">' + esc(p.unit || '팀 직속') + '</span>' + tags + '</span>' +
+      '<b class="tpkm">' + km(t.distance_km) + 'km</b>' +
+      '<span class="tpm2">' + when + (place ? ' · ' + esc(place) : '') + '</span>' +
+      '<span class="tpto">' + toll + '</span></span>';
+  }
   function tripTable(rows, opt) {
     opt = opt || {};
     if (!rows.length) {
@@ -11975,27 +12029,43 @@
       }, 'date', -1);
     }
     var pg = g ? pageOf(g, rows.length) : { n: rows.length, more: '' };
+    // 관리 화면 운행 기록(2026-12-07 기록 A)은 줄을 누르면 오른쪽 운행 칸(tripPane — 공용 칸 pn) — 줄은 data-pnkey(tabindex 없음) · 날짜 칸이 여는 단추(pnOpenBtn).
+    //   직원 본인 운행 기록 · 줄인 표(마감 화면 최근 운행)는 지금처럼 data-trip → 운행 보기 창(openTrip)
+    var pn = showWho && VIEW === 'a_trips';
+    // 칸 옆에서 빼는 칸(tpx, 2026-12-07 기록 A Task 4) — 1280 이상은 운행 칸(400)이 늘 표 옆이라 아홉 칸이 목록 칸을 넘어 옆으로 밀렸다.
+    //   차량 · 계기판 · 주차 · 방문처는 운행 칸에 다 나온다(부제 차량 · 계기판 · 주차 · 경로). 숨기기는 CSS 가 1280 이상에서만(1279 이하 표는 그대로).
+    //   고를 때마다 칸 수가 바뀌면 표가 흔들리므로 고른 운행이 없어도(빈 칸 글) 같은 칸 수.
+    var X = pn ? ' tpx' : '';
+    var thx = function (s) { return X ? s.replace('<th class="', '<th class="tpx ') : s; };
     // 폰(≤600px)에서는 줄마다 두 줄 카드(table.mc — 2026-10-19 사용성 2차 #7): 날짜·목적·거리 / 방문처·통행료·주차. PC 는 표 그대로.
     var h = '<div class="panel"><div class="scroll" data-rows><table class="mc trtab"><thead><tr>' +
-      th('날짜', 'date', -1) + (showWho ? th('소속 · 이름', 'who', 1) : '') + th('목적', 'purp', 1) + th('차량', 'car', 1) +
-      th('거리', 'dist', -1, true) + (opt.compact ? '' : th('계기판', 'odo', -1, true)) +
-      th('통행료', 'toll', -1, true) + (opt.compact ? '' : th('주차', 'park', -1, true)) +
-      th('방문처', 'place', 1) + '</tr></thead><tbody>';
-    rows.slice(0, pg.n).forEach(function (t) {
+      th('날짜', 'date', -1) + (showWho ? th('소속 · 이름', 'who', 1) : '') + th('목적', 'purp', 1) + thx(th('차량', 'car', 1)) +
+      th('거리', 'dist', -1, true) + (opt.compact ? '' : thx(th('계기판', 'odo', -1, true))) +
+      th('통행료', 'toll', -1, true) + (opt.compact ? '' : thx(th('주차', 'park', -1, true))) +
+      thx(th('방문처', 'place', 1)) + '</tr></thead><tbody>';
+    // 폰 운행 목록(관리 운행 기록 · 600 이하 — 시안 「기록 A — 폰 화면」): 날짜 머리 줄(tr.tdh) 아래 운행마다 두 줄(여는 단추 안 .tpm).
+    //   머리는 날 순서로 정렬했을 때만(다른 열로 정렬하면 같은 날이 흩어져 묶음이 거짓이 된다). 601 이상은 머리 줄 · .tpm 을 CSS 가 숨긴다(표 그대로).
+    var byDate = pn && String(SORTS[g] || SORT_DEF[g] || '').split(':')[0] === 'date';
+    var heads = {};
+    if (byDate) tripDayHeads(rows, function (t) { return ymd(t.start_time); }, pg.n).forEach(function (x) { heads[x.at] = x; });
+    rows.slice(0, pg.n).forEach(function (t, i) {
       var place = t.visit_place || t.end_address || '';
-      h += '<tr class="clk' + (flags[t.id] ? ' flagged' : '') + '" tabindex="0" data-trip="' + t.id + '">' +
-        // 여러 해를 함께 볼 때는 연도가 없으면 어느 해인지 알 수 없다.
-        '<td class="m1"><span class="lead">' + (isMulti() ? ymd(t.start_time).slice(2).replace(/-/g, '.') : md(t.start_time)) +
+      if (heads[i]) h += '<tr class="tdh"><td colspan="9"><b>' + esc(tripDayLabel(heads[i].k, isMulti())) + '</b><span>' + n0(heads[i].n) + '건</span></td></tr>';
+      // 여러 해를 함께 볼 때는 연도가 없으면 어느 해인지 알 수 없다.
+      var dc = '<span class="lead">' + (isMulti() ? ymd(t.start_time).slice(2).replace(/-/g, '.') : md(t.start_time)) +
         '</span> <span class="dim">' + hm(t.start_time) + '</span>' +
-        (t.is_manual ? ' <span class="kind">수기</span>' : '') + '</td>' +
+        (t.is_manual ? ' <span class="kind">수기</span>' : '');
+      h += '<tr class="clk' + (flags[t.id] ? ' flagged' : '') + '"' +
+        (pn ? ' data-pnkey="' + esc(String(t.id)) + '"' : ' tabindex="0" data-trip="' + t.id + '"') + '>' +
+        '<td class="m1">' + (pn ? pnOpenBtn('<span class="tpd">' + dc + '</span>' + tripPhoneRow(t, place, !byDate), PN_SEL.a_trips === String(t.id)) : dc) + '</td>' +
         (showWho ? whoCell(t.username).replace('<td class="whoc">', '<td class="whoc m1">') : '') +
         '<td class="m1">' + purposeCell(t.purpose) + '</td>' +
-        '<td class="mx">' + esc(t.plate_no || '—') + '</td>' +
+        '<td class="mx' + X + '">' + esc(t.plate_no || '—') + '</td>' +
         '<td class="n mr" data-u="km">' + km(t.distance_km) + '</td>' +
-        (opt.compact ? '' : '<td class="n dim mx" style="white-space:nowrap">' + n0(t.start_odometer) + ' → ' + n0(t.end_odometer) + '</td>') +
+        (opt.compact ? '' : '<td class="n dim mx' + X + '" style="white-space:nowrap">' + n0(t.start_odometer) + ' → ' + n0(t.end_odometer) + '</td>') +
         '<td class="n" data-l="통행료">' + tollCell(t) + '</td>' +
-        (opt.compact ? '' : '<td class="n' + (t.parking_cost ? '' : ' mx') + '" data-l="주차">' + (t.parking_cost ? n0(t.parking_cost) : '—') + '</td>') +
-        '<td class="el m2" title="' + esc(place) + '">' + esc(place) + '</td></tr>';
+        (opt.compact ? '' : '<td class="n' + (t.parking_cost ? '' : ' mx') + X + '" data-l="주차">' + (t.parking_cost ? n0(t.parking_cost) : '—') + '</td>') +
+        '<td class="el m2' + X + '" title="' + esc(place) + '">' + esc(place) + '</td></tr>';
     });
     return h + '</tbody></table></div>' + pg.more + '</div>';
   }
@@ -12113,7 +12183,14 @@
       seg('manual', '수기', base.filter(function (t) { return t.is_manual; }).length) +
       '</div></div>';
 
-    h += sect(n0(rows.length) + '건', km(t2.km) + 'km · 업무용 운행분 ' + won(t2.cost) + ' (영수증 제외)', '', tripTable(rows)) + '</div>';
+    // 관리 화면(2026-12-07 기록 A) — 표 + 오른쪽 운행 칸(tripPane). 칸이 읽는 것 = 표에 든 운행(거름 · 찾기 · 칩을 지난 것 — 빠지면 칸을 조용히 닫는다)
+    var tbl = tripTable(rows);
+    // 운행이 없으면 칸을 두지 않는다(현황 A 와 같음 — 「운행을 골라 주세요」가 「운행 기록이 없어요」 옆에 서지 않게)
+    if (isAll() && VIEW === 'a_trips' && rows.length) {
+      TRIP_PN = {}; rows.forEach(function (t) { TRIP_PN[String(t.id)] = 1; });
+      tbl = pnWrap('a_trips', tbl, tripPane, { t: '운행을 골라 주세요', d: '왼쪽 표에서 운행을 누르면 경로와 비용이 여기에 보여요.' });
+    }
+    h += sect(n0(rows.length) + '건', km(t2.km) + 'km · 업무용 운행분 ' + won(t2.cost) + ' (영수증 제외)', '', tbl) + '</div>';
     return h;
 
     function seg(k, label, n, warnish) {
@@ -12123,6 +12200,258 @@
         (warnish ? ' warnish' : '') + '">' + esc(label) +
         (n ? '<span class="c">' + n0(n) + '</span>' : '') + '</button>';
     }
+  }
+
+  /* ── 운행 한 건 글 도우미 — 운행 보기 창(openTrip)과 관리 운행 칸(tripPane)이 같이 쓴다(2026-12-07 기록 A 고침 1). 글은 여기 한 곳, 모양(굵게 · 감싸는 태그)은 부르는 쪽 ── */
+  /** 고칠 수 없을 때 안내 — 잠김(결재 중 · 끝남) · 여러 기간 보기 */
+  var TRIP_LOCKED_MSG = '결재 중이거나 끝난 기간이라 고칠 수 없어요.', TRIP_MULTI_MSG = '여러 기간을 함께 볼 때는 조회만 돼요.';
+  /** 계기판 — run = 「출발 → 도착」(반올림 표기) · km = 「(N km)」(odoKm — 반올림한 계기판끼리 뺀 것) */
+  function tripOdo(t) { return { run: n0(t.start_odometer) + ' → ' + n0(t.end_odometer), km: '(' + n0(odoKm(t)) + 'km)' }; }
+  /** 유류비 아래 글(HTML — 지역은 esc) — 「지역 · Y년 Q분기 단가」 */
+  function tripFuelNote(t) {
+    var qq = quarterOf(t.start_time);
+    return esc(region(t.start_address, t.start_lat, t.start_lng)) + ' · ' + qq.y + '년 ' + qq.q + '분기 단가';
+  }
+  /** 통행료 금액(HTML) — 미확정 · 없음 · 면제는 표와 같은 딱지(tollCell), 아니면 금액(bold 면 <b>) */
+  function tripTollAmt(t, bold) {
+    if (isUnknownToll(t) || Number(t.toll_cost) === 0) return tollCell(t);
+    return bold ? '<b>' + won(t.toll_cost) + '</b>' : won(t.toll_cost);
+  }
+  /** 고치기 문 — locked(잠김) · multi(여러 기간 보기 — 잠기지 않았을 때만) · cyc(그 운행 기간 열쇠) · cycLabel(「N월분 열어 수정」) */
+  function tripEditGate(t) {
+    var locked = apprLocked(t), tc = cycleOfMs(Number(t.start_time));
+    return { locked: locked, multi: !locked && isMulti(), cyc: cycKey(tc), cycLabel: CR.short(tc) + ' 열어 수정' };
+  }
+
+  /** 관리 운행 기록 칸이 읽는 것 — viewTrips 가 그릴 때마다 표에 든 운행 id(null = 거르지 않음). */
+  var TRIP_PN = null;
+  /** 받아 둔 운행 근거(HP.ej — hpFetchEj)에서 하이패스 원본 경로 — 운행 주인 폴더의 것 먼저(결재 문서 · R15 와 같은 잣대), 없으면 꼴이 맞는 것.
+   *  돌려주는 것: 경로 · ''(받았는데 원본 없음) · null(아직 안 받음). */
+  function tripHpPdf(t) {
+    var cache = HP.ej || {}, k = String(t.id);
+    if (!Object.prototype.hasOwnProperty.call(cache, k)) return null;
+    var ej = cache[k];
+    if (typeof ej === 'string') { try { ej = JSON.parse(ej); } catch (e) { ej = null; } }
+    var ob = function (v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : null; };
+    var o = ob(ej), pv = o && ob(o.prev);
+    var ls = o && Array.isArray(o.lines) && o.lines.length ? o.lines : pv && Array.isArray(pv.lines) ? pv.lines : [];
+    var ok = window.Hipass && window.Hipass.pdfOk, own = '', any = '';
+    ls.forEach(function (x) {
+      var p = x && typeof x.pdf === 'string' ? x.pdf : '';
+      if (!p) return;
+      if (!ok || ok(p, t.username)) { if (!own) own = p; } else if (ok(p) && !any) any = p;
+    });
+    return own || any;
+  }
+  /** 칸의 「하이패스 원본」 — 영수증 화면 「원본」과 같은 길(저장소 원본을 새 탭으로). 근거는 그때 받는다(hpFetchEj — 읽기만).
+   *  새 탭은 누른 그 순간 먼저 연다(받은 뒤에 열면 브라우저가 팝업으로 막는다) · 원본이 없거나 못 받으면 그 탭을 닫고 알린다. */
+  function tripHpOpen(id) {
+    var t = TRIPS.filter(function (x) { return String(x.id) === String(id); })[0];
+    if (!t) return;
+    var w = null;
+    try { w = window.open('', '_blank'); } catch (e) { w = null; }
+    var fail = function (none) {
+      if (w) { try { w.close(); } catch (e) { } }
+      toast(none ? '이 운행에는 붙은 하이패스 원본이 없어요.' : '하이패스 원본을 불러오지 못했어요. 잠시 후 다시 해 주세요.', true);
+    };
+    hpFetchEj([t.id]).then(function () {
+      var p = tripHpPdf(t);
+      if (!p) {
+        fail(p === '');
+        if (p === '') render();          // 칩을 걷는다(받아 둔 근거에 원본이 없다)
+        return;
+      }
+      var url = photoUrl(p);
+      // 먼저 연 탭이 있으면 그 탭만 쓴다(못 옮기면 닫고 알림 — 두 번째 탭을 열지 않는다). 처음부터 막혔으면(팝업 막음) 그때만 새로 연다
+      if (w) { try { w.opener = null; w.location.href = url; } catch (e) { fail(false); } return; }
+      window.open(url, '_blank', 'noopener');
+    }).catch(function () { fail(false); });
+  }
+
+  /* ── 운행 칸 지도(2026-12-07 기록 A Task 3 — 카카오 지도) ──
+     열쇠 = app_config.kakao_js_key(배포 때 넣는 값 · 소스에 박지 않는다). SDK 는 처음 그릴 때 한 번만 싣고(autoload=false → kakao.maps.load) 약속 하나를 돌려쓴다.
+     못 실으면(도메인 막힘 · 오프라인 · 8초) 그 실패를 기억해 다시 부르지 않는다. 열쇠가 없으면 싣지 않고 바로 「못 불러옴」.
+     경로(trips.path_points)는 고른 운행만 받아 id 별로 둔다. 지도 자리(.tpmap)는 높이 고정이라 받는 동안 · 실패해도 칸이 움직이지 않는다.
+     칸 노드를 다시 끼우면(pnAdopt) 채운 자리가 그대로고, 같은 운행 칸을 새로 그려도 만든 지도를 옮겨 끼운다(지도를 다시 만들지 않음). */
+  var KMAP_KEY = '';
+  var KMAP_MSG = { load: '지도를 불러오고 있어요', none: '경로가 없는 운행이에요', fail: '지도를 못 불러왔어요' };
+  var KMAP_RED = '#D70051';   // 브랜드 빨강(driving-v2.html --red)
+  var KMAP_MAX = 800;         // 선에 쓰는 점 상한(넘으면 고르게 솎음)
+  var KMAP_P = null;          // SDK 싣기 약속(성공 · 실패 모두 기억)
+  var KMAP_CUR = null;        // 마지막에 만든 지도 { id, box, map, bounds }
+  var KPATH = {};             // 운행 id → 경로 약속(Array<[lat, lng]>)
+  /** path_points 글("lat,lng,…;lat,lng,…" — 3 · 5필드, 옛 2필드도) → [[lat, lng], …]. 서버 recalc-toll parsePathLoose 와 같은 규칙에
+   *  0,0 · 있을 수 없는 좌표를 뺀다. 빈 글 · "null" → []. KMAP_MAX 점을 넘으면 처음 · 끝을 남기고 고르게 솎는다. */
+  function parsePathPts(s) {
+    var out = [];
+    if (s == null) return out;
+    String(s).split(';').forEach(function (tok) {
+      var p = tok.split(',');
+      if (p.length < 2) return;
+      var la = parseFloat(p[0]), ln = parseFloat(p[1]);
+      if (!isFinite(la) || !isFinite(ln) || (la === 0 && ln === 0) || Math.abs(la) > 90 || Math.abs(ln) > 180) return;
+      out.push([la, ln]);
+    });
+    if (out.length <= KMAP_MAX) return out;
+    var res = [], n = out.length;
+    for (var i = 0; i < KMAP_MAX; i++) res.push(out[Math.round(i * (n - 1) / (KMAP_MAX - 1))]);
+    return res;
+  }
+  /** 카카오 지도 SDK 를 한 번만 싣는다 — 약속 하나를 돌려쓴다(실패도 기억). 열쇠가 없으면 싣지 않고 바로 실패(기억하지 않음 — 나중에 받은 열쇠로 싣게). */
+  function kmapLoad() {
+    if (KMAP_P) return KMAP_P;
+    var key = String(KMAP_KEY || '').trim();
+    if (!key) return Promise.reject(new Error('kmap: no key'));
+    KMAP_P = new Promise(function (ok, no) {
+      var done = false, tm = 0;
+      var fin = function (y) { if (done) return; done = true; clearTimeout(tm); if (y) ok(); else no(new Error('kmap: load failed')); };
+      tm = setTimeout(function () { fin(false); }, 8000);
+      var s = document.createElement('script');
+      s.async = true;
+      s.src = 'https://dapi.kakao.com/v2/maps/sdk.js?appkey=' + encodeURIComponent(key) + '&autoload=false';
+      s.onload = function () { try { window.kakao.maps.load(function () { fin(true); }); } catch (e) { fin(false); } };
+      s.onerror = function () { fin(false); };
+      document.head.appendChild(s);
+    });
+    return KMAP_P;
+  }
+  /** 고른 운행 하나의 경로 — 받은 것은 id 별로 둔다(못 받으면 두지 않음 — 다음에 다시). 줄이 없으면(볼 수 없는 운행) 경로 없음. */
+  function tripPath(id) {
+    var k = String(id);
+    if (KPATH[k]) return KPATH[k];
+    var p = KPATH[k] = apiRetry('/rest/v1/trips?id=eq.' + encodeURIComponent(k) + '&select=path_points')
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (rows) { return parsePathPts(Array.isArray(rows) && rows[0] ? rows[0].path_points : ''); });
+    p.catch(function () { if (KPATH[k] === p) delete KPATH[k]; });
+    return p;
+  }
+  /** 지도 그리기 — 선(브랜드 빨강 · 굵기 4) + 출발 · 도착 표시 + 경로에 맞춤. 휠은 칸 스크롤에 둔다(scrollwheel false).
+   *  화면 전체 칸(1279 이하 · pnSheet)이면 끌기도 끈다(draggable false) — 한 손가락으로 끌면 지도가 아니라 칸이 스크롤된다. */
+  function kmapDraw(el, pts, id) {
+    var K = window.kakao.maps, box = document.createElement('div');
+    box.className = 'tpkm';
+    el.textContent = '';
+    el.appendChild(box);
+    var path = pts.map(function (p) { return new K.LatLng(p[0], p[1]); });
+    var b = new K.LatLngBounds();
+    path.forEach(function (ll) { b.extend(ll); });
+    var map = new K.Map(box, { center: path[0], level: 6, scrollwheel: false, draggable: !pnSheet() });
+    new K.Polyline({ map: map, path: path, strokeWeight: 4, strokeColor: KMAP_RED, strokeOpacity: 0.9, strokeStyle: 'solid' });
+    new K.Marker({ map: map, position: path[0], title: '출발' });
+    new K.Marker({ map: map, position: path[path.length - 1], title: '도착' });
+    map.setBounds(b);
+    KMAP_CUR = { id: String(id), box: box, map: map, bounds: b };
+    el.setAttribute('data-kst', 'map');
+  }
+  /** 지금 칸의 그 운행 지도 자리(없으면 null — 칸이 닫혔거나 다른 운행으로 옮김) */
+  function kmapSlot(id) {
+    return Array.prototype.filter.call(document.querySelectorAll('#pnPane .tpmap[data-trip-map]'), function (e) { return e.getAttribute('data-trip-map') === id; })[0] || null;
+  }
+  /** 지도 자리에 글 한 줄(none 경로 없음 · fail 못 불러옴) */
+  function kmapMsg(s, k) { s.setAttribute('data-kst', k); s.innerHTML = '<span>' + esc(KMAP_MSG[k]) + '</span>'; }
+  /** 경로 · SDK 를 기다린 뒤 — 그 사이 칸이 닫혔거나 다른 운행이면 버린다. 경로 없음이 먼저(열쇠 · SDK 와 상관없는 운행 성질). */
+  function kmapDone(id, pts, ok) {
+    var s = kmapSlot(id);
+    if (!s || s.getAttribute('data-kst') !== 'load') return;
+    if (pts && pts.length < 2) { kmapMsg(s, 'none'); return; }
+    if (!pts || !ok) { kmapMsg(s, 'fail'); return; }
+    try { kmapDraw(s, pts, id); } catch (e) { console.warn('지도 — 그리지 못함:', e && e.message); kmapMsg(s, 'fail'); }
+  }
+  /** 칸을 그리거나 다시 끼운 뒤(pnPaint · pnAdopt) — 아직 손대지 않은 지도 자리만 채운다(채운 자리는 data-kst 가 있어 그대로). */
+  function kmapFill() {
+    var s = document.querySelector('#pnPane .tpmap[data-trip-map]');
+    if (!s || s.getAttribute('data-kst')) return;
+    var id = s.getAttribute('data-trip-map') || '', C = KMAP_CUR;
+    if (C && C.id === id && C.box) {
+      s.textContent = '';
+      s.appendChild(C.box);
+      s.setAttribute('data-kst', 'map');
+      try { C.map.relayout(); C.map.setBounds(C.bounds); } catch (e) { }
+      return;
+    }
+    s.setAttribute('data-kst', 'load');
+    var lp = kmapLoad().then(function () { return true; }, function () { return false; });
+    Promise.all([tripPath(id), lp]).then(function (r) { kmapDone(id, r[0], r[1]); }, function () { kmapDone(id, null, false); });
+  }
+  /** 관리 운행 기록 오른쪽 운행 칸(2026-12-07 기록 A — 공용 칸 pn · 본보기 statusPane) — 제목 날짜 시간~시간 · 부제 이름 · 팀(파트) · 차량 · 칩 목적(+ 수기) /
+   *  지도 자리(.tpmap — 높이 고정, Task 3 이 채움) · 경로 · 계기판(openTrip 과 같은 글) · 통행료(tollCell 딱지 · 출처 · 하이패스 원본) · 주차(연결된 영수증 수) ·
+   *  안전(safeScore · safeGrade + 과속 · 급가속 · 급감속 · 최고 속도) · 영수증(작은 그림 4장 + 외 N장 — 누르면 영수증 화면 「사진」과 같은 새 탭) /
+   *  아래 줄 고치기([data-edit] — 잠김 · 여러 기간이면 openTrip 과 같은 안내 · N월분 열어 수정) · 원본 크게(tripBigSrc — 없으면 단추 없음) · 이 사람 기록 전체(사람 거름 — 사람 고르기와 같은 값).
+   *  돈 · 점수는 지금 함수 그대로. 표에서 빠진 운행이면 null(칸을 조용히 닫는다). sig = 칸에 보이는 글 전체의 지문. */
+  /** 운행에 연결된 영수증(날짜 · id 차례) — 칸 영수증 칸 · 「원본 크게」가 같은 차례로 본다 */
+  function tripEvs(k) {
+    return EVID.filter(function (e) { return e.trip_id != null && String(e.trip_id) === k; })
+      .sort(function (a, b) { return (Number(a.date_millis) || 0) - (Number(b.date_millis) || 0) || String(a.id).localeCompare(String(b.id)); });
+  }
+  /** 「원본 크게」가 열 것 — { ph: 사진이 있는 첫 영수증의 사진 경로 } · 없으면 { hp: true }(하이패스 원본 — 칸 「하이패스 원본」과 같은 조건) · 둘 다 없으면 null */
+  function tripBigSrc(t) {
+    var ph = '';
+    tripEvs(String(t.id)).some(function (e) { ph = e.photo_path || e.scan_path || ''; return !!ph; });
+    if (ph) return { ph: ph };
+    return Number(t.toll_hipass) > 0 && tripHpPdf(t) !== '' ? { hp: true } : null;
+  }
+  /** 「원본 크게」 — 영수증 사진은 작은 그림과 같은 새 탭(photoUrl) · 하이패스는 tripHpOpen */
+  function tripBigOpen(id) {
+    var t = TRIPS.filter(function (x) { return String(x.id) === String(id); })[0];
+    var s = t ? tripBigSrc(t) : null;
+    if (!s) return;
+    if (s.ph) window.open(photoUrl(s.ph), '_blank', 'noopener');
+    else tripHpOpen(t.id);
+  }
+  function tripPane(id) {
+    var k = String(id == null ? '' : id);
+    if (!k || (TRIP_PN && !TRIP_PN[k])) return null;
+    var t = TRIPS.filter(function (x) { return String(x.id) === k; })[0];
+    if (!t) return null;
+    var u = t.username, nm = nameOf(u), p = orgPath(u);
+    var sec = function (key, title, inner) { return '<section class="pnsec" data-sec="' + key + '">' + (title ? '<h3>' + esc(title) + '</h3>' : '') + inner + '</section>'; };
+    var kv = function (l, v, cls) { return '<div class="pnkv' + (cls ? ' ' + cls : '') + '"><span>' + esc(l) + '</span><b>' + v + '</b></div>'; };
+    var title = dayDow(ymd(t.start_time)) + ' ' + hm(t.start_time) + (t.end_time ? '~' + hm(t.end_time) : '');   // 시안처럼 요일까지(12.03(목) 13:00~14:10)
+    var sub = [nm, orgName(p) + (p.unit ? '(' + p.unit + ')' : ''), t.plate_no || ''].filter(Boolean).join(' · ');
+    var chip = purposeCell(t.purpose) + (t.is_manual ? '<span class="kind">수기</span>' : '');
+    var body = '';
+    // 지도 자리 — 높이 고정(받는 동안 · 못 불러와도 칸이 움직이지 않게). 칸을 그린 뒤 kmapFill 이 채운다(지도 · 경로 없음 · 못 불러옴)
+    body += sec('map', '', '<div class="tpmap" data-trip-map="' + esc(k) + '"><span>' + esc(KMAP_MSG.load) + '</span></div>');
+    body += sec('route', '경로', kv('출발지', esc(t.start_address || '—'), 'tpaddr') + kv('도착지', esc(t.end_address || '—'), 'tpaddr') +
+      kv('방문처', esc(t.visit_place || '—'), 'tpaddr'));
+    // 계기판 · 유류비 단가 글 · 통행료 금액 · 고치기 문은 운행 보기 창(openTrip)과 같은 도우미 — 글이 늘 같다
+    var od = tripOdo(t);
+    body += sec('odo', '계기판', kv('계기판', od.run + ' <span class="dim">' + od.km + '</span>') +
+      kv('주행거리', km(t.distance_km) + 'km') +
+      kv('유류비', won(tripFuel(t)) + '<span class="tpsm">' + tripFuelNote(t) + '</span>'));
+    // 통행료 — 금액(미확정 · 없음 · 면제는 표와 같은 딱지) · 출처 · 하이패스 원본(하이패스로 맞춘 운행 · 받아 둔 근거에 원본이 없다고 알면 칩 없음)
+    var hp = Number(t.toll_hipass) > 0 && tripHpPdf(t) !== '';
+    body += sec('toll', '통행료', kv('금액', tripTollAmt(t, false)) +
+      (t.toll_source ? kv('출처', esc(tollSrcShow(t.toll_source)), 'tpaddr') : '') +
+      (hp ? '<div class="tphprow"><button type="button" class="btn tphp" id="tpHp" data-fk="tpHp" data-tphp="' + esc(k) + '" title="하이패스 원본 PDF를 새 탭으로 열어요">' +
+        ic('receipt', 15) + '하이패스 원본</button></div>' : ''));
+    var ev = tripEvs(k), big = tripBigSrc(t);
+    body += sec('park', '주차', kv('금액', t.parking_cost ? won(t.parking_cost) : '—') + kv('연결된 영수증', n0(ev.length) + '장'));
+    // 안전 — 수기 운행은 평가하지 않는다(safeScore 정책 · 안전운전 화면과 같음)
+    var sc = safeScore(t), g = safeGrade(sc);
+    body += sec('safe', '안전', kv('점수', t.is_manual ? '<span class="dim">평가 안 함</span>' : n0(sc) + '점 <span class="st ' + g[2] + '">' + esc(g[1]) + '</span>') +
+      kv('과속', n0(t.overspeed_count) + '회') + kv('급가속', n0(t.rapid_accel_count) + '회') + kv('급감속', n0(t.rapid_decel_count) + '회') +
+      kv('최고 속도', n0(t.max_speed_kmh) + 'km/h'));
+    var tiles = ev.slice(0, 4).map(function (e) {
+      var ph = e.photo_path || e.scan_path, lab = (e.category || '영수증') + ' ' + won(e.amount);
+      return ph ? '<a class="tprc" href="' + esc(photoUrl(ph)) + '" target="_blank" rel="noopener" title="' + esc(lab) + '"><img src="' + esc(photoUrl(ph)) + '" alt="' + esc(lab) + '" loading="lazy"></a>'
+        : '<span class="tprc none" title="' + esc(lab) + '">사진 없음</span>';
+    }).join('');
+    body += sec('rcpt', '영수증', ev.length ? '<div class="tprcs">' + tiles + (ev.length > 4 ? '<span class="tpmore">외 ' + n0(ev.length - 4) + '장</span>' : '') + '</div>'
+      : '<p class="pnone">연결된 영수증이 없어요.</p>');
+    // 아래 줄 — 고치기(잠김 · 여러 기간이면 openTrip 과 같은 안내) · 이 사람 기록 전체
+    var gate = tripEditGate(t), foot = '';
+    if (gate.locked) foot += '<span class="tpnote">' + TRIP_LOCKED_MSG + '</span>';
+    else if (gate.multi) {
+      foot += '<span class="tpnote">' + TRIP_MULTI_MSG + '</span>' +
+        '<button type="button" class="btn pri" id="tpCyc" data-fk="tpCyc" data-cyc="' + gate.cyc + '">' + gate.cycLabel + '</button>';
+    } else foot += '<button type="button" class="btn pri" id="tpEdit" data-fk="tpEdit" data-edit="' + esc(k) + '">' + ic('edit', 15) + '고치기</button>';
+    // 원본 크게 — 첫 영수증 사진 · 없으면 하이패스 원본 · 둘 다 없으면 단추 없음. 폰(600 이하)은 현황 칸 인쇄처럼 ⋯ 메뉴 안(단추 셋이 한 줄에 안 들어간다)
+    var bigT = big && big.ph ? '첫 영수증 사진을 새 탭으로 크게 열어요' : '하이패스 원본 PDF를 새 탭으로 열어요';
+    if (big) foot += '<button type="button" class="btn tpbig" id="tpBig" data-fk="tpBig" data-tpbig="' + esc(k) + '" title="' + bigT + '">' + ic('receipt', 15) + '원본 크게</button>';
+    foot += '<button type="button" class="btn" id="tpWho" data-fk="tpWho" data-tpwho="' + esc(u) + '" title="' + esc(nm + ' 님 운행 기록만 보기') + '">' + ic('list', 15) + '이 사람 기록 전체</button>';
+    if (big) foot += '<span class="pnmore">' + kmenu('더 보기', [['data-tpbig="' + esc(k) + '"', '원본 크게']]) + '</span>';
+    return { title: title, sub: sub, chip: chip, body: body, foot: foot, sig: strSig(title + '|' + sub + '|' + chip + body + foot) };
   }
 
   /* ══════════════════ 기록 점검 ══════════════════ */
@@ -16920,18 +17249,18 @@ window.EduGuard = {
     $('pTitle').textContent = md(t.start_time) + ' ' + hm(t.start_time) +
       (t.end_time ? '~' + hm(t.end_time) : '');
     $('pSub').textContent = (u.name || t.username) + ' · ' + (t.plate_no || '');
-    var qq = quarterOf(t.start_time);
+    // 계기판 · 유류비 단가 글 · 통행료 금액 · 고치기 문은 관리 운행 칸(tripPane)과 같은 도우미(tripOdo · tripFuelNote · tripTollAmt · tripEditGate) — 둘이 늘 같은 글
+    var od = tripOdo(t);
     var kv = [
       ['운행목적', purposeCell(t.purpose)],
       ['출발지', esc(t.start_address || '—')],
       ['도착지', esc(t.end_address || '—')],
       ['방문처', esc(t.visit_place || '—')],
-      ['계기판', '<b style="white-space:nowrap">' + n0(t.start_odometer) + ' → ' + n0(t.end_odometer) + '</b> <span class="dim">(' + n0(odoKm(t)) + 'km)</span>'],
+      ['계기판', '<b style="white-space:nowrap">' + od.run + '</b> <span class="dim">' + od.km + '</span>'],
       ['주행거리', '<b>' + km(t.distance_km) + 'km</b>'],
-      ['유류비', '<b>' + won(tripFuel(t)) + '</b><div class="dim" style="font-size:12px">' +
-        esc(region(t.start_address, t.start_lat, t.start_lng)) + ' · ' + qq.y + '년 ' + qq.q + '분기 단가</div>'],
+      ['유류비', '<b>' + won(tripFuel(t)) + '</b><div class="dim" style="font-size:12px">' + tripFuelNote(t) + '</div>'],
       // 통행료·주차비 금액 모양을 같게(₩ · 굵게, 2026-10-16 3차) — 미확정·없음·면제는 표와 같은 딱지
-      ['통행료', (isUnknownToll(t) || Number(t.toll_cost) === 0 ? tollCell(t) : '<b>' + won(t.toll_cost) + '</b>') + (t.toll_source ?'<div class="dim" style="font-size:12px">' + esc(tollSrcShow(t.toll_source)) + '</div>' : '')],
+      ['통행료', tripTollAmt(t, true) + (t.toll_source ?'<div class="dim" style="font-size:12px">' + esc(tollSrcShow(t.toll_source)) + '</div>' : '')],
       ['주차비', t.parking_cost ? '<b>' + won(t.parking_cost) + '</b>' : '—'],
       ['입력', t.is_manual ? '수기 입력' : '자동 기록'],
       ['안전', '과속 ' + n0(t.overspeed_count) + ' · 급가속 ' + n0(t.rapid_accel_count) +
@@ -16940,16 +17269,15 @@ window.EduGuard = {
     $('pBody').innerHTML = kv.map(function (r) {
       return '<div class="kv"><div class="k">' + r[0] + '</div><div class="v">' + r[1] + '</div></div>';
     }).join('');
-    var locked = apprLocked(t);
     // 여러 주기를 함께 볼 때는 '조회 전용'이라고 해 놓았다 — 고치려면 그 달을 열게 한다.
-    var tc = cycleOfMs(Number(t.start_time));
-    $('pFoot').innerHTML = locked
-      ? '<span class="dim" style="font-size:12px;flex:1">결재 중이거나 끝난 기간이라 고칠 수 없어요.</span>' +
+    var gate = tripEditGate(t);
+    $('pFoot').innerHTML = gate.locked
+      ? '<span class="dim" style="font-size:12px;flex:1">' + TRIP_LOCKED_MSG + '</span>' +
         '<button class="btn" data-close>닫기</button>'
-      : isMulti()
-        ? '<span class="dim" style="font-size:12px;flex:1">여러 기간을 함께 볼 때는 조회만 돼요.</span>' +
+      : gate.multi
+        ? '<span class="dim" style="font-size:12px;flex:1">' + TRIP_MULTI_MSG + '</span>' +
           '<button class="btn" data-close>닫기</button>' +
-          '<button class="btn pri" data-cyc="' + cycKey(tc) + '">' + CR.short(tc) + ' 열어 수정</button>'
+          '<button class="btn pri" data-cyc="' + gate.cyc + '">' + gate.cycLabel + '</button>'
         : '<span style="flex:1"></span><button class="btn" data-close>닫기</button>' +
           '<button class="btn pri" data-edit="' + t.id + '">수정</button>';
     $('panel').classList.add('open');
@@ -17083,8 +17411,9 @@ window.EduGuard = {
     h += '</div>';
 
     $('pBody').innerHTML = h;
+    // 취소 = 운행 보기로 돌아감(data-trip → openTrip). 관리 운행 기록은 오른쪽 운행 칸이 운행 보기라 창만 닫는다(2026-12-07 기록 A)
     $('pFoot').innerHTML = '<span style="flex:1"></span>' +
-      '<button class="btn" data-trip="' + t.id + '" data-cancel>취소</button>' +     // data-cancel — 아래 줄 끝으로(footOrder, 2026-10-20 단추 차례 통일)
+      '<button class="btn" ' + (VIEW === 'a_trips' ? 'data-close' : 'data-trip="' + t.id + '"') + ' data-cancel>취소</button>' +     // data-cancel — 아래 줄 끝으로(footOrder, 2026-10-20 단추 차례 통일)
       '<button class="btn pri" id="btnSaveTrip" data-id="' + t.id + '">저장</button>';
     $('panel').classList.add('open');
     document.querySelectorAll('input[name="eParkM"]').forEach(function (x) { x.addEventListener('change', function () {
@@ -17437,7 +17766,7 @@ window.EduGuard = {
         TRIP_CACHE = {};
         AUDIT = null;
         toastOk(note, res.j.warning);
-        if (res.j.row && res.j.row.id != null) markJust(['tr[data-trip="' + res.j.row.id + '"]']);   // 움직임 ② — 넣은 운행 줄
+        if (res.j.row && res.j.row.id != null) markJust(['tr[data-trip="' + res.j.row.id + '"]', 'tr[data-pnkey="' + res.j.row.id + '"]']);   // 움직임 ② — 넣은 운행 줄(관리 운행 기록은 칸 줄)
         closePanel();
         loadAll();                            // 밀린 운행까지 서버 값으로 다시 받는다
       }).catch(function () {
@@ -17526,7 +17855,7 @@ window.EduGuard = {
         AUDIT = null;
         TRIP_CACHE = {};                     // 다른 기간으로 갔다 왔을 때 고치기 전 값이 나오지 않게
         toastOk((res.j.changed || []).join('·') + ' 항목을 고쳤어요.', res.j.warning);
-        markJust(['tr[data-trip="' + id + '"]']);   // 움직임 ② — 고친 운행 줄
+        markJust(['tr[data-trip="' + id + '"]', 'tr[data-pnkey="' + id + '"]']);   // 움직임 ② — 고친 운행 줄(관리 운행 기록은 칸 줄)
         closePanel(); paintPills(); render();
       }).catch(function () {
         btn.disabled = false; btn.textContent = '저장';
@@ -17675,10 +18004,10 @@ window.EduGuard = {
   var ORGBAR_VIEWS = ['a_status', 'a_trips', 'a_check', 'a_evid', 'a_safety', 'a_final'];
   /* ── A안: 한 단계로 묶인 화면 사이의 탭, 단계 화면 맨 아래 '다음 단계' ── */
   // 하이패스 대조·통행료 채우기의 위 탭(「← 영수증」·「하이패스 PDF」)은 뺐다 — 돌아가는 길은 맨 아래 「← 통행료로 돌아가기」 하나(2026-10-15 2차)
-  var TAB_OF = { trips: 'rec', check: 'rec', a_trips: 'arec', a_check: 'arec', a_evid: 'arec' };
+  var TAB_OF = { trips: 'rec', check: 'rec', a_trips: 'arec', a_check: 'arec', a_evid: 'arec', a_safety: 'arec', tollacc: 'arec' };
   var TAB_SET = {
     rec: [['trips', '운행 기록'], ['check', '기록 확인']],
-    arec: [['a_trips', '운행 기록'], ['a_check', '기록 확인'], ['a_evid', '영수증']]
+    arec: [['a_trips', '운행 기록'], ['a_check', '기록 확인'], ['a_evid', '영수증'], ['a_safety', '안전운전'], ['tollacc', '통행료 정확도']]
   };
   var NEXT_OF = {
     trips: ['evid', '2 영수증·통행료로'], check: ['evid', '2 영수증·통행료로'],
@@ -17686,8 +18015,9 @@ window.EduGuard = {
   };
   function stepChrome(html) {
     var g = TAB_OF[VIEW];
-    if (g && !isMulti()) {
-      var tabs = '<nav class="vtabs" aria-label="이 단계의 화면">' + TAB_SET[g].map(function (x) {
+    // 관리 기록 탭(arec)은 여러 기간이어도 그린다 — 안전운전 · 통행료 정확도는 왼쪽 메뉴에 줄이 없어 이 탭이 유일한 길이다(2026-12-07 최종 검토)
+    if (g && (!isMulti() || g === 'arec')) {
+      var tabs = '<nav class="vtabs" aria-label="이 단계의 화면">' + TAB_SET[g].filter(function (x) { return !(x[0] === 'tollacc' && scopeNarrow()); }).map(function (x) {
         var on = x[0] === VIEW;
         return '<button type="button"' + (on ? ' aria-current="page"' : '') + ' class="' + (on ? 'on' : '') +
           '" data-v="' + x[0] + '">' + esc(x[1]) + '</button>';
@@ -17913,7 +18243,7 @@ window.EduGuard = {
     // 운전 안 하는 사람은 결재함·개인경비·내 계정만 — 다른 화면 주소로 와도 그리로 돌린다.
     var nd = noDriving();
     document.body.classList.toggle('nodrv', nd);
-    // 좁은 범위 관리자(팀 · 사업부 · 소속 없음) — 회사 전체 숫자 메뉴(a.sfull — 통행료 정확도)를 감춘다(scope1203 Task 10 · 서버도 막음)
+    // 좁은 범위 관리자(팀 · 사업부 · 소속 없음) 표시(scope1203 Task 10). 통행료 정확도는 메뉴 줄이 없어지고 기록 탭이 됐다 — 좁은 범위면 stepChrome 이 그 탭을 뺀다(2026-12-07 기록 A · 서버도 막음)
     document.body.classList.toggle('scope-narrow', scopeNarrow());
     if (nd && NODRV_VIEWS.indexOf(VIEW) < 0) {
       VIEW = ndLanding(); ND_AUTO = !LOADED;
@@ -18351,6 +18681,18 @@ window.EduGuard = {
       FILT.who = el.dataset.person; FILT.chip = 'all';
       render(); return;
     }
+    // 관리 운행 기록 운행 칸(2026-12-07 기록 A) — 「이 사람 기록 전체」는 사람 고르기(#selWho)와 같은 값 · 「하이패스 원본」은 새 탭. 1280 이상은 칸을 닫지 않는다
+    //   「이 사람 기록 전체」는 [data-person] 처럼 칩도 「전체」로(찾기 글은 그대로) · 1279 이하 화면 전체 칸이면 칸을 닫아(방문 기록도 뺌) 거른 목록이 보이게.
+    //   「원본 크게」([data-tpbig])는 첫 영수증 사진(작은 그림과 같은 새 탭) · 없으면 하이패스 원본
+    if ((el = e.target.closest('[data-tpwho]'))) {
+      var tpSh = pnSheet();
+      FILT.who = el.getAttribute('data-tpwho') || ''; FILT.chip = 'all'; PAGES = {};
+      render();
+      if (tpSh) pnClose();            // 거른 목록을 그린 뒤 닫는다 — 초점이 새 목록의 그 줄 단추로 간다
+      return;
+    }
+    if ((el = e.target.closest('[data-tpbig]'))) { kmenuCloseAll(); tripBigOpen(el.getAttribute('data-tpbig')); return; }
+    if ((el = e.target.closest('[data-tphp]'))) { tripHpOpen(el.getAttribute('data-tphp')); return; }
     // 공용 오른쪽 칸(pn) — ✕ · 줄 누름. 줄 안 단추 · 링크 · 칸(인쇄 · 알림 · 검증 딱지)은 그 일만 — 그래서 [data-print] · [data-person] 보다 뒤에 본다
     if (e.target.closest('#pnPane [data-pnclose]')) { pnClose(); return; }
     if ((el = e.target.closest('#inner .pnwrap [data-pnkey]'))) {
