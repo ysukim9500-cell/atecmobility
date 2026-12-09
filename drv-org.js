@@ -720,7 +720,7 @@
       (!ch.over && ch.nOv ? '<div class="anote" id="oLineOv" style="margin-top:10px">이 부서 직원 ' + n0(ch.mem) + '명 중 <b>' + n0(ch.nOv) +
         '명</b>은 관리자가 결재선을 지정했어요. 표에 ‘지정’으로 표시돼요.</div>' : '') +
       '<div class="anote" style="margin-top:10px">장 본인이 상신하면 자기 칸은 빈칸이 돼요. 다만 맨 위 장은 자기 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 들어가요. 사람의 <b>직책</b>(' + (ROLE_HINT[ch.set] || ROLE_HINT.v2) + '), ' +
-      '<b>소속</b>, <b>앱 계정</b>을 고치면 결재선에 바로 반영돼요. 직책으로 맞지 않는 사람은 사람을 눌러 ‘결재선 지정’으로 한 사람씩 또는 이 부서 모두의 ' +
+      '<b>소속</b>, <b>앱 계정</b>을 고치면 결재선에 바로 반영돼요. 직책으로 맞지 않는 사람은 사람을 눌러 결재선 칸의 ‘지정’으로 한 사람씩 또는 이 부서 모두의 ' +
       '칸을 정하세요. 직원도 상신 창에서 칸마다 바꾸거나 비울 수 있어요.</div></div>';
   }
   /** 「조직도에 연결 안 됨」 마디 카드 — 연결할 계정 수(숨긴 것 뺌) · 계정 연결 창(예전 타일 그대로 — 수 · 설명은 paintExtra 가 그 자리에서). */
@@ -759,7 +759,8 @@
       ttl = [lineText(ln.steps), ln.notes.map(function (x) { return x.t; }).join(' / ')].filter(Boolean).join(' · ');
     }
     return '<tr class="clk" data-pnkey="' + esc(r.key) + '">' +
-      '<td class="pnm">' + openBtn(nm, sel === r.key) + '</td>' +
+      // 이름 단추 data-fk = 그 줄 열쇠 — 찾기 칸에서 Tab 으로 온 뒤 맡아 둔 다시 그리기가 와도 초점이 같은 사람 이름 단추에 남는다(navRepaint · keepRestore)
+      '<td class="pnm">' + openBtn(nm, sel === r.key, 'pn:' + r.key) + '</td>' +
       '<td class="ppl">' + place + '</td>' +
       '<td class="pac"><div class="pid">' + id + '</div>' + mail + '</td>' +
       '<td class="pln"' + (o && r.acct === 'ok' ? ' data-oline="' + esc(u) + '"' : '') + (ttl ? ' title="' + esc(ttl) + '"' : '') + '>' + line + '</td></tr>';
@@ -1534,12 +1535,25 @@
   document.addEventListener('compositionstart', function (e) { if (e.target.id === 'orgQ') { IME = true; clearTimeout(qT); } });
   document.addEventListener('compositionend', function (e) { if (e.target.id === 'orgQ') { IME = false; search(e.target); } });
   document.addEventListener('input', function (e) { if (e.target.id === 'orgQ' && !IME) search(e.target); });
-  /** 한글 조합 중에는 다시 그리지 않는다(글자가 깨진다). */
+  /** 한글 조합 중에는 다시 그리지 않는다(글자가 깨진다).
+   *  200ms 뒤 다시 그릴 때 — 초점이 찾기 칸을 떠났으면(표 줄을 누름 · Tab) 지금 그리지도 찾기 칸으로 초점을 끌어오지도 않고 본체에 맡긴다
+   *  (C.repaintLater — 누르는 중이면 손을 뗀 뒤 · 다른 칸에 적는 중이면 그 칸을 뗄 때 · 아니면 곧 조용히(초점 · 자리 그대로)). 예전엔 누르는 도중
+   *  (조합이 확정된 누름 순간에서 200ms 뒤) 줄을 갈아 끼워 그 클릭이 사라지고(사람 칸 안 열림) 초점이 찾기 칸으로 끌려 왔다(2026-12-09 M1).
+   *  찾기 칸에 초점이 남은 채 누르는 중이면(글자 자리 옮김 · 터치는 뗀 뒤에 초점이 옮겨 감) 손을 뗄 때까지 기다리고 한 번 더 쉰 뒤 다시 본다(C.pressing).
+   *  찾기 칸이 없으면(다른 화면) 그리지 않는다. 본체에 그 손잡이가 없으면(앞 판) 예전처럼 바로 그린다. */
   function search(box) {
     Q = box.value;
     clearTimeout(qT);
-    qT = setTimeout(function () {
-      var pos = box.selectionStart;
+    var held = false;
+    qT = setTimeout(function qRun() {
+      var cur = $('orgQ');
+      if (C.repaintLater) {
+        if (!cur) return;          // 찾기 칸이 없다(다른 화면으로 옮김) — 그 화면이 이미 그렸고 돌아오면 Q 로 그린다
+        if (document.activeElement !== cur) { C.repaintLater(); return; }
+        if (C.pressing && C.pressing()) { held = true; qT = setTimeout(qRun, 100); return; }
+        if (held) { held = false; qT = setTimeout(qRun, 150); return; }
+      }
+      var pos = (cur || box).selectionStart;
       C.render();
       var b = $('orgQ'); if (b) { b.focus(); try { b.setSelectionRange(pos, pos); } catch (er) { } }
     }, 200);

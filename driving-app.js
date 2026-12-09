@@ -496,6 +496,7 @@
   /** 다른 화면으로 옮겨 갈 때 확장 모듈에 알린다(검증 화면은 들어올 때마다 ① 검증하기부터). */
   function notifyGo(v, prev) {
     FINQ = {};                     // 결재 완료 출력 이름 찾기 — 화면을 옮기면 비운다(2026-10-23)
+    SAFE_HERO = '';                // 안전운전(본인) 요약 카드 — 다음에 들어올 때 한 번 나타나게
     SF.hero = ''; SF.q = '';       // 관리 안전운전 직원별 — 다음에 들어올 때 위 요약이 다시 나타나게(sfHeroCls) · 찾는 말은 비운다(기간을 바꾸는 것은 화면 이동이 아니라 남는다, 2026-12-01)
     CMT_EDIT = null; CMT_DELQ = null;   // 의견 고치기 칸 · 지울지 묻기는 화면을 옮기면 그만둔다(적던 새 의견 CMT_DRAFT 는 남긴다, 2026-11-26 묶음 D)
     if (v !== 'inbox') IB_SW = { mode: '', keep: {} };   // 결재함 A안 다른 갈래 줄 — 결재함을 나가면 처음부터(2026-12-02)
@@ -639,6 +640,7 @@
           // 메일 칸(새 서버 · 스위치 켬일 때만 온다) — 저장본에 합치고 「내 계정」 상자를 다시 그린다(상자 높이는 상태와 상관없이 같다 — 자리 0px)
           if (typeof a.mail_state === 'string') { meMerge(mailFields(a)); mailPaint(); }
           document.body.classList.toggle('is-master', !!a.can_manage_admin);
+          var v0 = VIEW;       // 아래에서 화면을 옮겼는지(다시 그리기 — 맨 끝)
           // 주소가 권한 관리자 화면이었으면 이제 들어갈 수 있다(프로필이 먼저 오면 차량 탭 · 그 갈래 첫 화면으로 떨어졌다 — mgrView).
           //   사람 · 가입 신청 · 마감 기간(2026-10-20). 옛 주소 people · perm 은 readHash 가 이미 org 로 바꿔 둔다(2026-12-07 사람·설정 A)
           //   그 사이 사용자가 다른 화면으로 옮겼으면(떨어진 화면 MGR_FB 가 아니면) 끌어가지 않는다(2026-12-07 Task 4)
@@ -649,7 +651,14 @@
             applyScope();
             try { history.replaceState(null, '', location.pathname + location.search + hashOf()); } catch (e) { writeHash(); }
           }
-          if (LOADED) render();
+          // 다시 그리기 — 권한 관리자 탭 · 사람 탭 띠 · 사람 칸 권한 항목 · 마감 기간 화면이 바뀔 수 있다(2026-12-09 R3).
+          //   위에서 화면을 옮겼으면 바로 그린다(옛 화면의 칸은 어차피 사라진다). 같은 화면이면 적는 중(찾기 · 고르기 칸 초점 · 한글 조합 — keepHold)엔
+          //   맡아 두고(KEEP_PEND — 칸을 떠날 때 apprUnhold 가 navRepaint) · 아니면 조용히(navRepaint — 스크롤 · 펼침 · 초점 그대로).
+          //   예전엔 늘 render() 라 늦게 오면 적는 중에도 화면을 통째로 다시 그려 조합 중인 글 · 초점이 날아갔다(loadSignups F5 와 같은 종류)
+          //   결재함은 다시 그리지 않는다 — 결재함은 이 값(ACCT)을 읽지 않고(권한 관리자 메뉴는 위 is-master 로 CSS 가 보인다) navRepaint 는 결재함에서
+          //   지킴 없이 apprRepaint 라, 줄을 누르는 순간이나 「⋯」 메뉴를 연 채 오면 그 클릭이 사라지거나 메뉴가 닫혔다(2026-12-09 M3)
+          //   누르고 있는 동안(APPR_PTR)도 맡아 둔다 — 누르던 줄을 갈아 끼워 그 클릭이 사라졌다. 손을 떼면(apprPtrUp → apprUnhold) 클릭이 먼저 닿고 그 뒤에 그린다
+          if (LOADED) { if (VIEW !== v0) render(); else if (VIEW !== 'inbox') { if (keepHold() || APPR_PTR) KEEP_PEND = true; else navRepaint(); } }
         }
       }).catch(function () { });
     // 서버 기간 설정(app_config.cycle_rules, 2026-10-20 연말 마감) — 프로필과 나란히 받고 최대 2.5초 기다린다(보통 프로필보다 먼저 온다).
@@ -658,7 +667,7 @@
     var rulesP = apiRetry('/rest/v1/app_config?id=eq.1&select=*')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (rows) {
-        if (rows && rows[0]) KMAP_KEY = String(rows[0].kakao_js_key || '');          // 운행 칸 지도 열쇠(2026-12-07 기록 A)
+        if (rows && rows[0]) { KMAP_KEY = String(rows[0].kakao_js_key || ''); KING_HALF = SA.kingHalf(rows[0].king_half_points); }          // 운행 칸 지도 열쇠(2026-12-07 기록 A)
         if (rows && rows[0] && CR.set(rows[0].cycle_rules) && booted) rulesChanged();
       })
       .catch(function () { });
@@ -1073,7 +1082,7 @@
     keep(6);
     if ((x = take(7))) {
       var cfg = (x.v || [])[0];
-      if (cfg) { setQuarterBounds(cfg.quarter_bounds); rulesNew = !!CR.set(cfg.cycle_rules); KMAP_KEY = String(cfg.kakao_js_key || ''); ch = true; }   // 서버 기간 설정이 바뀌었나(2026-10-20 연말 마감)
+      if (cfg) { setQuarterBounds(cfg.quarter_bounds); rulesNew = !!CR.set(cfg.cycle_rules); KMAP_KEY = String(cfg.kakao_js_key || ''); KING_HALF = SA.kingHalf(cfg.king_half_points); ch = true; }   // 서버 기간 설정이 바뀌었나(2026-10-20 연말 마감)
     }
     if (out[7] && out[7].text != null) keep(7);
     x = out[8];
@@ -2120,6 +2129,7 @@
        GPS 기록이 없어 위반이 0으로 잡히고, 그대로 두면 점수가 부풀려진다. */
   var SAFE_GRADES = [[90, '안전', 'ok'], [80, '양호', 'ok'], [70, '주의', 'warn'], [0, '위험', 'bad']];
 
+  // 가중치(과속 3 · 보호구역 5 · 급가속 3 · 급감속 5 · 급회전 3 · 지속 2 · 밤 1.5배)를 바꾸면 SA 의 tripBreak 쪽 PARTS(운행 칸 깎인 줄)도 같이 고칠 것 — 짝 시험이 둘을 맞춰 본다
   function safeScore(t) {
     var z = function (v) { return Math.max(0, Number(v) || 0); };
     var sus = Math.min(z(t.sustained_overspeed_count) * 2, 10);
@@ -2304,7 +2314,63 @@
   /* safelist-core:end */
   var SL = safeListCore();
 
-  var SAFE_ALL = false;          // 안전운전 「전체 보기」(2026-10-19)
+  /* safea-core:begin — 안전운전 A(2026-12-09) 순수 도우미. 서버 king.ts(kingHalf · safeMileage)와 같은 답 · tripBreak 은 safeScore 식을 일부러 따로 옮겨 쓴다(짝 검사 test/safety-a.test.mjs 가 묶는다) */
+  function safeACore() {
+    var HALF_MIN = 1, HALF_MAX = 5, HALF_DEF = 2;
+    function kingHalf(raw) {
+      var v;
+      if (typeof raw === 'number') v = raw;
+      else if (typeof raw === 'string' && raw.trim() !== '') v = Number(raw.trim());
+      else return HALF_DEF;
+      return isFinite(v) && v >= HALF_MIN && v <= HALF_MAX ? v : HALF_DEF;
+    }
+    /** 거리 가중 평균(반올림 없음). 운행마다 무게 = max(km, 1). */
+    function avgRaw(pairs) {
+      if (!pairs || !pairs.length) return -1;
+      var a = 0, b = 0;
+      pairs.forEach(function (x) { var w = Math.max(Number(x[1]) || 0, 1); a += x[0] * w; b += w; });
+      return b > 0 ? a / b : 0;
+    }
+    /** 안전 마일리지 = 거리 × 0.5^((100 − 점수) / 반감 점수). 점수 없음(음수 · 숫자 아님)은 -1. */
+    function mileage(km, rawAvg, half) {
+      if (typeof rawAvg !== 'number' || !isFinite(rawAvg) || rawAvg < 0) return -1;
+      var d = typeof km === 'number' && isFinite(km) ? Math.max(0, km) : 0;
+      return d * Math.pow(0.5, (100 - Math.min(100, rawAvg)) / kingHalf(half));
+    }
+    var PARTS = [['overspeed_count', 'over', '과속', 3], ['school_zone_overspeed_count', 'school', '어린이보호구역 과속', 5],
+      ['rapid_accel_count', 'accel', '급가속', 3], ['rapid_decel_count', 'decel', '급감속', 5],
+      ['harsh_corner_count', 'corner', '급회전', 3], ['sustained_overspeed_count', 'sustained', '지속과속', 2]];
+    /** 운행 하나에서 무엇이 얼마나 깎였나. night = isNightTrip(t.start_time). */
+    function tripBreak(t, night) {
+      var items = [], sum = 0;
+      PARTS.forEach(function (p) {
+        var n = Math.max(0, Number(t[p[0]]) || 0);
+        if (n <= 0) return;
+        var pts = p[1] === 'sustained' ? Math.min(n * p[3], 10) : n * p[3];
+        items.push({ k: p[1], label: p[2], n: n, per: p[3], pts: pts }); sum += pts;
+      });
+      var nt = night ? Math.round(sum * 1.5) - sum : 0;
+      return { items: items, night: nt, cut: sum + nt > 100, total: Math.min(100, sum + nt) };
+    }
+    /** f: 'all' · 'low'(점수 90 미만) · 'over'(과속 · 보호구역 · 지속 과속 있음). 받은 차례 그대로. */
+    function filterRows(rows, f, scoreOf) {
+      return (rows || []).filter(function (r) {
+        if (f === 'low') return scoreOf(r) < 90;
+        if (f === 'over') return (Number(r.overspeed_count) || 0) + (Number(r.school_zone_overspeed_count) || 0) + (Number(r.sustained_overspeed_count) || 0) > 0;
+        return true;
+      });
+    }
+    return { kingHalf: kingHalf, avgRaw: avgRaw, mileage: mileage, tripBreak: tripBreak, filterRows: filterRows };
+  }
+  /* safea-core:end */
+  var SA = safeACore();
+  var KING_HALF = 2;             // 안전 마일리지 반감 점수 — app_config.king_half_points(1~5, 없거나 틀리면 2)
+
+  var SAFE_PN = null;            // 안전운전 오른쪽 칸이 읽는 것 — viewSafety 가 그릴 때마다 표에 든 운행 id(TRIP_PN 과 같은 꼴)
+  var SAFE_OS_NOTE = '과속 기록은 앱을 업데이트한 뒤 운행부터 한 건씩 보여요.';   // 짝 계획(app-424)이 같은 글을 쓴다
+  var SAFE_OS_LIVE = false;      // 「과속 기록」 칸을 보일지 — 앱 4.2.4 가 나갈 때까지 꺼 둔다(2026-12-09 사용자 결정). 짝 계획(app-424) 웹 작업 6~8 이 true 로 바꾼다
+  var SAFE_HERO = '';            // 요약 카드가 마지막으로 나타난 때의 열쇠(화면 · 기간 · 카드 내용) — 같으면 fade 를 붙이지 않는다
+  var SAFE_F = 'all';            // 안전운전 거름(2026-12-09) — 'all' · 'low'(90점 미만) · 'over'(과속 있음)
   function viewSafety() {
     if (!LOADED) return head(scopeTitle('안전운전')) + skeleton();
     var h = head(scopeTitle('안전운전'),
@@ -2318,28 +2384,17 @@
           '안전운전 점수는 앱이 자동으로 기록한 운행만 평가해요. ' +
           '수기로 넣은 운행은 GPS 기록이 없어 평가하지 않아요.', 'gauge');
       }
-      var g = safeGrade(s.score);
-      h += '<div class="hero fade">' +
-        '<div class="eyebrow"><span class="dot' + (g[2] === 'ok' ? ' ok' : '') + '"></span>' +
-        esc(viewName()) + ' 안전운전</div>' +
-        '<p class="verdict' + (g[2] === 'ok' ? ' clean' : '') + '"><em>' + n0(s.score) + '점</em> · ' +
-        g[1] + '</p>' +
-        '<div class="facts">' +
-        fact('평가한 운행', n0(s.n) + '<small>건</small>', n0(Math.round(s.km)) + 'km') +
-        fact('위험 운전', n0(s.events) + '<small>회</small>', '100km당 ' + s.per100.toFixed(1) + '회') +
-        fact('최고 속도', n0(s.maxSpeed) + '<small>km/h</small>', '') +
-        fact('수기 운행', n0(s.manual) + '<small>건</small>', '평가 제외') +
-        '</div></div>';
-      h += sect('무엇이 깎였나', null, '', safeBreak(s));
-      // 「점수가 낮은 운행」인데 100점까지 다 나왔다 — 90점 미만만, 「전체 보기」로 모두(2026-10-19 웹 사용성 1차)
-      var sorted = s.rows.slice().sort(function (a, b) { return safeScore(a) - safeScore(b); });
-      var low = sorted.filter(function (t) { return safeScore(t) < 90; });
-      var list = SAFE_ALL ? sorted : low.slice(0, 20);
-      var allBtn = sorted.length > list.length || SAFE_ALL
-        ? '<button class="btn sm" data-safeall="' + (SAFE_ALL ? 0 : 1) + '">' + (SAFE_ALL ? '90점 미만만 보기' : '전체 보기 (' + n0(sorted.length) + '건)') + '</button>' : '';
-      h += sect(SAFE_ALL ? '평가한 운행 전체' : '점수가 낮은 운행', SAFE_ALL ? n0(sorted.length) + '건 · 낮은 순' : '90점 미만 ' + n0(low.length) + '건', allBtn,
-        list.length ? safeTripTable(list)
-          : '<div class="panel" style="padding:16px 20px;color:var(--ink-600)">90점 미만인 운행이 없어요.</div>');
+      // 안전 A(2026-12-09) — 요약 한 장 · 거름 · 운행 표. 거름 상태 SAFE_F 는 화면을 옮겨도 · 기간을 바꿔도 남는다. 줄을 누르면 운행 창(openTrip)
+      pnCss();
+      var ord = safeOrder(s.rows), shown = SA.filterRows(ord, SAFE_F, safeScore);
+      // 표 + 오른쪽 운행 칸(safePane — 공용 칸 pn). 칸이 읽는 것 = 표에 든 운행(거름을 지난 것 — 빠지면 칸을 조용히 닫는다). 운행이 0건이면 칸을 두지 않는다
+      SAFE_PN = {}; shown.forEach(function (t) { SAFE_PN[String(t.id)] = 1; });
+      if (!shown.length) PN_SEL.safety = '';   // 0건이면 pnWrap 을 건너뛰어 골라 둔 운행이 남는다 — 전체로 돌아올 때 옛 칸이 다시 열리지 않게 비운다
+      var sumH = safeSumHtml(s), heroK = VIEW + '|' + (RANGE ? cycKey(RANGE.from) + '~' + cycKey(RANGE.to) : CYCKEY()) + '|' + sumH;
+      if (heroK !== SAFE_HERO) { SAFE_HERO = heroK; sumH = sumH.replace('class="sasum"', 'class="sasum fade"'); }   // 나타나는 움직임은 처음 보일 때 · 숫자가 바뀔 때만(거름 · 조용히 새로 받기로 다시 그려도 그대로 — sfHeroCls 와 같은 뜻)
+      h += sumH + safeFilterHtml(ord) +
+        (shown.length ? pnWrap('safety', safeATable(shown), safePane, { t: '운행을 골라 주세요', d: '왼쪽 표에서 운행을 누르면 점수와 경로가 여기에 보여요.' })
+          : blank('조건에 맞는 운행이 없어요.', null, 'list'));
       h += safeRuleNote();
       return h;
     }
@@ -2382,41 +2437,95 @@
     }
   }
 
-  function safeBreak(s) {
-    var items = [
-      ['과속', s.over, 3], ['어린이보호구역 과속', s.school, 5], ['급가속', s.accel, 3],
-      ['급감속', s.decel, 5], ['급회전', s.corner, 3], ['지속과속', s.sustained, 2]
-    ].filter(function (x) { return x[1] > 0; });
-    if (!items.length) {
-      return '<div class="panel" style="padding:22px 20px;text-align:center;color:var(--ink-3)">' +
-        '위험 운전이 한 번도 없었어요.</div>';
+  /** 점수 낮은 순 → 같으면 출발 늦은 순. 받은 목록은 건드리지 않는다. */
+  function safeOrder(rows) {
+    return rows.slice().sort(function (a, b) { return safeScore(a) - safeScore(b) || (Number(b.start_time) || 0) - (Number(a.start_time) || 0); });
+  }
+  /** 위 요약 한 장(다섯 칸) — 점수 · 안전 마일리지 · 평가한 운행 · 위험 운전 · 수기 운행. 마일리지는 서버와 같은 식(SA.mileage — 반올림 전 거리 가중 평균). */
+  function safeSumHtml(s) {
+    var g = safeGrade(s.score);
+    var raw = SA.avgRaw(s.rows.map(function (t) { return [safeScore(t), Number(t.distance_km) || 0]; }));
+    var mil = SA.mileage(s.km, raw, KING_HALF);
+    function cell(k, key, v, sub) {
+      return '<div data-sa="' + key + '"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div><div class="sub">' + sub + '</div></div>';
     }
-    return '<div class="panel"><table class="kv"><tbody>' +
-      items.map(function (x) {
-        return '<tr><th>' + esc(x[0]) + '</th><td><b>' + n0(x[1]) + '회</b>' +
-          '<span class="dim"> · 1회당 −' + x[2] + '점</span></td></tr>';
-      }).join('') + '</tbody></table></div>';
+    return '<div class="sasum">' +
+      cell('이번 기간 점수', 'score', n0(s.score) + '<small>점</small>', '<span class="st ' + g[2] + '">' + esc(g[1]) + '</span>') +
+      cell('안전 마일리지', 'mile', n0(Math.round(mil)) + '<small> km</small>', '달린 거리 × 안전도') +
+      cell('평가한 운행', 'eval', n0(s.n) + '<small>건</small>', n0(Math.round(s.km)) + ' km') +
+      cell('위험 운전', 'risk', n0(s.events) + '<small>회</small>', '100km당 ' + s.per100.toFixed(1) + '회') +
+      cell('수기 운행', 'manual', n0(s.manual) + '<small>건</small>', '평가 안 함') +
+      '</div>';
+  }
+  /** 거름 줄 — 수는 거름 전 전체 기준. 고른 단추는 수가 0 이어도 남는다. */
+  function safeFilterHtml(rows) {
+    var cnt = { all: rows.length, low: SA.filterRows(rows, 'low', safeScore).length, over: SA.filterRows(rows, 'over', safeScore).length };
+    return '<div class="bar sabar"><div class="seg" role="group" aria-label="운행 거름">' +
+      [['all', '전체'], ['low', '90점 미만'], ['over', '과속 있음']].map(function (x) {
+        var on = SAFE_F === x[0];
+        return '<button type="button"' + (on ? ' class="on"' : '') + ' aria-pressed="' + (on ? 'true' : 'false') + '" data-safef="' + x[0] + '">' +
+          x[1] + ' <span class="c">' + n0(cnt[x[0]]) + '</span></button>';
+      }).join('') + '</div><span class="sasort">점수 낮은 순</span></div>';
+  }
+  /** 운행 표 — PC 다섯 칸(날짜 · 구간 · 점수 · 과속 · 급감속), 폰은 table.mc 두 줄 카드(날짜 시각 · 점수 등급 / 구간 · 과속 · 급감속, 0 은 뺌).
+   *  줄 열쇠 data-pnkey = 운행 id · 줄 누름은 오른쪽 운행 칸(safePane — data-trip 없음). 과속 = 과속 + 어린이보호구역 + 지속 과속(거름 「과속 있음」과 같은 뜻). */
+  function safeATable(rows) {
+    var z = function (v) { return Math.max(0, Number(v) || 0); };
+    return '<div class="panel"><div class="scroll" data-rows><table class="mc satab"><thead><tr>' +
+      '<th>날짜</th><th>구간</th><th class="n">점수</th><th class="n">과속</th><th class="n">급감속</th><th class="n">그 밖</th></tr></thead><tbody>' +
+      rows.map(function (t) {
+        var sc = safeScore(t), g = safeGrade(sc), sp = z(t.overspeed_count) + z(t.school_zone_overspeed_count) + z(t.sustained_overspeed_count), dc = z(t.rapid_decel_count), ac = z(t.rapid_accel_count), co = z(t.harsh_corner_count);
+        // 폰 둘째 줄 — 깎인 것을 모두(과속 · 급감속 · 급가속 · 급회전 차례, 0 은 뺌). 점수가 깎인 운행이 「깎인 것 없음」이 되면 안 된다
+        var det = [sp ? '과속 ' + sp : '', dc ? '급감속 ' + dc : '', ac ? '급가속 ' + ac : '', co ? '급회전 ' + co : ''].filter(Boolean).join(' · ') || '깎인 것 없음';
+        return '<tr class="clk" data-pnkey="' + esc(String(t.id)) + '">' +
+          '<td class="m1">' + pnOpenBtn('<span class="lead">' + md(t.start_time) + '</span> <span class="dim">' +
+            hm(t.start_time) + (isNightTrip(t.start_time) ? ' 야간' : '') + '</span>', false) + '</td>' +
+          '<td class="dim m2" title="' + esc(dong(t.start_address) + ' → ' + dong(t.end_address)) + '">' + esc(dong(t.start_address)) + ' → ' + esc(dong(t.end_address)) + '</td>' +
+          '<td class="n total mr">' + n0(sc) + ' <span class="st ' + g[2] + '">' + esc(g[1]) + '</span></td>' +
+          '<td class="n mx">' + sp + '</td><td class="n mx">' + dc + '</td><td class="n mx">' + (ac + co) + '</td>' +   // 그 밖 = 급가속 + 급회전(폰 둘째 줄과 같은 수)
+          '<td class="mdet dim">' + esc(det) + '</td></tr>';
+      }).join('') + '</tbody></table></div></div>';
   }
 
-  function safeTripTable(rows) {
-    if (!rows.length) return blank('평가한 운행이 없어요.', null, 'list');
-    return '<div class="panel"><div class="scroll" data-rows><table class="mc"><thead><tr>' +
-      '<th>날짜</th><th class="n">점수</th><th>구간</th><th>방문처</th><th class="n">과속</th>' +
-      '<th class="n">급가감속</th><th class="n">최고</th></tr></thead><tbody>' +
-      rows.map(function (t) {
-        var sc = safeScore(t), g = safeGrade(sc);
-        // 운행일지 표와 같은 규칙 — 방문처가 비면 도착지로 대신한다.
-        var place = t.visit_place || t.end_address || '';
-        return '<tr class="clk" tabindex="0" data-trip="' + esc(t.id) + '">' +
-          '<td class="m1"><span class="lead">' + md(t.start_time) + '</span> <span class="dim">' +
-          hm(t.start_time) + (isNightTrip(t.start_time) ? ' 야간' : '') + '</span></td>' +
-          '<td class="n total mr">' + n0(sc) + ' <span class="st ' + g[2] + '">' + g[1] + '</span></td>' +
-          '<td class="dim m2">' + esc(dong(t.start_address)) + ' → ' + esc(dong(t.end_address)) + '</td>' +
-          '<td class="el mx" title="' + esc(place) + '">' + esc(place) + '</td>' +
-          '<td class="n" data-l="과속">' + (Number(t.overspeed_count) || 0) + '</td>' +
-          '<td class="n" data-l="급가감속">' + ((Number(t.rapid_accel_count) || 0) + (Number(t.rapid_decel_count) || 0)) + '</td>' +
-          '<td class="n dim" data-l="최고" data-u="km/h">' + n0(t.max_speed_kmh) + '</td></tr>';
-      }).join('') + '</tbody></table></div></div>';
+  /** 안전운전 오른쪽 운행 칸(2026-12-09 안전 A — 공용 칸 pn · 본보기 tripPane) — 머리: 날짜 시각 · 구간 · 거리 · 최고 속도 · 점수 + 등급 /
+   *  지도 자리(.tpmap — 기록 A 와 같은 자리 · kmapFill 이 채움) · 무엇이 깎였나(SA.tripBreak — 줄 합 = 100 − 점수, 0점 아래는 안내) · 과속 기록(.osev — body 맨 끝, 짝 계획이 안을 채움) /
+   *  아래 줄 지도 크게 보기(지도가 그려진 뒤에만 눌림) · 이 운행 기록으로. 수기 · 없는 운행 · 표에서 빠진 운행이면 null(칸을 조용히 닫는다). */
+  function safePane(id) {
+    var k = String(id == null ? '' : id);
+    if (!k || (SAFE_PN && !SAFE_PN[k])) return null;
+    var t = TRIPS.filter(function (x) { return String(x.id) === k; })[0];
+    if (!t || t.is_manual) return null;
+    var sec = function (key, title, inner) { return '<section class="pnsec" data-sec="' + key + '">' + (title ? '<h3>' + esc(title) + '</h3>' : '') + inner + '</section>'; };
+    var kv = function (l, v) { return '<div class="pnkv"><span>' + esc(l) + '</span><b>' + v + '</b></div>'; };
+    var sc = safeScore(t), g = safeGrade(sc), z = function (v) { return Math.max(0, Number(v) || 0); };
+    var title = dayDow(ymd(t.start_time)) + ' ' + hm(t.start_time);
+    var sub = dong(t.start_address) + ' → ' + dong(t.end_address) + ' · ' + km(t.distance_km) + 'km · 최고 ' + n0(t.max_speed_kmh) + 'km/h';
+    var chip = '<span class="st ' + g[2] + '">' + n0(sc) + '점 ' + esc(g[1]) + '</span>';
+    var br = SA.tripBreak(t, isNightTrip(t.start_time)), lines = '';
+    br.items.forEach(function (it) {
+      lines += kv(it.label + ' ' + n0(it.n) + '회 · 1회당 −' + it.per + (it.k === 'sustained' && it.n * it.per > 10 ? ' · 최대 −10' : ''), '−' + n0(it.pts));
+    });
+    if (br.night > 0) lines += kv('밤 출발 1.5배', '−' + n0(br.night));
+    if (!lines) lines = '<p class="pnone">깎인 것이 없어요.</p>';
+    else if (br.cut) lines += '<p class="pnone sacut">0점 아래로는 내려가지 않아요.</p>';
+    var os = z(t.overspeed_count) + z(t.school_zone_overspeed_count) + z(t.sustained_overspeed_count);
+    var body = sec('map', '', '<div class="tpmap" data-trip-map="' + esc(k) + '"><span>' + esc(KMAP_MSG.load) + '</span></div>') +
+      sec('brk', '무엇이 깎였나', lines) +
+      (!SAFE_OS_LIVE ? '' : sec('os', '과속 기록', '<div class="osev" data-os-trip="' + esc(k) + '"><p class="pnone">' + (os > 0 ? esc(SAFE_OS_NOTE) : '과속이 없는 운행이에요.') + '</p></div>'));   // 맨 끝 — 뒤에 받은 줄이 붙어도 위 칸이 움직이지 않게
+    var foot = '<button type="button" class="btn" id="saBig" data-fk="saBig" data-kmbig="' + esc(k) + '" disabled title="지도를 그린 뒤에 볼 수 있어요">지도 크게 보기</button>' +
+      '<button type="button" class="btn pri" id="saGo" data-fk="saGo" data-safego="' + esc(k) + '">이 운행 기록으로</button>';
+    return { title: title, sub: sub, chip: chip, body: body, foot: foot, sig: strSig(title + '|' + sub + '|' + chip + body + foot) };
+  }
+  /** 「이 운행 기록으로」 — 운행일지 화면으로 가서 그 운행 창(openTrip). 화면 전체 칸(1279 이하)이면 칸을 닫고 간다 —
+   *  pnClose 는 history.back() 을 걸어 두는데 곧바로 go() 가 주소를 바꾸면 그 되돌림이 새 주소를 되돌린다, 그래서 우리 칸 기록만 그 자리에서 지운다(pnBack 의 else 갈래와 같음). */
+  function safeGoTrip(id) {
+    if (pnSheet()) {
+      PN_HIST = false;
+      try { if (pnOurs(ibHs())) history.replaceState(null, ''); } catch (e) { }
+      PN_SEL.safety = '';
+    }
+    go('trips');
+    openTrip(id);
   }
 
   /** 점수 안내 글. adm = 관리 화면(직원별 목록) — 위험 운전 칸 · 팀 평균 · 점수 차례 세 줄을 더한다(인자가 없으면 개인 화면 글 그대로, 2026-12-01) */
@@ -3522,7 +3631,8 @@
         if (VIEW === 'signup') render();
         // 사람 탭 띠(기다리는 신청이 있을 때만)는 조용히 다시 그린다 — 적는 중 · 한글 조합이면 뗄 때(loadMails 와 같다).
         //   render() 는 찾기 칸을 새로 만들어 조합 중인 글 · 초점 · 칸 스크롤이 날아갔다(2026-12-09 마지막 검토 F5)
-        else if (VIEW === 'org' && SIGNUPS.length && LOADED) { if (keepHold()) KEEP_PEND = true; else navRepaint(); }
+        //   누르고 있는 동안(APPR_PTR)도 맡아 둔다 — 누르던 줄을 갈아 끼워 그 클릭이 사라졌다(손을 떼면 apprPtrUp → apprUnhold 가 그린다)
+        else if (VIEW === 'org' && SIGNUPS.length && LOADED) { if (keepHold() || APPR_PTR) KEEP_PEND = true; else navRepaint(); }
       })
       .catch(function () { SIGNUPS_LOADING = false; SIGNUPS_FAIL = true; SIGNUPS = []; if (VIEW === 'signup') render(); });
   }
@@ -3747,7 +3857,8 @@
       }
       if (VIEW === 'signup') render();
       // 사람 탭(2026-12-07 Task 3) — 칸 로그인 메일 둘째 줄 · ⋯ 메일 항목 · 거르기 「로그인 메일 없음」 수 · 찾기. 사람 탭이면 조용히 다시 그린다(적는 중 · 한글 조합이면 뗄 때)
-      else if (VIEW === 'org' && LOADED) { if (keepHold()) KEEP_PEND = true; else navRepaint(); }   // 거르기 「로그인 메일 없음」 수 · 찾기도 받은 값으로
+      //   누르고 있는 동안(APPR_PTR)도 맡아 둔다 — 가입 신청 받기와 같다(누르던 줄을 갈아 끼우면 그 클릭이 사라진다)
+      else if (VIEW === 'org' && LOADED) { if (keepHold() || APPR_PTR) KEEP_PEND = true; else navRepaint(); }   // 거르기 「로그인 메일 없음」 수 · 찾기도 받은 값으로
     });
   }
   /** 그 계정의 메일 상태 — { pm: '1' 등록 메일 · '0' 메일 없음 · 'k' 아이디로만 · '' 모름, t: 둘째 줄 글, mail: 등록 메일 } */
@@ -7078,7 +7189,9 @@
       if (APPR_DIRTY && !APPR_PTR && !apprHold()) apprShow(); navKick(); liveFlush();
       try { if (CMT_DIRTY && !cmtHold()) cmtPaint(); } catch (e) { console.error('맡아 둔 의견 그리기 오류', e); }
       // 모듈이 받은 뒤 맡긴 화면 다시 그리기(repaintKeep — 칸에 적는 중 · 한글 조합이라 그리지 않았다, 2026-12-01 의견 멘션 칩)
-      if (KEEP_PEND && !keepHold()) { KEEP_PEND = false; if (VIEW !== 'inbox' && LOADED && !LOADING) navRepaint(); }
+      //   누르고 있는 동안(APPR_PTR)은 풀지 않는다(위 APPR_DIRTY 와 같은 규칙) — 칸을 떠나는 길이 표 줄 누름이면 누르는 순간(focusout) 다시 그려
+      //   누른 줄이 바뀌고(사람 탭 띠면 띠 높이만큼 내려가) 클릭이 사라졌다(2026-12-09 R1). 손을 떼면(apprPtrUp) 클릭이 먼저 닿고 다시 그리기는 그 뒤에
+      if (KEEP_PEND && !APPR_PTR && !keepHold()) { KEEP_PEND = false; if (VIEW !== 'inbox' && LOADED && !LOADING) navRepaint(); }
     }, 0);
   }
   function apprPtrUp() { APPR_PTR = false; apprUnhold(); }
@@ -7090,6 +7203,9 @@
   document.addEventListener('pointerdown', function () { APPR_PTR = true; }, true);
   document.addEventListener('pointerup', apprPtrUp, true);
   document.addEventListener('pointercancel', apprPtrUp, true);
+  // 손 떼기(pointerup)를 못 받았으면(오른쪽 클릭 메뉴 · 고르기 목록을 누른 채 끌어 고름 · 누르는 중 창 바꿈) 누르는 중으로 남아 맡아 둔 다시 그리기가
+  //   다음 누름까지 늦어졌다 — 버튼 없이 마우스가 움직이면 그때 손을 뗀 것으로 본다(2026-12-09 M2)
+  document.addEventListener('pointermove', function (e) { if (APPR_PTR && !e.buttons) apprPtrUp(); }, true);
   document.addEventListener('focusout', apprUnhold, true);
   document.addEventListener('compositionend', apprUnhold, true);
   document.addEventListener('toggle', apprUnhold, true);
@@ -8488,20 +8604,50 @@
     ibSync();
     ibFit();
   });
-  /** 문서 칸 높이 — sticky 일 때만 화면에 맞춘다(위 끝 T = 상자 위 끝과 머리띠 아래 + 12 가운데 큰 것, 아래 끝 = 화면 − 12 와 .ibdin 아래 끝 가운데 작은 것).
-   *  최소 320 은 짧은 목록(.ibdin 아래 끝)에만 건다 — 화면 아래 끝은 늘 지킨다(1366×640 · 1280×720 에서 쪽 맨 위일 때도 [승인]이 화면 안. 내리면 위로 붙으며 길어진다). */
+  /* sidefit:begin */
+  /** 옆 칸(sticky) 높이 — 결재함 문서 칸(ibFit)과 공용 오른쪽 칸(pnFit)이 같이 쓴다(2026-12-09).
+   *  T = 칸 위 끝(화면 좌표, 붙는 줄 위로는 안 감) · ih = 화면 높이 · listEnd = 칸을 품은 목록 자리 아래 끝 · freeEnd = 칸 아래 빈 자리 끝(뒤 글 위 − 12, 없으면 화면 − 12).
+   *  canStick = 쪽을 내려 칸이 붙는 줄에 닿을 수 있나. 닿을 수 있으면 목록 자리 끝까지(붙은 칸이 목록 자리를 넘으면 위 끝이 머리띠 밑으로 숨는다 · 최소 320 — 예전과 같음).
+   *  닿을 수 없으면(짧은 목록 — 칸이 제자리에 머문다) 빈 자리 끝까지. 예전엔 여기서도 목록 자리 끝 · 최소 320 이라 창 아래가 비어도 칸이 잘렸다.
+   *  늘 화면 − 12 안(1366×640 · 1280×720 에서 쪽 맨 위일 때도 [승인]이 화면 안) · 최소 120. */
+  function sideFit(T, ih, listEnd, freeEnd, canStick) {
+    var room = ih - T - 12, cap = Math.max(320, (canStick ? listEnd : freeEnd) - T);
+    return Math.round(Math.max(120, Math.min(room, cap)) * 100) / 100;
+  }
+  /* sidefit:end */
+  /** 옆 칸 box 의 높이(px 글) — 화면을 재서 sideFit 에 넘긴다. wrap = 목록과 칸을 감싼 격자(.ibwrap · .pnwrap). */
+  function sideFitPx(box, wrap) {
+    var hd = document.querySelector('#app header.top'), line = (hd ? hd.getBoundingClientRect().bottom : 0) + 12, ih = window.innerHeight;
+    var r = box.getBoundingClientRect(), din = box.parentNode.getBoundingClientRect(), T = Math.max(r.top, line);
+    // 처음 맞추거나 화면이 줄었으면 먼저 화면 안으로 — 칸이 쪽 높이(scrollHeight)를 늘려 「내려서 붙을 수 있음」으로 잘못 보지 않게
+    //   (줄이면 쪽이 짧아져 스크롤 위치가 당겨질 수 있다 — 그때는 자리를 다시 잰다)
+    if (!(parseFloat(box.style.height) <= ih - T - 12)) {
+      box.style.height = Math.max(120, ih - T - 12) + 'px';
+      r = box.getBoundingClientRect(); din = box.parentNode.getBoundingClientRect(); T = Math.max(r.top, line);
+    }
+    var de = document.documentElement, canStick = de.scrollHeight - window.scrollY - ih >= din.top - line - 0.5;
+    return sideFit(T, ih, din.bottom, canStick ? 0 : sideFreeEnd(wrap, ih), canStick) + 'px';
+  }
+  /** 칸 아래 빈 자리 끝(화면 좌표) — 격자 뒤(조상 쪽으로 #inner 까지)에 보이는 글이 있으면 그 위 − 12, 없으면 화면 − 12. 떠 있는 것(fixed · absolute)은 셈하지 않는다. */
+  function sideFreeEnd(wrap, ih) {
+    for (var e = wrap; e && e.id !== 'inner' && e !== document.body; e = e.parentElement) {
+      for (var n = e.nextElementSibling; n; n = n.nextElementSibling) {
+        if (!n.getClientRects().length) continue;
+        var p = getComputedStyle(n).position;
+        if (p === 'fixed' || p === 'absolute') continue;
+        return Math.min(ih - 12, n.getBoundingClientRect().top - 12);
+      }
+    }
+    return ih - 12;
+  }
+  /** 문서 칸 높이 — sticky(옆 칸)일 때만 화면에 맞춘다(sideFit). */
   function ibFit() {
     var box = document.querySelector('#ibDoc .ibdbox');
     if (!box) return;
     var v = '', pos = getComputedStyle(box).position;
     if (pos === 'fixed') v = IB_VV ? IB_VV.h : '';          // 온 화면 — 자판 맞춤 높이만(없으면 위 · 아래 끝 그대로)
     else if (IB_VV || box.style.top) { IB_VV = null; box.style.top = ''; var f0 = box.querySelector('.ibdf'); if (f0) f0.hidden = false; }   // 넓어져 옆 칸이 되면 자판 맞춤을 걷는다
-    if (pos === 'sticky') {
-      var hd = document.querySelector('#app header.top'), hb = hd ? hd.getBoundingClientRect().bottom : 0;
-      var r = box.getBoundingClientRect(), din = box.parentNode.getBoundingClientRect(), T = Math.max(r.top, hb + 12);
-      var room = window.innerHeight - T - 12;
-      v = Math.round(Math.max(120, Math.min(room, Math.max(320, din.bottom - T))) * 100) / 100 + 'px';
-    }
+    if (pos === 'sticky') v = sideFitPx(box, box.closest('.ibwrap'));
     if (box.style.height !== v) box.style.height = v;
   }
   var IB_RAF = 0;
@@ -8827,9 +8973,10 @@
     var pane = pnPaneHtml(view);
     return '<div class="pnwrap' + (PN_SEL[view] ? ' has-pane' : '') + '" data-pnview="' + esc(view) + '">' + listHtml + pane + '</div>';
   }
-  /** 줄 이름 칸의 여는 단추(결재함 ibopen 꼴) — inner = 단추 안 HTML(화면이 esc 해서 준다) · on = 지금 열린 줄인가. 칸은 #pnPane(aria-controls). */
-  function pnOpenBtn(inner, on) {
-    return '<button type="button" class="pnopen" aria-controls="pnPane" aria-expanded="' + (on ? 'true' : 'false') + '">' + inner + '</button>';
+  /** 줄 이름 칸의 여는 단추(결재함 ibopen 꼴) — inner = 단추 안 HTML(화면이 esc 해서 준다) · on = 지금 열린 줄인가. 칸은 #pnPane(aria-controls).
+   *  fk(있으면) = 그 줄 열쇠로 만든 data-fk — 다시 그려도 자판 초점이 같은 줄 이름 단추로 돌아온다(keepRestore · navRepaint, 2026-12-09 사람 탭 찾기 칸 뒤따름). */
+  function pnOpenBtn(inner, on, fk) {
+    return '<button type="button" class="pnopen"' + (fk ? ' data-fk="' + esc(fk) + '"' : '') + ' aria-controls="pnPane" aria-expanded="' + (on ? 'true' : 'false') + '">' + inner + '</button>';
   }
   /** 줄 표시 — .on(고른 줄 바탕) · 이름 단추 aria-expanded. */
   function pnMarkRows(w, k) {
@@ -8875,11 +9022,21 @@
       if (how === 'key' || pnSheet()) { var t0 = $('pnT'); if (t0) { try { t0.focus({ preventScroll: true }); } catch (e) { t0.focus(); } } }
       return;
     }
+    var pk = PN_SEL[H.v] || '';
     PN_SEL[H.v] = nk;
     pnPaint();
+    if (nk && nk !== pk) pnFx();
     var sheet = !!PN_SEL[H.v] && pnSheet();
     if (sheet) pnPush(PN_SEL[H.v]);
     if (how === 'key' || sheet) { var t = $('pnT'); if (t) { try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } } }
+  }
+  /** 칸 내용이 다른 줄로 바뀜(2026-12-09 움직임 ④) — 1280 이상 옆 칸에서 사용자가 다른 줄을 고를 때만 칸 제목 · 내용이 0.2초 살짝 들어온다(4px 아래 · 투명 → 보임).
+   *  다시 그리기(10초 새로 받기 — pnAdopt)는 이 길을 타지 않는다 · 화면 전체 칸(1279 이하)은 칸째 바로 열린다 · 「동작 줄이기」면 없음. */
+  function pnFx() {
+    if (lessMotion() || pnSheet()) return;
+    Array.prototype.forEach.call(document.querySelectorAll('#pnPane .pnht,#pnPane .pnb'), function (e) {
+      if (e.animate) e.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.16,1,.3,1)' });
+    });
   }
   /** 닫다 — 초점은 그 줄 이름 단추로. 뒤로 가기(popstate)가 부른 것이 아니면 우리 칸부터 뺀다(pnBack). */
   function pnClose(fromPop) {
@@ -9042,17 +9199,12 @@
     pnSync();
     pnFit();
   });
-  /** 칸 높이 — sticky 일 때만 화면에 맞춘다(ibFit 과 같은 식: 위 끝 = 칸 위와 머리띠 아래 + 12 가운데 큰 것, 아래 끝 = 화면 − 12, 최소 320 은 짧은 목록에만). */
+  /** 칸 높이 — sticky(옆 칸)일 때만 화면에 맞춘다(ibFit 과 같은 식 sideFit — 짧은 목록이면 칸 아래 빈 자리 끝까지, 표 뒤 글은 덮지 않음). */
   function pnFit() {
     var box = document.querySelector('#pnPane .pnbox');
     if (!box) return;
     var v = '';
-    if (getComputedStyle(box).position === 'sticky') {
-      var hd = document.querySelector('#app header.top'), hb = hd ? hd.getBoundingClientRect().bottom : 0;
-      var r = box.getBoundingClientRect(), din = box.parentNode.getBoundingClientRect(), T = Math.max(r.top, hb + 12);
-      var room = window.innerHeight - T - 12;
-      v = Math.round(Math.max(120, Math.min(room, Math.max(320, din.bottom - T))) * 100) / 100 + 'px';
-    }
+    if (getComputedStyle(box).position === 'sticky') v = sideFitPx(box, box.closest('.pnwrap'));
     if (box.style.height !== v) box.style.height = v;
   }
   var PN_RAF = 0;
@@ -9906,7 +10058,7 @@
        · 한 번에 하나씩 만든다(APV.MAX) — 결재함에 카드가 많아도 한꺼번에 PDF 를 만들지 않는다.
        · 모두 접은 채로 시작해 「문서 보기」로 편다(2026-10-19 — 예전에는 내 차례 카드를 펼쳐서 시작). 누른 것은 카드마다 sessionStorage 에 남긴다.
        · 실패해도 카드는 그대로 — 짧은 안내만. 서버에서 더 받는 것은 단추가 받는 그 고정본뿐이다(RLS 그대로). */
-  var APV = { cache: {}, q: [], busy: 0, io: null, MAX: 1 };
+  var APV = { cache: {}, q: [], busy: 0, io: null, MAX: 1, big: [] };
   var APV_FAIL = '미리보기를 만들지 못했어요. ‘PDF\u00a0다운로드’로 열어 보세요.';
   var APV_PDFATTR = { '': 'data-fzpdf', expense: 'data-xfzpdf', card: 'data-cfzpdf' };
   function apvProv(kind) { return kind ? (EXT.kinds[kind] || {}).previewBytes : EXT.previewBytes; }
@@ -9942,7 +10094,9 @@
   }
   function apvPagesHtml(pages, big) {
     return pages.map(function (p, i) {
-      var img = '<img src="' + p.url + '" width="' + p.w + '" height="' + p.h + '" alt="결재 문서 ' + (i + 1) + '쪽" loading="lazy" decoding="async">';
+      // 큰 창은 바로 불러온다(이 기기 안의 그림이라 받는 값이 없다 — 빨리 내려도 빈 쪽이 안 보이게)
+      //   큰 창은 쪽 상자 비율을 처음 붙인 그림에 고정한다 — 또렷한 그림으로 바꿔 끼울 때 반올림 차이(1px 안팎)로 쪽 높이 · 내린 자리가 움직이지 않게
+      var img = '<img src="' + p.url + '" width="' + p.w + '" height="' + p.h + '" alt="결재 문서 ' + (i + 1) + '쪽"' + (big ? ' style="aspect-ratio:' + p.w + '/' + p.h + '"' : ' loading="lazy"') + ' decoding="async">';
       return big ? img : '<button type="button" class="apvpg" data-apvpg="' + i + '" title="이 쪽 크게" aria-label="' + (i + 1) + '쪽 크게">' + img + '</button>';
     }).join('');
   }
@@ -9983,51 +10137,89 @@
       t().then(function () { APV.busy--; apvPump(); });
     }
   }
-  /** 그 결재 건 미리보기를 (아직이면) 만든다. front = 줄 맨 앞에(크게 보기). */
-  function apvWant(el, front) {
-    var key = el.dataset.apv, c = APV.cache[key];
+  /** 그 결재 건 미리보기를 (아직이면) 만든다. front = 줄 맨 앞에(크게 보기).
+   *  bigPx = 「크게 보기」 창 그림 폭(화소) — 주면 작은 칸 그림과 따로 그린다(열쇠 apvBigKey · 작은 칸이 받아 둔 같은 PDF 를 다시 쓴다). */
+  function apvWant(el, front, bigPx) {
+    var key0 = el.dataset.apv, key = bigPx ? apvBigKey(key0, bigPx) : key0, c = APV.cache[key];
     if (c) {
+      if (bigPx) apvBigKeep(key);                 // 다시 연 큰 그림은 「최근」으로(오래된 것부터 놓는다)
       if (front && c.task) { var qi = APV.q.indexOf(c.task); if (qi > 0) { APV.q.splice(qi, 1); APV.q.unshift(c.task); } }
       return c.p;
     }
-    var kind = el.dataset.apvk, id = el.dataset.apvid;
-    // 카드 폭에 맞춰 그린다(화소 비율 반영, 2배까지). 화면 폭이 바뀌어도 그림은 폭에 맞춰 줄고 는다.
-    //   결재함 얇은 카드(2026-10-19)는 자리(.apv)가 상자 없이 줄에 녹아 있어 폭이 0 이다 — 쪽 상자 폭을 먼저 본다.
-    var pbox = el.querySelector('.apvpages');
-    var cssW = Math.min(1000, Math.max(280, (pbox && pbox.clientWidth) || el.clientWidth || 600));
+    var kind = el.dataset.apvk, id = el.dataset.apvid, px = bigPx;
+    if (!px) {
+      // 카드 폭에 맞춰 그린다(화소 비율 반영, 2배까지). 화면 폭이 바뀌어도 그림은 폭에 맞춰 줄고 는다.
+      //   결재함 얇은 카드(2026-10-19)는 자리(.apv)가 상자 없이 줄에 녹아 있어 폭이 0 이다 — 쪽 상자 폭을 먼저 본다.
+      var pbox = el.querySelector('.apvpages');
+      var cssW = Math.min(1000, Math.max(280, (pbox && pbox.clientWidth) || el.clientWidth || 600));
+      px = Math.round(cssW * Math.min(2, Math.max(1, window.devicePixelRatio || 1)));
+    }
     var job = APV.cache[key] = {};
+    if (bigPx) { job.small = key0; apvBigKeep(key); }
     job.p = new Promise(function (ok) {
       job.task = function () {
-        var prov = apvProv(kind);
+        var prov = apvProv(kind), sm = bigPx && APV.cache[key0];
+        // 큰 그림 — 창을 닫았거나 다른 문서 · 다른 폭으로 다시 열었으면 그만 그린다(하나뿐인 차례를 붙잡지 않게) · 누른 쪽부터 · 한 쪽씩 바꿔 끼운다
+        var live = bigPx ? function () { return apvBigLive(key); } : null;
+        var first = bigPx ? +(($('apvBig') || {}).dataset || {}).n || 0 : 0;
         return Promise.resolve().then(function () {
+          if (live && !live()) throw new Error('skip');
+          if (sm && sm.bytes) return sm.bytes;
           if (!prov) throw new Error('noprov');
           return prov(id);
         }).then(function (bytes) {
-          job.bytes = bytes;
-          return apvRender(bytes, cssW);
+          if (!bigPx) job.bytes = bytes;
+          return apvRender(bytes, px, bigPx ? 0.92 : 0.88, bigPx && {
+            first: first, live: live, page: function (i, p) { apvBigSwap(key, i, p.url); }
+          });
         }).then(function (pages) { job.pages = pages; }, function (e) {
           job.err = (e && e.message) || 'fail';
           // 운행일지 고정본의 상신 시각이 목록과 다르다(drv-verify fetchFrozen STALE) — 목록이 옛것이다. 결재 건을 새로 받으면 열쇠가 바뀌어 다시 그린다(2026-11-02)
           if (e && e.stale) setTimeout(function () { apprRefresh({ max: 0 }); }, 0);
         })
-          .then(function () { job.task = null; ok(job); apvDone(key); });
+          .then(function () {
+            job.task = null; ok(job); apvDone(key);
+            // 큰 그림을 못 그렸으면(그만둠 · 메모리 등) 맡아 두지 않는다 — 다음에 열 때 다시 그린다
+            if (bigPx && job.err && APV.cache[key] === job) { delete APV.cache[key]; var bi = APV.big.indexOf(key); if (bi >= 0) APV.big.splice(bi, 1); }
+          });
       };
       if (front) APV.q.unshift(job.task); else APV.q.push(job.task);
       apvPump();
     });
     return job.p;
   }
-  /** PDF 바이트 → 쪽마다 JPEG(object URL). 영수증 PDF 읽기와 같은 pdf.js(같은 출처 워커·eval 끔). */
-  function apvRender(bytes, cssW) {
-    var dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1)), px = Math.round(cssW * dpr);
+  /** 「크게 보기」 그림 폭(화소) — 창 폭 × 화소 비율(2 이상 · 3 까지, 창을 키워 봐도 또렷하게) · 2400 까지. */
+  function apvBigPx(cssW) { return Math.min(2400, Math.round(Math.max(280, cssW || 860) * Math.min(3, Math.max(2, window.devicePixelRatio || 1)))); }
+  function apvBigKey(key0, px) { return key0 + '|big' + px; }
+  /** 큰 그림은 마지막 넷만 맡아 둔다(쪽마다 수백 KB) — 지금 것 · 보고 있는 것 · 만드는 중인 것은 두고 오래된 것부터 놓는다. */
+  function apvBigKeep(bk) {
+    var L = APV.big, b = $('apvBig'), i = L.indexOf(bk);
+    if (i >= 0) L.splice(i, 1);
+    L.push(bk);
+    for (var j = 0; L.length > 4 && j < L.length;) {
+      var k = L[j], c = APV.cache[k];
+      if (k === bk || (c && c.task) || (b && b.dataset.k === k)) { j++; continue; }
+      L.splice(j, 1);
+      if (c) { (c.pages || []).forEach(function (p) { URL.revokeObjectURL(p.url); }); delete APV.cache[k]; }
+    }
+  }
+  /** PDF 바이트 → 쪽마다 JPEG(object URL) — px = 쪽 그림 폭(화소) · q = JPEG 품질. 영수증 PDF 읽기와 같은 pdf.js(같은 출처 워커·eval 끔).
+   *  o(큰 그림만) = { first: 먼저 그릴 쪽(0부터), live(): 계속 그릴까, page(i, 쪽): 한 쪽 다 그렸을 때 } — 돌려주는 목록은 늘 쪽 차례. */
+  function apvRender(bytes, px, q, o) {
+    o = o || {};
     return loadPdfJs().then(function (pdfjs) {
       // pdf.js 가 받은 버퍼를 워커로 넘기며 비운다 — 사본을 준다.
       return pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false }).promise;
     }).then(function (doc) {
-      var out = [], chain = Promise.resolve();
-      for (var i = 1; i <= doc.numPages; i++) {
+      var out = [], chain = Promise.resolve(), order = [], f = Math.min(Math.max(0, o.first | 0), doc.numPages - 1) + 1;
+      order.push(f);
+      for (var k = 1; k <= doc.numPages; k++) if (k !== f) order.push(k);
+      order.forEach(function (n) {
         (function (n) {
-          chain = chain.then(function () { return doc.getPage(n); }).then(function (page) {
+          chain = chain.then(function () {
+            if (o.live && !o.live()) throw new Error('skip');
+            return doc.getPage(n);
+          }).then(function (page) {
             var v1 = page.getViewport({ scale: 1 });
             var vp = page.getViewport({ scale: px / v1.width });          // 가로 문서(법인카드)도 폭에 맞춘다
             var cv = document.createElement('canvas');
@@ -10035,18 +10227,19 @@
             var cx = cv.getContext('2d');
             cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
             return page.render({ canvasContext: cx, viewport: vp }).promise
-              .then(function () { page.cleanup(); return canvasToJpeg(cv); })
+              .then(function () { page.cleanup(); return canvasToJpeg(cv, q); })
               .then(function (b) {
                 if (!b) throw new Error('blob');
-                out.push({ url: URL.createObjectURL(b), w: cv.width, h: cv.height });
+                var pg = out[n - 1] = { url: URL.createObjectURL(b), w: cv.width, h: cv.height };
                 cv.width = cv.height = 0;
+                if (o.page) o.page(n - 1, pg);
               });
           });
-        })(i);
-      }
+        })(n);
+      });
       return chain.then(function () { doc.destroy(); return out; }, function (e) {
         doc.destroy();
-        out.forEach(function (p) { URL.revokeObjectURL(p.url); });
+        out.forEach(function (p) { if (p) URL.revokeObjectURL(p.url); });
         throw e;
       });
     });
@@ -10060,6 +10253,9 @@
       apvPaint(el);
     });
     apvBigFill(key);
+    // 큰 창이 「그리는 중」인데 그 문서의 작은 칸 그림이 먼저 나왔다 — 그것으로 먼저 보여 준다(큰 그림은 쪽마다 바꿔 끼움)
+    var b = $('apvBig'), bc = b && APV.cache[b.dataset.k], sc = APV.cache[key];
+    if (bc && bc.small === key && !bc.pages && sc && sc.pages && !b.querySelector('.apvbig') && $('panel').classList.contains('open')) apvBigShow(b, sc.pages);
   }
   /** 「크게 보기」 — 옆 창에 쪽을 크게. 아래 「결재 문서 PDF」는 단추와 같은 창(내려받기·열기·인쇄)을 연다. */
   function apvBig(el, n) {
@@ -10070,20 +10266,56 @@
     // 결재함 A안 문서 칸에서 연 것 — 아래 줄(누구 · 기간)은 그 문서에서 읽는다(올린 사람 결재 띠 등 다른 곳은 지금처럼)
     if (el.closest('#ibDoc')) { var da = apprFind(+el.dataset.apvid, el.dataset.apvk || ''); sub = da ? ownerLabel(da) + ' · ' + ibPer(da).long : ''; }
     openPanel('결재 문서 미리보기', sub,
-      '<div id="apvBig" data-k="' + esc(key) + '" data-n="' + (n || 0) + '"><div class="pdfwait"><div class="spin"></div>' +
+      '<div id="apvBig" data-n="' + (n || 0) + '"><div class="pdfwait"><div class="spin"></div>' +
       '<div role="status">결재 문서를 그리는 중…</div></div></div>',
       '<span style="flex:1"></span><button class="btn" data-close>닫기</button>' +
       '<button class="btn pri" ' + APV_PDFATTR[kind || ''] + '="' + esc(id) + '">' + ic('dl', 14) + 'PDF 다운로드</button>', true);
-    apvWant(el, true);
-    apvBigFill(key);
+    // 이 창 폭에 맞춰 따로 그린다(2026-12-09 사용자 「화질이 너무 안 보이는데」) — 작은 칸(결재함 문서 칸은 폭 약 440)에서 그린 그림을
+    //   이 창(약 860)에서 두 배로 늘려 써서 글자가 흐렸다. 작은 칸 그림이 있으면 그것으로 바로 보여 주고, 누른 쪽부터 한 쪽씩 또렷한 그림으로
+    //   바꿔 끼운다(같은 쪽이라 가로세로 비율이 같다 — 자리는 그대로). 작은 칸 그림이 아직 없으면 다 그릴 때까지 「그리는 중」
+    var b = $('apvBig'), px = apvBigPx(b && b.clientWidth), bk = apvBigKey(key, px), sm = APV.cache[key], hit = APV.cache[bk];
+    if (b) b.dataset.k = bk;
+    if (b && !(hit && hit.pages) && sm && sm.pages) apvBigShow(b, sm.pages);
+    apvWant(el, true, px);
+    apvBigFill(bk);
+  }
+  /** 지금 「크게 보기」 창이 그 큰 그림(열쇠)을 보여 주는 중인가. */
+  function apvBigLive(key) {
+    var b = $('apvBig');
+    return !!b && b.dataset.k === key && $('panel').classList.contains('open');
+  }
+  /** 큰 창에 쪽 그림을 붙인다(누른 쪽으로 내림). sharp = 또렷한 그림(큰 그림)인가. */
+  function apvBigShow(b, pages, sharp) {
+    b.innerHTML = '<div class="apvbig">' + apvPagesHtml(pages, true) + '</div>';
+    b.dataset.sharp = sharp ? '1' : '';
+    var im = b.querySelectorAll('img')[+b.dataset.n || 0];
+    if (im && +b.dataset.n) { try { im.scrollIntoView({ block: 'start' }); } catch (e) { } }
+  }
+  /** 큰 그림 한 쪽을 다 그렸다 — 창이 아직 그 그림을 보여 주는 중이면 그 쪽 그림만 바꿔 끼운다(다 받아 풀어 둔 뒤 — 깜빡이지 않게). */
+  function apvBigSwap(key, i, url) {
+    if (!apvBigLive(key)) return;
+    var im = $('apvBig').querySelectorAll('.apvbig img')[i];
+    if (!im || im.getAttribute('src') === url) return;
+    var pre = new Image();
+    pre.src = url;
+    (pre.decode ? pre.decode() : Promise.resolve()).catch(function () { }).then(function () {
+      if (im.isConnected && apvBigLive(key)) im.src = url;
+    });
   }
   function apvBigFill(key) {
     var b = $('apvBig'), c = APV.cache[key];
     if (!b || b.dataset.k !== key || !c || (!c.pages && !c.err) || !$('panel').classList.contains('open')) return;
-    if (c.err) { b.innerHTML = '<div class="awarn">' + ic('alert', 15) + '<span>' + esc(APV_FAIL) + '</span></div>'; return; }
-    b.innerHTML = '<div class="apvbig">' + apvPagesHtml(c.pages, true) + '</div>';
-    var im = b.querySelectorAll('img')[+b.dataset.n || 0];
-    if (im && +b.dataset.n) { im.loading = 'eager'; try { im.scrollIntoView({ block: 'start' }); } catch (e) { } }
+    var shown = b.querySelectorAll('.apvbig img');
+    if (c.pages && shown.length === c.pages.length) {                 // 작은 그림으로 보여 주던 중 — 남은 쪽만 바꿔 끼운다(내린 자리 그대로)
+      c.pages.forEach(function (p, i) { apvBigSwap(key, i, p.url); });
+      b.dataset.sharp = '1';
+      return;
+    }
+    if (c.pages) { apvBigShow(b, c.pages, true); return; }
+    if (shown.length) return;                                          // 크게 그리기만 못 했다 — 보여 주던 작은 그림 그대로
+    var pages = (APV.cache[c.small] || {}).pages;                      // 작은 칸 그림이라도
+    if (!pages) { b.innerHTML = '<div class="awarn">' + ic('alert', 15) + '<span>' + esc(APV_FAIL) + '</span></div>'; return; }
+    apvBigShow(b, pages);
   }
   document.addEventListener('click', function (e) {
     var t = e.target.closest && e.target.closest('[data-apvtog],[data-apvbig],[data-apvpg]');
@@ -10288,27 +10520,128 @@
     mselSync();             // 여러 줄 골라 지우기 — 고른 칸·띠를 다시 맞춘다(2026-10-19)
     finSyncAll();           // 결재 완료 출력 — 찾기·팀 칸 반쯤·전체 선택·묶기 단추(2026-10-23)
     try { sfSync(); } catch (e) { console.warn('[안전운전 찾기]', e); }   // 관리 안전운전 직원별 — 찾기 맞춤 · 상자 높이 · 스크롤 상자는 사람 줄 수로(2026-12-01, 뒤 keepRestore · navKick 을 멈추지 않게)
-    vtabKeep();             // 옆으로 밀리는 탭 줄 — 밀어 둔 자리 · 고른 탭 보이게(2026-12-07 기록 A Task 4)
+    // 탭 줄 C안 빨간 알약(2026-12-09) — 고른 탭 자리 오리기 · 탭을 옮겼으면 알약이 미끄러지고(①) 아래 내용이 그쪽에서 들어온다(②) ·
+    //   옆으로 밀리는 탭 줄 — 밀어 둔 자리 · 고른 탭을 가운데로(⑥ — 2026-12-07 기록 A Task 4 의 「보이게」를 이어서)
+    var vtDir = vtabPill();
+    vtabFx(vtDir);
+    vtabKeep(vtDir);
+    sgGrow();               // 가입 신청 띠가 이미 보던 화면에 새로 들어오면 자라며 열림(움직임 ③ · 처음 열 때는 그대로)
+  }
+  /** 탭 줄 C안 빨간 알약(2026-12-09 사용자 「탭줄 - C안」) — 겹 한 장(.vtpill)을 clip-path 로 고른 탭 자리만 오린다(위아래 4px 안쪽 · 둥근 끝).
+   *  stepChrome 은 그릴 때마다 탭 줄을 새로 만든다 — 지난 탭 줄과 묶음 · 탭들이 같고 고른 탭만 바뀌었으면(사용자가 탭을 옮김 · 뒤로 가기) 지난 자리에서
+   *  새 자리로 0.34초 미끄러지고(CSS 전환 — 「동작 줄이기」면 전역 규칙이 0.01ms 로 바로), 같은 탭이면(10초 새로 받기 · 거름 · 적는 중 다시 그리기) 움직임 없이 그 자리에.
+   *  같은 탭 줄 노드를 다시 보면(부분 그리기 · 크기 알림) 자리가 같을 때 손대지 않는다(도는 미끄러짐 그대로). 글꼴이 늦게 실려 탭 폭이 바뀌면 크기 알림(VTAB_RO)이 움직임 없이 다시 맞춘다.
+   *  돌려주는 값 — 탭을 옮겼으면 옮긴 쪽(오른쪽 1 · 왼쪽 -1), 아니면 0. */
+  var VTAB = null;          // { nav: 그 탭 줄, g: 묶음, ks: 탭들, v: 고른 화면, at: [오른쪽 · 왼쪽 오림 px], dir · from: 미끄러짐 방향 · 출발 오림, t0: 그린 때 벽시계, st: 그려지기 시작한 문서 시계, seek }
+  var VTAB_MS = 340;        // 미끄러짐 길이 — CSS .vtpill transition 과 같게
+  var VTAB_RO = typeof ResizeObserver === 'function' ? new ResizeObserver(function () { vtabPill(); }) : null;
+  /** CSS 의 cubic-bezier(.16,1,.3,1) — 미끄러지는 중 알약이 어디쯤인지 셈하려고(p = 지난 시간 / 길이, 0~1) */
+  function vtEase(p) {
+    if (p <= 0) return 0;
+    if (p >= 1) return 1;
+    var lo = 0, hi = 1, t = p;
+    for (var i = 0; i < 24; i++) { t = (lo + hi) / 2; if (3 * (1 - t) * (1 - t) * t * 0.16 + 3 * (1 - t) * t * t * 0.3 + t * t * t < p) lo = t; else hi = t; }
+    return 3 * (1 - t) * (1 - t) * t + 3 * (1 - t) * t * t + t * t * t;
+  }
+  function vtabPill() {
+    var n = document.querySelector('#inner nav.vtabs'), t = n && n.querySelector('.vtk'), p = t && t.querySelector('.vtpill'), b = t && t.querySelector('button.on');
+    if (!p || !b) { VTAB = null; return 0; }
+    var keys = Array.prototype.map.call(t.querySelectorAll('button[data-v]'), function (x) { return x.getAttribute('data-v'); });
+    var tr = t.getBoundingClientRect(), br = b.getBoundingClientRect(), was = VTAB, g = TAB_OF[VIEW] || '', ks = keys.join(',');
+    var at = [Math.round(Math.max(0, tr.right - br.right) * 100) / 100, Math.round(Math.max(0, br.left - tr.left) * 100) / 100];
+    if (was && was.nav === n && was.at[0] === at[0] && was.at[1] === at[1]) return 0;
+    var now = Date.now(), dir = 0, from = null, seek = 0;
+    if (was && was.nav !== n && was.g === g && was.ks === ks) {
+      var el = vtabEl(was, now), live = was.dir && el < VTAB_MS && !lessMotion();   // 지난 미끄러짐이 아직 가는 중(el — 그려진 시계로 지난 시간)
+      if (was.v !== VIEW) {
+        // 탭을 옮김 — 지난 미끄러짐이 가는 중이면(빠르게 두 번 누름) 알약이 지금 그려진 자리에서 출발(지난 끝 자리로 툭 뛰지 않게 · 검토 4)
+        dir = keys.indexOf(VIEW) > keys.indexOf(was.v) ? 1 : -1;
+        var k = live ? vtEase(el / VTAB_MS) : 1;
+        from = live ? [was.from[0] + (was.at[0] - was.from[0]) * k, was.from[1] + (was.at[1] - was.from[1]) * k].map(function (x) { return Math.round(x * 100) / 100; }) : was.at;
+      } else if (live) {
+        // 미끄러지는 중에 같은 탭을 또 그렸다(처음 여는 탭은 자료가 오며 80ms 안에 한 번 더 그린다 — 통행료 정확도 · 마감 기간 · 가입 신청) —
+        //   같은 출발점에서 그 시각부터 이어 간다(아직 한 장면도 안 그렸으면 0 부터 — 갈래로 고른다, 지난 시간이 0 인지로 고르지 않는다 · 검토 5)
+        dir = was.dir; from = was.from; seek = el;
+      }
+    }
+    var clip = function (a) { return 'inset(4px ' + a[0] + 'px 4px ' + a[1] + 'px round 999px)'; };
+    p.style.transition = 'none';
+    if (dir) { p.style.clipPath = clip(from); void p.offsetWidth; p.style.transition = ''; }
+    p.style.clipPath = clip(at);
+    var an = dir && p.getAnimations ? p.getAnimations()[0] : null;
+    if (an && seek > 0) an.currentTime = seek;
+    t.classList.add('vtp');   // 알약을 놓았다 — 고른 탭 글은 이제 흐린 그대로(빨간 글은 알약 전에만, CSS .vtk:not(.vtp))
+    if (!was || was.nav !== n) {
+      if (VTAB_RO) { VTAB_RO.disconnect(); VTAB_RO.observe(t); }
+      // 회색 알약 흐려짐은 두 장면 뒤부터 — 마우스를 올려 둔 채 다시 그리면 새 탭에 :hover 가 붙는 순간 또 흐려졌다 나타났다(검토 6)
+      requestAnimationFrame(function () { requestAnimationFrame(function () { t.classList.add('vth'); }); });
+    }
+    var rec = VTAB = { nav: n, g: g, ks: ks, v: VIEW, at: at, dir: dir, from: from, t0: now, st: null, seek: seek };
+    // 미끄러짐이 실제로 그려지기 시작한 시각(문서 시계) — 무거운 그리기 뒤엔 누른 때보다 늦게 시작한다(벽시계로 세면 알약 자리를 앞서 셈)
+    if (an && an.ready) an.ready.then(function (x) { rec.st = x.startTime; }, function () { });
+    return dir;
+  }
+  /** 그 미끄러짐이 그려진 시계로 얼마나 갔나(ms) — 문서 시계(장면 시각)로 센다: 같은 장면 안에서 CSS 가 그린 알약 자리와 맞는다.
+   *  아직 한 장면도 안 그렸으면(시작 시각 없음) 그 미끄러짐을 건 자리(seek) — 새 미끄러짐은 0(출발점), 이어 간 미끄러짐은 이어 간 자리에 알약이 보였다
+   *  (같은 순간 두 번 다시 그려도 출발점으로 뒤로 가지 않게, 2026-12-09 검토 2판). 문서 시계가 없는 브라우저 · 오래 안 그림(숨은 창)은 다 간 것으로. */
+  function vtabEl(w, now) {
+    var tl = document.timeline;
+    if (w.st != null && tl && tl.currentTime != null) return Math.max(0, tl.currentTime - w.st);
+    return now - w.t0 < VTAB_MS ? (w.seek || 0) : VTAB_MS;
+  }
+  /** 탭을 옮겼을 때 탭 줄 아래 내용(탭 줄 다음 것들 — 가입 신청 띠 · 보는 범위 줄 · 본문)이 옮긴 쪽에서 들어온다(2026-12-09 움직임 ② · 14px · 0.26초 · 한 번).
+   *  머리 · 탭 줄은 그대로. 단계 옮김(STEP_FX)이 이미 화면째 밀려 들어오면 · 화면 전체 칸이 열려 있으면 · 「동작 줄이기」면 하지 않는다. */
+  //   알약처럼 들어오는 중에 같은 탭을 또 그렸으면(VTAB.seek) 새 내용도 그 시각부터 이어 간다(처음부터 다시 들어오지 않고 · 툭 끊기지도 않게)
+  function vtabFx(dir) {
+    var n = dir && !lessMotion() && !(pnCur() && pnSheet()) ? document.querySelector('#inner nav.vtabs') : null, seek = (VTAB && VTAB.seek) || 0;
+    if (!n || n.closest('.stepfx') || seek >= 260) return;
+    for (var e = n.nextElementSibling; e; e = e.nextElementSibling) {
+      if (!e.animate) continue;
+      var a = e.animate([{ opacity: 0, transform: 'translateX(' + (14 * dir) + 'px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.16,1,.3,1)' });
+      if (seek) a.currentTime = seek;
+    }
+  }
+  /** 사람 탭 가입 신청 띠가 이미 보던 화면에 새로 들어오면(적기를 마친 뒤 맡아 둔 다시 그리기 — KEEP_PEND) 자라며 열린다 — 아래 표가 한 번에 밀리지 않고 같이 내려간다
+   *  (2026-12-09 움직임 ③ · 감싸개 줄 높이 0fr → 1fr 0.28초 · 흐림 0.2초 — 띠 안 글 · 그림 · 단추 자리는 그대로, 검토 1).
+   *  화면을 처음 열 때는 움직이지 않는다(10/28 규칙 — 검토 8): 다른 화면에서 옴 · 지난 그림이 불러오는 중(탭 줄 없음) · 지난 그림 때 가입 신청 목록이 아직 없었음
+   *  (목록은 첫 그림 뒤에 온다 — 처음 오는 띠는 그대로 바로). 처음부터 띠가 있으면 · 창을 내려 본 중(navRepaint 가 보던 줄 자리를 지킨다) · 적는 중 · 「동작 줄이기」면 그대로.
+   *  다 자라면(멈춰도) 오른쪽 칸 높이를 다시 맞춘다 — 칸은 띠가 접힌 채 재서 띠 높이만큼 아래가 화면 밖이었다(검토 2 · pnFit 은 그대로, pnFitSoon 만 부름). */
+  var SG_SEEN = { v: '', on: false, ok: false };
+  function sgGrow() {
+    var w = document.querySelector('#inner .sgwrap'), was = SG_SEEN;
+    SG_SEEN = { v: VIEW, on: !!w, ok: SIGNUPS !== null && !!document.querySelector('#inner nav.vtabs') };
+    if (!w || !w.animate || was.v !== VIEW || was.on || !was.ok || window.scrollY >= 8 || keepHold() || lessMotion()) return;
+    var b = w.querySelector('.sgband'), a = w.animate([{ gridTemplateRows: '0fr' }, { gridTemplateRows: '1fr' }], { duration: 280, easing: 'cubic-bezier(.16,1,.3,1)' });
+    if (b && b.animate) b.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' });
+    a.onfinish = a.oncancel = function () { pnFitSoon(); };
   }
   /** 탭 줄(.vtabs)이 옆으로 밀리는 폭(폰 — 관리 기록 탭 다섯). 같은 화면을 다시 그리면(10초 새로 받기 · 거름) 밀어 둔 자리 그대로,
-   *  다른 탭에서 왔으면 고른 탭이 다 보이게 굴린다(예전엔 늘 맨 왼쪽부터라 「통행료 정확도」를 눌러 열면 그 탭이 화면 밖이었다). 탭 줄 안만 굴린다(쪽 스크롤은 그대로). */
-  var VTAB_X = { v: '', x: 0 };
-  function vtabKeep() {
+   *  다른 탭에서 왔으면 고른 탭을 탭 줄 가운데로 굴린다(예전엔 늘 맨 왼쪽부터라 「통행료 정확도」를 눌러 열면 그 탭이 화면 밖이었다). 탭 줄 안만 굴린다(쪽 스크롤은 그대로).
+   *  dir(vtabPill — 탭을 옮김)이면 옮기기 전 자리에서 부드럽게(움직임 ⑥, 2026-12-09 · 「동작 줄이기」면 바로) · 굴러가는 중에 다시 그리면 그 자리에서 이어 굴린다.
+   *  처음 열 때(다른 화면에서 옴)는 고른 탭이 안 보일 때만 바로 가운데로. */
+  var VTAB_X = { v: '', x: 0, to: null, until: 0 };
+  function vtabKeep(dir) {
     var n = document.querySelector('#inner nav.vtabs');
     if (!n) return;
+    var to = null, until = 0;
     if (n.scrollWidth > n.clientWidth + 1) {
-      if (VTAB_X.v === VIEW) { if (n.scrollLeft !== VTAB_X.x) n.scrollLeft = VTAB_X.x; }
-      else {
+      if (VTAB_X.v === VIEW) {
+        if (VTAB_X.to != null && Date.now() < VTAB_X.until) { n.scrollLeft = VTAB_X.x; to = VTAB_X.to; until = VTAB_X.until; }
+        else if (n.scrollLeft !== VTAB_X.x) n.scrollLeft = VTAB_X.x;
+      } else {
         var b = n.querySelector('button.on');
         if (b) {
+          if (dir) n.scrollLeft = VTAB_X.x;
           var br = b.getBoundingClientRect(), nr = n.getBoundingClientRect();
-          if (br.right > nr.right) n.scrollLeft += Math.ceil(br.right - nr.right);
-          else if (br.left < nr.left) n.scrollLeft -= Math.ceil(nr.left - br.left);
+          var c = Math.max(0, Math.min(n.scrollWidth - n.clientWidth, Math.round(n.scrollLeft + br.left + br.width / 2 - nr.left - nr.width / 2)));
+          if (dir && !lessMotion()) { to = c; until = Date.now() + 700; }
+          else if (dir || br.left < nr.left - 0.5 || br.right > nr.right + 0.5) n.scrollLeft = c;
         }
       }
     }
-    VTAB_X = { v: VIEW, x: n.scrollLeft };
-    if (!n.dataset.vtx) { n.dataset.vtx = '1'; n.addEventListener('scroll', function () { if (n.isConnected) VTAB_X = { v: VIEW, x: n.scrollLeft }; }, { passive: true }); }
+    VTAB_X = { v: VIEW, x: n.scrollLeft, to: to, until: until };
+    if (to != null && Math.abs(to - n.scrollLeft) > 0.5) n.scrollTo({ left: to, behavior: 'smooth' });
+    if (!n.dataset.vtx) { n.dataset.vtx = '1'; n.addEventListener('scroll', function () { if (n.isConnected) { VTAB_X.v = VIEW; VTAB_X.x = n.scrollLeft; } }, { passive: true }); }
   }
   /** 하이패스 대조 — 고른 건수·합계와 확정 버튼만 제자리에서 고쳐 쓴다. */
   function paintHpCount() {
@@ -12312,20 +12645,74 @@
   function kmapDone(id, pts, ok) {
     var s = kmapSlot(id);
     if (!s || s.getAttribute('data-kst') !== 'load') return;
-    if (pts && pts.length < 2) { kmapMsg(s, 'none'); return; }
-    if (!pts || !ok) { kmapMsg(s, 'fail'); return; }
-    try { kmapDraw(s, pts, id); } catch (e) { console.warn('지도 — 그리지 못함:', e && e.message); kmapMsg(s, 'fail'); }
+    if (pts && pts.length < 2) kmapMsg(s, 'none');
+    else if (!pts || !ok) kmapMsg(s, 'fail');
+    else { try { kmapDraw(s, pts, id); } catch (e) { console.warn('지도 — 그리지 못함:', e && e.message); kmapMsg(s, 'fail'); } }
+    kmapBtnSync();
+  }
+  /** 안전운전 칸 「지도 크게 보기」(#pnPane [data-kmbig]) — 지도 자리가 그려졌을 때(data-kst=map)만 눌림, 아니면 disabled + 안내 title.
+   *  기록 A 운행 칸에는 그 단추가 없어 아무 일 없다. 지도 자리 상태가 바뀌는 곳(kmapDone · kmapFill)이 부른다. */
+  function kmapBtnSync() {
+    var b = document.querySelector('#pnPane [data-kmbig]');
+    if (!b) return;
+    var s = document.querySelector('#pnPane .tpmap[data-trip-map]'), ok = !!s && s.getAttribute('data-kst') === 'map';
+    var tt = ok ? '' : (s && /^(none|fail)$/.test(s.getAttribute('data-kst') || '') ? '지도를 그릴 수 없어요' : '지도를 그린 뒤에 볼 수 있어요');   // 불러오는 중이면 기다리라는 글 · 경로 없음 · 실패는 앞으로도 못 그리니 그 글
+    if (b.disabled === !ok && (b.getAttribute('title') || '') === tt) return;
+    b.disabled = !ok;
+    if (ok) b.removeAttribute('title'); else b.setAttribute('title', tt);
+  }
+  /** 「지도 크게 보기」 — 넓은 창(openPanel wide)에 같은 경로를 큰 지도로 새로 그린다(높이 PC 520 · 폰 화면 높이 − 머리 − 아래 줄 − 32). 끌기 · 휠 켬.
+   *  SDK · 경로는 kmapLoad() · tripPath(id) 가 이미 받아 둔 약속을 다시 쓴다(새로 받지 않음). 창이 닫혔거나 다른 운행이 되면 버린다. */
+  function kmapBig(id) {
+    var k = String(id == null ? '' : id), t = TRIPS.filter(function (x) { return String(x.id) === k; })[0];
+    if (!t) return;
+    openPanel(dayDow(ymd(t.start_time)) + ' ' + hm(t.start_time), dong(t.start_address) + ' → ' + dong(t.end_address),
+      '<div class="tpbigmap" id="kmBig" data-km-big="' + esc(k) + '"><span>' + esc(KMAP_MSG.load) + '</span></div>',
+      '<button type="button" class="btn" data-close>닫기</button>', true);
+    var box = $('kmBig');
+    if (!box) return;
+    var ph = document.querySelector('#pSheet .ph'), pf = $('pFoot'), pb = $('pBody'), ps = pb ? getComputedStyle(pb) : null;
+    // 폰: 화면 높이 − 머리 − 아래 줄 − 32 에서 창 몸통 위아래 여백과 지도 테두리를 더 뺀다(몸통이 넘쳐 굴러가지 않게)
+    var pad = ps ? (parseFloat(ps.paddingTop) || 0) + (parseFloat(ps.paddingBottom) || 0) : 0;
+    var avail = Math.max(240, Math.floor(window.innerHeight - (ph ? ph.offsetHeight : 0) - (pf ? pf.offsetHeight : 0) - 32 - pad - 2));
+    box.style.height = (window.innerWidth <= 600 ? avail : Math.min(520, avail)) + 'px';   // 넓은 창도 낮은 화면(1280×720 · 가로 폰)에서는 몸통을 넘지 않게 같은 식으로 줄인다
+    if (pb && pb.scrollHeight > pb.clientHeight) box.style.height = Math.max(240, box.offsetHeight - (pb.scrollHeight - pb.clientHeight)) + 'px';   // 그래도 몸통이 넘치면 넘친 만큼 줄인다
+    var lp = kmapLoad().then(function () { return true; }, function () { return false; });
+    Promise.all([tripPath(k), lp]).then(function (r) {
+      var b = $('kmBig');
+      if (!b || b.getAttribute('data-km-big') !== k || b.getAttribute('data-kst')) return;
+      var pts = r[0];
+      if (pts.length < 2) { kmapMsg(b, 'none'); return; }
+      if (!r[1]) { kmapMsg(b, 'fail'); return; }
+      try {
+        var K = window.kakao.maps, inner = document.createElement('div');
+        inner.className = 'tpbkm';
+        b.textContent = '';
+        b.appendChild(inner);
+        var path = pts.map(function (p) { return new K.LatLng(p[0], p[1]); }), bd = new K.LatLngBounds();
+        path.forEach(function (ll) { bd.extend(ll); });
+        var map = new K.Map(inner, { center: path[0], level: 6, scrollwheel: true, draggable: true });
+        new K.Polyline({ map: map, path: path, strokeWeight: 4, strokeColor: KMAP_RED, strokeOpacity: 0.9, strokeStyle: 'solid' });
+        new K.Marker({ map: map, position: path[0], title: '출발' });
+        new K.Marker({ map: map, position: path[path.length - 1], title: '도착' });
+        map.setBounds(bd);
+        b.setAttribute('data-kst', 'map');
+        setTimeout(function () { try { map.relayout(); map.setBounds(bd); } catch (e) { } }, 350);   // 창이 펼쳐진 뒤 크기 다시 맞춤
+      } catch (e) { console.warn('큰 지도 — 그리지 못함:', e && e.message); kmapMsg(b, 'fail'); }
+    }, function () { var b = $('kmBig'); if (b && b.getAttribute('data-km-big') === k && !b.getAttribute('data-kst')) kmapMsg(b, 'fail'); });
   }
   /** 칸을 그리거나 다시 끼운 뒤(pnPaint · pnAdopt) — 아직 손대지 않은 지도 자리만 채운다(채운 자리는 data-kst 가 있어 그대로). */
   function kmapFill() {
     var s = document.querySelector('#pnPane .tpmap[data-trip-map]');
-    if (!s || s.getAttribute('data-kst')) return;
+    if (!s) return;
+    if (s.getAttribute('data-kst')) { kmapBtnSync(); return; }
     var id = s.getAttribute('data-trip-map') || '', C = KMAP_CUR;
     if (C && C.id === id && C.box) {
       s.textContent = '';
       s.appendChild(C.box);
       s.setAttribute('data-kst', 'map');
       try { C.map.relayout(); C.map.setBounds(C.bounds); } catch (e) { }
+      kmapBtnSync();
       return;
     }
     s.setAttribute('data-kst', 'load');
@@ -13027,8 +13414,8 @@
     return window.__pdfjs;
   }
 
-  function canvasToJpeg(cv) {
-    return new Promise(function (ok) { cv.toBlob(function (b) { ok(b); }, 'image/jpeg', 0.88); });
+  function canvasToJpeg(cv, q) {
+    return new Promise(function (ok) { cv.toBlob(function (b) { ok(b); }, 'image/jpeg', q || 0.88); });
   }
 
   /** 파일 하나 → JPEG Blob 목록. PDF 는 장마다, 사진은 한 장(크면 줄여서). */
@@ -17923,13 +18310,19 @@ window.EduGuard = {
   // 하이패스 대조·통행료 채우기의 위 탭(「← 영수증」·「하이패스 PDF」)은 뺐다 — 돌아가는 길은 맨 아래 「← 통행료로 돌아가기」 하나(2026-10-15 2차)
   // 관리 › 사람·설정(2026-12-07 사람·설정 A) — 옛 메뉴 여섯(직원 현황 · 조직도 · 차량 · 교육 관리 · 권한 관리 · 마감 기간 설정)을 탭 묶음 aset 하나로.
   //   사람 = 조직도 키 org 그대로 · 옛 주소 people · perm 은 OLD_VIEWS 로 org · 가입 신청 signup 은 새 키(권한 관리 안에 있던 가입 신청 · 메일 로그인)
-  var TAB_OF = { trips: 'rec', check: 'rec', a_trips: 'arec', a_check: 'arec', a_evid: 'arec', a_safety: 'arec', tollacc: 'arec',
+  var TAB_OF = { trips: 'rec', check: 'rec', a_trips: 'arec', a_check: 'arec', a_evid: 'arec', a_safety: 'arec', tollacc: 'arec', safety: 'saf', edu: 'saf',
     org: 'aset', signup: 'aset', cars: 'aset', eduadm: 'aset', cycset: 'aset' };
   var TAB_SET = {
     rec: [['trips', '운행 기록'], ['check', '기록 확인']],
     arec: [['a_trips', '운행 기록'], ['a_check', '기록 확인'], ['a_evid', '영수증'], ['a_safety', '안전운전'], ['tollacc', '통행료 정확도']],
+    saf: [['safety', '안전운전'], ['edu', '안전교육']],
     aset: [['org', '사람'], ['signup', '가입 신청'], ['cars', '차량'], ['eduadm', '교육 관리'], ['cycset', '마감 기간']]
   };
+  /** 탭에 적는 글 — 안전교육 탭은 이번 회차에 볼 영상이 있으면 글 뒤에 편수(글자만 · 왼쪽 메뉴 숫자 pEdu 와 같은 수). 그 밖은 이름 그대로. */
+  function tabLabel(key, label) {
+    var n = key === 'edu' ? eduTodo() : 0;
+    return n > 0 ? label + ' ' + n : label;
+  }
   /** 사람·설정 탭 — 운행일지(d)는 다섯 · 개인경비 · 법인카드(x · c)는 사람 · 가입 신청 · 마감 기간만(세 시스템 공용).
    *  사람 · 가입 신청 · 마감 기간은 권한 관리자(can_manage_admin)만 — 일반 관리자는 운행일지에서 차량 · 교육 관리만, 다른 갈래에선 빈 배열(메뉴도 없다). */
   function asetTabs(mode, mgr) {
@@ -17969,18 +18362,30 @@ window.EduGuard = {
     // 관리 기록 탭(arec)은 여러 기간이어도 그린다 — 안전운전 · 통행료 정확도는 왼쪽 메뉴에 줄이 없어 이 탭이 유일한 길이다(2026-12-07 최종 검토)
     //   사람·설정 탭(aset)도 같다 — 메뉴 줄이 하나라 탭이 유일한 길(차량은 여러 기간으로도 본다). 탭은 그 화면 갈래(차량 · 교육 관리는 운행일지) · 권한 관리자로 고른다
     if (g && (!isMulti() || g !== 'rec')) {
-      var tabs = '<nav class="vtabs" aria-label="이 단계의 화면">' + (g === 'aset' ? asetTabs(navModeOf(VIEW), !!ACCT.can_manage_admin)
-        : TAB_SET[g].filter(function (x) { return !(x[0] === 'tollacc' && scopeNarrow()); })).map(function (x) {
+      var tabs = g === 'aset' ? asetTabs(navModeOf(VIEW), !!ACCT.can_manage_admin)
+        : TAB_SET[g].filter(function (x) { return !(x[0] === 'tollacc' && scopeNarrow()); });
+      // C안 빨간 알약(2026-12-09) — 탭들(.vtk) 위에 겹 한 장(.vtpill · 화면 읽기는 건너뜀): 탭 글 사본을 같은 차례 · 같은 폭으로. 고른 자리 오리기는 afterPaint(vtabPill).
+      //   글은 .vtl 에 담고 data-t 로 700 폭을 미리 잡는다(굵기가 바뀌어도 탭 폭 · 자리가 그대로)
+      var vtl = function (t) { return '<span class="vtl" data-t="' + esc(t) + '">' + esc(t) + '</span>'; };   // t = tabLabel(키, 이름) — 「안전교육 2」처럼 수가 붙은 글
+      tabs = '<nav class="vtabs" aria-label="이 단계의 화면"><div class="vtk">' + tabs.map(function (x) {
         var on = x[0] === VIEW;
         return '<button type="button"' + (on ? ' aria-current="page"' : '') + ' class="' + (on ? 'on' : '') +
-          '" data-v="' + x[0] + '">' + esc(x[1]) + '</button>';
-      }).join('') + '</nav>';
+          '" data-v="' + x[0] + '">' + vtl(tabLabel(x[0], x[1])) + '</button>';
+      }).join('') + '<div class="vtpill" aria-hidden="true">' + tabs.map(function (x) {
+        return '<span><span class="vtl vtc" data-t="' + esc(tabLabel(x[0], x[1])) + '"></span></span>';   // 사본 글은 CSS 가 그린다(.vtc::before) — 찾기 · 고르기에 안 걸림
+      }).join('') + '</div></div></nav>';
       var j = pheadEnd(html);
       html = j >= 0 ? html.slice(0, j) + tabs + html.slice(j) : tabs + html;
       // 사람 탭 — 기다리는 가입 신청이 있으면 탭 줄 바로 아래 띠(가입 신청 탭으로 가는 「보기」)
+      //   적는 중(찾기 · 거르기 칸에 초점 · 한글 조합 — keepHold)이고 지금 사람 탭에 띠가 없으면 새로 넣지 않는다 — 찾기 칸이 스스로 다시 그릴 때
+      //   (drv-org search — compositionend · input 뒤 200ms) 띠가 끼어 찾기 칸 · 표가 띠 높이만큼 내려갔다(2026-12-09 R1). 칸을 떠나면 맡아 둔
+      //   다시 그리기(KEEP_PEND → apprUnhold → navRepaint)가 넣는다. 이미 띠가 있거나 다른 화면에서 들어오는 길(아직 찾기 칸이 없음)이면 지금처럼
+      //   누르고 있는 동안(APPR_PTR)도 넣지 않는다 — 누르는 도중 다른 길로 다시 그려도 띠가 끼어 누르던 줄이 80px 내려가지 않게(손을 떼면 apprPtrUp 이 넣는다, 2026-12-09 M1)
       if (VIEW === 'org') {
         var sb = signupBand(), bi = html.indexOf('<nav class="vtabs"'), bj = bi >= 0 ? html.indexOf('</nav>', bi) + 6 : 0;
-        if (sb) html = html.slice(0, bj) + sb + html.slice(bj);
+        var sbIn = $('inner');
+        if (sb && sbIn && sbIn.querySelector('#orgQ') && !sbIn.querySelector('.sgband') && (keepHold() || APPR_PTR)) { sb = ''; KEEP_PEND = true; }
+        if (sb) html = html.slice(0, bj) + '<div class="sgwrap"><div>' + sb + '</div></div>' + html.slice(bj);   // 감싸개 — 자랄 때 띠 안 자리는 그대로(sgGrow)
       }
     }
     if (ORGBAR_VIEWS.indexOf(VIEW) >= 0) {
@@ -18520,7 +18925,11 @@ window.EduGuard = {
       if (c1) setPeriod({ cyc: c1 });
       return;
     }
-    if ((el = e.target.closest('[data-safeall]'))) { SAFE_ALL = el.dataset.safeall === '1'; render(); return; }
+    if ((el = e.target.closest('[data-safef]'))) {
+      var sfv = el.dataset.safef;
+      if (sfv === 'all' || sfv === 'low' || sfv === 'over') { SAFE_F = sfv; render(); if (e.detail === 0) { var sfb = document.querySelector('[data-safef="' + sfv + '"]'); if (sfb) sfb.focus({ preventScroll: true }); } }   // 자판으로 눌렀으면 다시 그린 같은 단추에 초점
+      return;
+    }
     if ((el = e.target.closest('[data-noticex]'))) { noticeClose(el.dataset.noticex); render(); return; }
     if ((el = e.target.closest('[data-noticemore]'))) {
       var nb = el.closest('.hpnote.notice'), nk = el.dataset.noticemore;
@@ -18661,6 +19070,9 @@ window.EduGuard = {
     }
     if ((el = e.target.closest('[data-tpbig]'))) { kmenuCloseAll(); tripBigOpen(el.getAttribute('data-tpbig')); return; }
     if ((el = e.target.closest('[data-tphp]'))) { tripHpOpen(el.getAttribute('data-tphp')); return; }
+    // 안전운전 운행 칸(2026-12-09 안전 A) — 「지도 크게 보기」(그려진 뒤에만 눌림) · 「이 운행 기록으로」
+    if ((el = e.target.closest('[data-kmbig]'))) { if (!el.disabled) kmapBig(el.getAttribute('data-kmbig')); return; }
+    if ((el = e.target.closest('[data-safego]'))) { safeGoTrip(el.getAttribute('data-safego')); return; }
     // 공용 오른쪽 칸(pn) — ✕ · 줄 누름. 줄 안 단추 · 링크 · 칸(인쇄 · 알림 · 검증 딱지)은 그 일만 — 그래서 [data-print] · [data-person] 보다 뒤에 본다
     if (e.target.closest('#pnPane [data-pnclose]')) { pnClose(); return; }
     if ((el = e.target.closest('#inner .pnwrap [data-pnkey]'))) {
@@ -20687,6 +21099,11 @@ window.EduGuard = {
       repaintKeep: function () { if (VIEW === 'inbox') { apprShow(); return; } if (fbRunning()) { FB_PEND = true; return; } if (keepHold()) { KEEP_PEND = true; return; } navRepaint(); },
       // 읽기만 — 모듈이 「본체가 다시 그리기를 맡아 주는 판」 인지 안다(drv-prints repaint)
       keepHold: keepHold,
+      // 모듈이 스스로 다시 그리려다 미룰 때(drv-org 찾기 칸 — 초점이 찾기 칸을 떠남, 2026-12-09 M1) — 맡아 두고(KEEP_PEND) 놓는 길(apprUnhold)에 태운다:
+      //   누르는 중이면 손을 뗀 뒤(클릭이 먼저 닿는다) · 칸에 적는 중이면 그 칸을 뗄 때 · 아니면 곧 조용히(navRepaint — 초점 · 자리 그대로) · 결재함은 안 그림
+      repaintLater: function () { KEEP_PEND = true; apprUnhold(); },
+      // 읽기만 — 지금 누르고 있는가(pointerdown ~ pointerup · 손을 뗀 채 마우스가 움직이면 풀림)
+      pressing: function () { return APPR_PTR; },
       // 새 판으로 저절로 새로 고치기 전에 물을 함수를 맡긴다(참이면 기다림 — verHold). 화면 밖에만 있는 저장 전 · 보내는 중 상태를 가진 모듈이(2026-11-25 묶음 E 고침 1)
       holdReload: function (fn) { if (typeof fn === 'function') EXT.hold.push(fn); },
       // pdfPrep — 인쇄 준비(하이패스 이용내역 줄 · 사진 판독 시각, 2026-10-23). PDF 를 만드는 세 길이 모두 pdfDocFor 다음에 부른다.
