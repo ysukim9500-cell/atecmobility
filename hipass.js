@@ -186,13 +186,17 @@
 
     recs = dedupe(recs);
     recs.how = 'print';
-    if (total) {
-      recs.total = total;
-      var sum = recs.reduce(function (a, r) { return a + r.amount; }, 0);
-      if (total.n !== recs.length || total.sum !== sum) {
-        recs.warning = '파일 맨 아래 ‘총 ' + total.n + '건 / ' + won(total.sum) + '’과 읽은 영수증(' + recs.length + '건 / ' +
-          won(sum) + ')이 달라요. 빠진 영수증이 없는지 확인해 주세요.';
-      }
+    if (total) totalCheck(recs, total);
+    return recs;
+  }
+
+  /** 파일에 적힌 합계(total {n,sum})를 붙이고, 읽은 영수증과 다르면 안내(warning)를 붙인다 — parsePrint · parseDirect 같은 글. */
+  function totalCheck(recs, total) {
+    recs.total = total;
+    var sum = recs.reduce(function (a, r) { return a + r.amount; }, 0);
+    if (total.n !== recs.length || total.sum !== sum) {
+      recs.warning = '파일 맨 아래 ‘총 ' + total.n + '건 / ' + won(total.sum) + '’과 읽은 영수증(' + recs.length + '건 / ' +
+        won(sum) + ')이 달라요. 빠진 영수증이 없는지 확인해 주세요.';
     }
     return recs;
   }
@@ -406,6 +410,54 @@
     return recs;
   }
 
+  /** 같은 줄(y 0.5 단위)끼리 묶기 */
+  function rowsOf(items) {
+    var rows = new Map();
+    items.forEach(function (it) {
+      var k = Math.round(it.y * 2) / 2;
+      if (!rows.has(k)) rows.set(k, []);
+      rows.get(k).push(it);
+    });
+    return rows;
+  }
+
+  /** 쪽 맨 아래 「총 N건 / M원」 줄을 떼어 낸다(parseDirect, 2026-12-09). 합계는 acc.total 에 더하고 그 줄 글자는 칸 나누기에서 뺀다.
+   *  예전엔 이 줄 끝이 쪽의 맨 오른쪽 글자가 돼, 영수증이 네 장보다 적은 마지막 쪽에서 칸 간격이 틀렸다. */
+  function stripFoot(items, acc) {
+    var drop = new Set();
+    rowsOf(items).forEach(function (arr) {
+      var t = arr.slice().sort(function (a, b) { return a.x - b.x; })
+        .map(function (it) { return it.t; }).join('').replace(/\s/g, '');
+      var m = t.match(/^총:?(\d+)건\/([\d,]+)원$/);
+      if (!m) return;
+      acc.total = { n: (acc.total ? acc.total.n : 0) + +m[1], sum: (acc.total ? acc.total.sum : 0) + +m[2].replace(/,/g, '') };
+      arr.forEach(function (it) { drop.add(it); });
+    });
+    return drop.size ? items.filter(function (it) { return !drop.has(it); }) : items;
+  }
+
+  /** 쪽 안 「영수증」 머리마다 첫 글자 {x, y}(parseDirect 칸 간격의 기준, 2026-12-09).
+   *  머리는 칸 안에서 늘 같은 자리라, 같은 줄(y 차이 2 안) 서로 다른 칸 머리의 x 차이가 곧 칸 간격이다.
+   *  그 칸의 글이 「영수증」뿐일 때만 머리로 센다(앞뒤 25 안에 다른 글자 없음 — 영수증 사이 ≥25) — 「영수증번호:…」 ·
+   *  「하이패스 영수증 출력」 같은 글 속 낱말은 머리가 아니다(검토 2026-12-09). */
+  function headXs(items) {
+    var out = [];
+    var bare = function (it) { return it.t.replace(/\s/g, ''); };
+    rowsOf(items).forEach(function (arr) {
+      arr = arr.filter(bare).sort(function (a, b) { return a.x - b.x; });
+      for (var i = 0; i < arr.length; i++) {
+        var j = -1;
+        if (bare(arr[i]) === '영수증') j = i;
+        else if (bare(arr[i]) === '영' && i + 2 < arr.length && bare(arr[i + 1]) === '수' && bare(arr[i + 2]) === '증' &&
+            arr[i + 2].x - arr[i].x < 60) j = i + 2;
+        if (j < 0) continue;
+        if ((i === 0 || arr[i].x - arr[i - 1].x >= 25) && (j + 1 >= arr.length || arr[j + 1].x - arr[j].x >= 25)) out.push({ x: arr[i].x, y: arr[i].y });
+        i = j;
+      }
+    });
+    return out;
+  }
+
   /** 칸 경계에 걸친 낱말 고치기(parseDirect, 2026-10-23) — 같은 줄(y)에서 글자 간격(왼쪽 끝끼리)이 12 안쪽으로 이어진 글자들은 한 낱말이다
    *  (이 서식의 한글 간격 ≈8.2 · 띄어쓰기 ≈10.8 · 영수증 사이 ≥25). 한 낱말이 두 칸(it.c)에 걸쳤는데 한쪽이 두 글자 이하면 그 글자들을
    *  다른 쪽(많은 쪽) 칸으로 옮긴다. 양쪽 다 세 글자 넘게 걸치면(두 영수증 글이 붙어 버린 줄) 예전처럼 경계에서 나눈 대로 둔다. */
@@ -490,12 +542,31 @@
      *    floor + 여유값이 맞다.
      *    다만 가운데 맞춘 긴 글줄(「서울북부고속도로갈매동구릉영업소」 16자)은 경계보다 왼쪽에서 시작해 첫 글자가 왼쪽 칸으로 넘어갔다
      *    (「서울고속도로불암산영업소서」 · 「울북부고속도로갈매동구릉영업소」, 2026-10-23 출력 감사) — 경계에 걸친 낱말은
-     *    stray() 가 한두 글자만 넘어간 쪽을 낱말 쪽 칸으로 되돌린다. */
-    var NCOL = 4, recs = [];
+     *    stray() 가 한두 글자만 넘어간 쪽을 낱말 쪽 칸으로 되돌린다.
+     *    칸 간격은 모든 쪽을 함께 보고 「영수증」 머리 x 로 잰다(2026-12-09). 예전엔 쪽마다 맨 왼쪽~맨 오른쪽 글자를 네 칸으로 나눠,
+     *    영수증이 네 장보다 적은 마지막 쪽(아래 가운데 「총 N건 / M원」 줄이 맨 오른쪽)에서 간격이 144 → 82 로 틀려 그 쪽 영수증이 빠졌다.
+     *    같은 쪽 같은 줄(머리 y 차이 2 안 — 줄 사이는 200 넘게 떨어짐) 서로 다른 칸 머리 사이 가장 작은 차이(모든 쪽 · 모든 줄 중) = 칸 간격.
+     *    쪽끼리 격자가 조금 어긋나도, 한 줄 안 칸들이 조금(2 못 미치게) 위아래로 어긋나도 괜찮다.
+     *    머리가 한 칸에만 있으면(영수증 한 장) 모두 0열 · 머리를 못 찾으면 예전처럼 쪽마다. */
+    var NCOL = 4, recs = [], acc = { total: null };
+    pages = pages.map(function (items) { return stripFoot(items, acc); });
+    var pitchAll = null, anyHead = false;
+    pages.forEach(function (items) {
+      var hs = headXs(items);
+      if (hs.length) anyHead = true;
+      for (var ha = 0; ha < hs.length; ha++) {
+        for (var hb = 0; hb < hs.length; hb++) {
+          var gap = hs[hb].x - hs[ha].x;
+          if (Math.abs(hs[hb].y - hs[ha].y) < 2 && gap > 30 && (pitchAll === null || gap < pitchAll)) pitchAll = gap;
+        }
+      }
+    });
+    if (pitchAll === null && anyHead) pitchAll = Infinity;
     pages.forEach(function (items, pi) {
+      if (!items.length) return;
       var xs = items.map(function (i) { return i.x; });
       var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
-      var pitch = (maxX - minX) / (NCOL - 1 + 0.81);
+      var pitch = pitchAll !== null ? pitchAll : (maxX - minX) / (NCOL - 1 + 0.81);
       var cols = {};
       items.forEach(function (it) {
         it.c = Math.min(NCOL - 1, Math.max(0, Math.floor((it.x - minX + 6) / pitch)));
@@ -540,7 +611,9 @@
       });
     });
 
-    return dedupe(recs);
+    recs = dedupe(recs);
+    if (acc.total) totalCheck(recs, acc.total);
+    return recs;
   }
 
   /**
