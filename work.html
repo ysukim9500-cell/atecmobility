@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="ecdbe95f94">
+<meta charset="utf-8"><meta name="atec-ver" content="c80cbeb659">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=ecdbe95f94"></script>
-<script src="base-merge.js?v=ecdbe95f94"></script>
+<script src="cycle-rules.js?v=c80cbeb659"></script>
+<script src="base-merge.js?v=c80cbeb659"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=ecdbe95f94"></script>
+<script src="login-mail.js?v=c80cbeb659"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=ecdbe95f94"></script>
-<script src="admin-watch.js?v=ecdbe95f94"></script>
+<script src="live.js?v=c80cbeb659"></script>
+<script src="admin-watch.js?v=c80cbeb659"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -38,7 +38,7 @@ try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) 
   · 통합 관제 포털(index.html)과 같은 틀(머리띠 · 큰 첫 화면 · 시스템 선택 카드)을 따르되 CSS 는 토큰 한 벌로 새로 쓴다.
   · 로그인은 운행일지 앱 계정(driving-auth). 로그인하면 운행일지(driving.html)와 같은 세션 키(drv_*)를 쓰므로
     운행일지 카드를 누르면 다시 로그인하지 않는다. 탭을 닫으면 로그아웃(sessionStorage).
-  · 회원가입은 승인 대기로 들어가고, 운행일지 「권한 관리」에서 승인한다.
+  · 회원가입은 승인 대기로 들어가고, 운행일지 관리 › 사람·설정 › 가입 신청 탭에서 승인한다(2026-12-07 — 예전 「권한 관리」).
   · 이 리포는 공개다 — 직원 이름·자료를 이 파일에 넣지 않는다.
 -->
 <style>
@@ -617,7 +617,7 @@ footer .wrap{font-size:13px}
     <section class="pcard pwatch" id="watch" aria-labelledby="watchT" hidden><div class="phd"><h2 id="watchT">챙길 것 <em id="watchN"></em><small id="watchB"></small></h2><span id="watchAt"></span></div><ul class="plist" id="watchList"></ul></section>
     <div class="notice" id="signupNote" hidden>
       <span id="signupNoteT"></span><span class="sp"></span>
-      <a class="btn" href="driving.html#/perm" style="height:34px;font-size:13px">가입 승인하기</a>
+      <a class="btn" href="driving.html#/signup" style="height:34px;font-size:13px">가입 승인하기</a>
     </div>
     <div class="pgrid">
       <section class="pcard ptodo" aria-labelledby="todoT"><div class="phd"><h2 id="todoT">오늘 할 일 <em id="todoN"></em></h2><span>마감이 가까운 순</span></div>

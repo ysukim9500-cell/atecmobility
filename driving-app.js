@@ -502,6 +502,9 @@
     // 결재함 A안 문서 칸 — 결재함을 나가면 닫는다(앞으로 가는 중이라 뒤로 가지 않는다 — 남은 우리 칸은 돌아올 때 되살린다)
     if (prev === 'inbox' && v !== 'inbox') { INBOX_SEL = ''; IB_HIST = false; ibSync(); }
     EXT.onGo.forEach(function (f) { try { f(v, prev); } catch (e) { } });
+    // 가입 신청 · 로그인 메일 목록 — 못 불러온 뒤 탭을 다시 열면 다시 묻는다(2026-12-07 Task 4 — 「잠시 뒤 다시 열어 주세요」 글이 실제와 맞게)
+    if (v === 'signup' && prev !== 'signup' && SIGNUPS_FAIL) { SIGNUPS = null; SIGNUPS_FAIL = false; }
+    if ((v === 'signup' || v === 'org') && prev !== v && MAILS && MAILS.failed) MAILS = null;
     // 통행료 정확도 — 들어올 때마다 서버에서 새로 읽는다(그 사이 하이패스가 올라왔을 수 있다, 2026-11-12). 늦게 온 옛 답은 seq 가 버린다.
     if (v === 'tollacc' && prev !== 'tollacc' && TACC_ST) { TACC_ST.rows = undefined; TACC_ST.err = ''; TACC_ST.busy = false; TACC_ST.seq++; }
   }
@@ -636,10 +639,15 @@
           // 메일 칸(새 서버 · 스위치 켬일 때만 온다) — 저장본에 합치고 「내 계정」 상자를 다시 그린다(상자 높이는 상태와 상관없이 같다 — 자리 0px)
           if (typeof a.mail_state === 'string') { meMerge(mailFields(a)); mailPaint(); }
           document.body.classList.toggle('is-master', !!a.can_manage_admin);
-          // 주소가 권한 관리 화면이었으면 이제 들어갈 수 있다(프로필이 먼저 오면 마감 현황으로 떨어졌다). 마감 기간 설정(cycset)도 같은 사람만(2026-10-20).
-          if (want0 && (want0.view === 'perm' || (want0.view === 'cycset' && VIEWS.cycset)) && VIEW !== want0.view && a.can_manage_admin && ME) {
+          // 주소가 권한 관리자 화면이었으면 이제 들어갈 수 있다(프로필이 먼저 오면 차량 탭 · 그 갈래 첫 화면으로 떨어졌다 — mgrView).
+          //   사람 · 가입 신청 · 마감 기간(2026-10-20). 옛 주소 people · perm 은 readHash 가 이미 org 로 바꿔 둔다(2026-12-07 사람·설정 A)
+          //   그 사이 사용자가 다른 화면으로 옮겼으면(떨어진 화면 MGR_FB 가 아니면) 끌어가지 않는다(2026-12-07 Task 4)
+          //   주소는 바꿔 쓴다(replaceState — 방문 기록을 늘리지 않고 hashchange 도 일으키지 않는다, 들어올 때 boot 와 같다). location.hash 로 쓰면
+          //   떨어진 화면(#/cars …) 위에 한 칸이 더 쌓여 뒤로 가기가 그 화면에 닿았다(2026-12-09 마지막 검토 F1)
+          if (want0 && ['org', 'signup', 'cycset'].indexOf(want0.view) >= 0 && VIEWS[want0.view] && VIEW !== want0.view && VIEW === MGR_FB && a.can_manage_admin && ME) {
             VIEW = want0.view; want0 = null;   // 한 번만 — 그 뒤로는 사용자가 고른 화면을 따른다
-            applyScope(); writeHash();
+            applyScope();
+            try { history.replaceState(null, '', location.pathname + location.search + hashOf()); } catch (e) { writeHash(); }
           }
           if (LOADED) render();
         }
@@ -3498,12 +3506,39 @@
      승인하면 그 아이디로 포털·운행일지 웹·앱에 로그인할 수 있다. 승인·거절 모두 본인 비밀번호를 다시 묻는다.
      ★ 조직도에는 자동으로 잇지 않는다 — 신청서의 회사 메일은 본인 확인이 안 된 값이라, 남의 메일로 가입해
        결재자 자리를 가로챌 수 있었다(2026-10-06 검증로봇). 결재자로 쓰려면 관리자가 「조직도」에서 직접 잇는다. */
-  var SIGNUPS = null, SIGNUP_BUSY = '';
+  var SIGNUPS = null, SIGNUP_BUSY = '', SIGNUPS_LOADING = false;
+  //   SIGNUPS_FAIL — 서버가 거절했거나 닿지 않았다(SIGNUPS 는 [] — 띠는 없음). 가입 신청 탭은 빈 목록이 아니라 못 불러왔다는 한 줄 · 탭을 다시 열면 다시 묻는다(notifyGo, 2026-12-07 Task 4)
+  var SIGNUPS_FAIL = false;
+  //   다시 그림 — 가입 신청 탭 · 사람 탭(기다리는 신청이 있을 때만 띠가 생긴다 — 없으면 그리지 않아 찾기 칸에 적는 중이어도 그대로, 2026-12-07 사람·설정 A)
   function loadSignups() {
+    if (SIGNUPS_LOADING) return Promise.resolve();      // 받는 동안 다시 그려도(가입 신청 칸 · 사람 탭 띠) 한 번만 묻는다
+    SIGNUPS_LOADING = true;
     return apiRetry('/functions/v1/driving-account', { method: 'POST', body: JSON.stringify({ action: 'signups' }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-      .then(function (res) { SIGNUPS = res.ok && res.j && res.j.list ? res.j.list : []; if (VIEW === 'perm') render(); })
-      .catch(function () { SIGNUPS = []; });
+      .then(function (res) {
+        SIGNUPS_LOADING = false;
+        SIGNUPS_FAIL = !(res.ok && res.j && Array.isArray(res.j.list));
+        SIGNUPS = SIGNUPS_FAIL ? [] : res.j.list;
+        if (VIEW === 'signup') render();
+        // 사람 탭 띠(기다리는 신청이 있을 때만)는 조용히 다시 그린다 — 적는 중 · 한글 조합이면 뗄 때(loadMails 와 같다).
+        //   render() 는 찾기 칸을 새로 만들어 조합 중인 글 · 초점 · 칸 스크롤이 날아갔다(2026-12-09 마지막 검토 F5)
+        else if (VIEW === 'org' && SIGNUPS.length && LOADED) { if (keepHold()) KEEP_PEND = true; else navRepaint(); }
+      })
+      .catch(function () { SIGNUPS_LOADING = false; SIGNUPS_FAIL = true; SIGNUPS = []; if (VIEW === 'signup') render(); });
+  }
+  /** 관리 › 사람·설정 › 가입 신청 탭(2026-12-07 사람·설정 A — 권한 관리 화면에 있던 가입 신청 · 메일 로그인을 옮김).
+   *  가입 신청 목록(승인 · 거절 · 조직도 연결) 아래 메일 로그인 묶음(사용자 결정 12/7) · 0건이면 한 줄. */
+  function viewSignup() {
+    // 부제는 한 문장 — 폰(390)에서도 한 줄이라 다른 탭과 머리 높이가 같다(메일 로그인은 아래 묶음 제목이 말한다, 2026-12-07 Task 4 후속)
+    //   불러오는 중에도 같은 머리(부제까지 — 다 받으면 머리가 자라 아래가 밀렸다, 2026-12-09 마지막 검토 D1)
+    var h = head('가입 신청', '포털에서 들어온 가입 신청을 승인하거나 거절해요');
+    if (!LOADED) return h + skeleton();
+    var sg = signupSect();
+    // 받는 중 · 못 불러옴은 수를 적지 않는다(못 불러온 것을 0건으로 보이지 않게, 2026-12-07 Task 4)
+    h += sg || sect('가입 신청', SIGNUPS === null || SIGNUPS_FAIL ? '' : '0건', '',
+      '<div class="panel"><div class="blank" style="padding:28px 0"><div class="t">' +
+      (SIGNUPS === null ? '가입 신청을 불러오고 있어요.' : SIGNUPS_FAIL ? '가입 신청을 못 불러왔어요. 잠시 뒤 다시 열어 주세요.' : '기다리는 가입 신청이 없어요.') + '</div></div></div>');
+    return h + mailSect();
   }
   function signupSect() {
     if (SIGNUPS === null) { loadSignups(); return ''; }
@@ -3545,7 +3580,7 @@
     //   이름이 같은 사람은 맨 위에 보여 주기만 하고, 본인 확인 뒤 관리자가 직접 고른다.
     return {
       def: '',
-      html: '<option value="">연결하지 않음 — 나중에 조직도에서 연결</option>' +
+      html: '<option value="">연결하지 않음(나중에 사람 탭에서 연결)</option>' +
         '<option value="new">조직도에 새로 추가</option>' +
         (same.length ? '<optgroup label="이름이 같은 사람">' + same.map(opt).join('') + '</optgroup>' : '') +
         (rest.length ? '<optgroup label="계정이 연결되지 않은 조직도 사람">' + rest.map(opt).join('') + '</optgroup>' : '')
@@ -3653,9 +3688,9 @@
       .then(function (rows) {
         return rows && rows.length ? '조직도에 연결했어요. 이제 결재자로 고를 수 있어요.'
           : pick === 'new'
-            ? '조직도에 새로 넣지 못했어요. ‘조직도’에서 직접 추가해 주세요.'
-            : '조직도에 연결하지 못했어요. 이미 다른 계정이 연결됐을 수 있으니 ‘조직도’에서 직접 연결해 주세요.';
-      }).catch(function () { return '조직도에 연결하지 못했어요. ‘조직도’에서 직접 연결해 주세요.'; });
+            ? '조직도에 새로 넣지 못했어요. 사람·설정의 사람 탭에서 직접 추가해 주세요.'
+            : '조직도에 연결하지 못했어요. 이미 다른 계정이 연결됐을 수 있으니 사람·설정의 사람 탭에서 직접 연결해 주세요.';
+      }).catch(function () { return '조직도에 연결하지 못했어요. 사람·설정의 사람 탭에서 직접 연결해 주세요.'; });
   }
   /** 회사 메일 도메인 — 조직도(외주가 아닌 줄) 메일에서 가장 많은 도메인, 없으면 atecmobility.com. 가입 승인 창 「알림 메일」 미리 채움과 검사가 같이 쓴다. */
   function coDomain() {
@@ -3710,7 +3745,9 @@
         (Array.isArray(x[1]) ? x[1] : []).forEach(function (o) { if (o && o.username) m.left[o.username] = 1; });
         MAILS = m;
       }
-      if (VIEW === 'perm') render();
+      if (VIEW === 'signup') render();
+      // 사람 탭(2026-12-07 Task 3) — 칸 로그인 메일 둘째 줄 · ⋯ 메일 항목 · 거르기 「로그인 메일 없음」 수 · 찾기. 사람 탭이면 조용히 다시 그린다(적는 중 · 한글 조합이면 뗄 때)
+      else if (VIEW === 'org' && LOADED) { if (keepHold()) KEEP_PEND = true; else navRepaint(); }   // 거르기 「로그인 메일 없음」 수 · 찾기도 받은 값으로
     });
   }
   /** 그 계정의 메일 상태 — { pm: '1' 등록 메일 · '0' 메일 없음 · 'k' 아이디로만 · '' 모름, t: 둘째 줄 글, mail: 등록 메일 } */
@@ -3764,7 +3801,7 @@
             return '<tr><td class="dim">' + (isFinite(t) ? ymd(t) : '—') + '</td><td><span class="lead">' + esc(nm(x.username)) + '</span></td>' +
               '<td class="dim">' + esc(x.username || '—') + '</td><td class="dim mlrmail">' + esc(x.email || '—') + '</td><td>' + esc(MAIL_ACT[x.action] || x.action || '—') + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
-          '<div class="anote">조직도 연결은 메일로 가입하거나 등록할 때 조직도의 같은 회사 메일 줄에 저절로 이은 것이에요. 잘못 이어졌으면 ‘조직도’에서 고쳐 주세요.</div>'
+          '<div class="anote">조직도 연결은 메일로 가입하거나 등록할 때 조직도의 같은 회사 메일 줄에 저절로 이은 것이에요. 잘못 이어졌으면 사람·설정의 사람 탭에서 고쳐 주세요.</div>'
         : '<div class="blank" style="padding:28px 0"><div class="t">최근 14일 동안 메일 가입이나 조직도 연결이 없어요.</div></div>',
       '<span style="flex:1"></span><button class="btn" data-close>닫기</button>', true);
   }
@@ -3797,7 +3834,7 @@
       mineUserField() + '<input class="inp" type="password" id="maMine" autocomplete="current-password">' +
       '<div class="fhint">지금 로그인한 <b>' + esc(loginName()) + '</b> 계정의 비밀번호를 입력해 주세요.</div></div></div></div>';
     MAIL_ADM = { kind: kind, target: target || null, date: date || null };
-    openPanel(t, target ? nm + ' (' + target + ')' : '권한 관리', body,
+    openPanel(t, target ? nm + ' (' + target + ')' : '메일 로그인', body,
       '<span style="flex:1"></span><button class="btn" data-close>취소</button><button class="btn pri" id="btnMailAdmGo">' + go + '</button>');
     var f = $('maMine'); if (f) f.focus();
   }
@@ -3881,116 +3918,68 @@
   }
   /** 받은 뒤 그 자리 글만 바꾼다(다시 그리지 않음). */
   function admScopePaint() {
-    Array.prototype.forEach.call(document.querySelectorAll('#permT [data-psc]'), function (el) {
+    // 사람 칸 「보는 범위」(2026-12-07 Task 3 — 예전 권한 관리 표 #permT 에서 옮김)
+    Array.prototype.forEach.call(document.querySelectorAll('[data-psc]'), function (el) {
       var t = admScopeText(el.getAttribute('data-psc'), el.getAttribute('data-psr'));
       if (el.textContent !== t) el.textContent = t;
       el.setAttribute('title', '보는 범위: ' + t);
     });
   }
-  function viewPerm() {
-    if (!LOADED) return head('권한 관리') + skeleton();
-    var list = Object.keys(USERS).sort(function (a, b) {
-      var x = USERS[a], y = USERS[b];
-      return (y.is_admin ? 1 : 0) - (x.is_admin ? 1 : 0) ||
-        nameOf(a).localeCompare(nameOf(b), 'ko');
-    });
-    var admins = list.filter(function (u) { return USERS[u].is_admin; }).length;
-    var MGRS = ACCT.managers || [], master = !!ACCT.is_master;
-    var h = head('권한 관리', list.length + '명 · 관리자 ' + admins + '명 · 권한 관리자 ' + MGRS.length + '명');
-    // 관리자 줄 「보는 범위」(scope1203 Task 11) — 처음 · 관리자 목록이 바뀌면(지정 · 해제) 받는다. 받으면 그 자리 글만 바뀐다
-    var asig = admScopeSig(list.filter(function (u) { return USERS[u].is_admin || u === ACCT.master; }), MGRS);
-    if (!ADMSC.busy && (ADMSC.who !== myName() || ADMSC.sig !== asig)) admScopesLoad(asig);
-    h += '<section class="sect"><div class="panel" style="padding:16px 20px;font-size:13px;' +
-      'line-height:1.7;color:var(--ink-3)">' +
-      // 단계 스위치가 켜졌으면(서버 driving_my_scope enforced) 관리자마다 보는 범위가 다르다 — 꺼짐이면 지금 글 그대로
-      (scopeNow().enforced
-        ? '<b style="color:var(--ink-2)">운행일지 관리자</b>는 조직도에서 자기 팀의 운행, 정산, 증빙을 보고 계기판을 고칠 수 있어요. ' +
-          '팀 칸이 빈 관리자는 사업부 전체를, 조직도에 없는 관리자는 자기 자료만 봐요. 최고 관리자와 권한 관리자는 전 직원을 봐요. ' +
-          '관리자마다 보는 범위는 권한 칸 아래에 있어요.<br>'
-        : '<b style="color:var(--ink-2)">운행일지 관리자</b>는 전 직원의 운행, 정산, 증빙을 보고 ' +
-          '계기판을 고칠 수 있어요.<br>') +
-      '자리를 비운 사이 다른 사람이 권한을 주지 못하도록, 바꿀 때마다 <b>본인 비밀번호</b>를 ' +
-      '한 번 더 확인해요.<br>' +
-      '<b style="color:var(--ink-2)">권한 관리자</b>는 최고 관리자 계정이 지정해요. 이 화면에서 다른 직원을 관리자로 ' +
-      '지정·해제하고 비밀번호를 초기화할 수 있어요. 최고 관리자 계정이나 다른 ‘권한 관리자’ 계정은 권한도 비밀번호도 바꿀 수 없어요.</div></section>';
-    h += mailSect();                        // 메일 로그인(2026-12-03) — 옛 서버면 ''
-    h += signupSect();
-    // 메일 로그인 — 아이디 칸 둘째 줄 · 넷째 거르기 「메일 없음」 · ⋯ 항목(옛 서버면 예전 표 그대로)
-    var ml = mailsOn();
-    if (!ml && PERMF === 'nomail') PERMF = '';
-    var MO = {};
-    list.forEach(function (u) { MO[u] = ml ? mailOf(u) : null; });
-    // 찾기·거르기(2026-10-07) — 치는 즉시 표가 좁혀진다(다시 그리지 않고 줄만 감춤 → 한글 조합이 안 끊긴다).
-    var roleOf = function (u) {
-      return u === ACCT.master ? 'mst' : MGRS.indexOf(u) >= 0 ? 'mgr' : USERS[u].is_admin ? 'adm' : 'usr';
-    };
-    var cntR = function (r) { return list.filter(function (u) { var k = roleOf(u); return r === 'adm' ? k !== 'usr' : k === r; }).length; };
-    var segs = [['', '전체', list.length], ['adm', '관리자', cntR('adm')], ['usr', '일반', cntR('usr')]];
-    // 「메일 없음」 수는 받기 전 「–」 — 숫자 자리 폭이 고정이라(.mlcnt) 받은 뒤에도 거르기 줄이 그대로다
-    if (ml) segs.push(['nomail', '메일 없음', mailsReady() ? list.filter(function (u) { return MO[u].pm === '0'; }).length : '–']);
-    var bar = '<div class="permbar">' +
-      '<label class="field permq">' + ic('search', 15) +
-      '<input id="permQ" autocomplete="off" placeholder="' + (ml ? '이름 · 아이디 · 메일 · 소속으로 찾기' : '이름 · 아이디 · 소속(팀·센터·사업부)으로 찾기') + '" value="' + esc(PERMQ) + '" aria-label="직원 찾기">' +
-      '<button class="permx" id="permX" aria-label="검색어 초기화"' + (PERMQ ? '' : ' hidden') + '>' + ic('close', 12) + '</button></label>' +
-      '<div class="seg">' + segs.map(function (c) {
-        return '<button class="' + (PERMF === c[0] ? 'on' : '') + '" data-permf="' + c[0] + '" aria-pressed="' + (PERMF === c[0]) + '">' +
-          c[1] + ' <span class="c' + (c[0] === 'nomail' ? ' mlcnt' : '') + '">' + (typeof c[2] === 'number' ? n0(c[2]) : c[2]) + '</span></button>';
-      }).join('') + '</div>' +
-      '<span class="permcnt" id="permCnt"></span></div>';
-    h += sect('직원', '<span id="permN">' + list.length + '명</span>', '', bar +
-      '<div class="panel"><div class="scroll tall" data-rows><table id="permT" class="rcard"><thead><tr>' +
-      '<th>이름</th><th>아이디</th><th>소속</th><th>권한</th><th>업무용 차량</th><th></th></tr></thead><tbody>' +
-      list.map(function (u) {
-        var x = USERS[u], op = orgPath(u), oo = orgOf(u) || {};
-        var mo = MO[u];
-        var hay = [x.name || '', u, x.dept || '', op.div, op.team, op.unit, oo.rank || '', oo.role || '', x.position || '', mo ? mo.mail : ''].join(' ').toLowerCase();
-        return '<tr data-pq="' + esc(hay) + '" data-pr="' + roleOf(u) + '"' + (mo ? ' data-pm="' + mo.pm + '"' : '') + '>' +
-          // 법인차(공용) 계정은 이름 옆 딱지 「법인차」(2026-12-01 — 법인차 표 CAR 로만 판단, 계정 이름은 안 본다). 찾기 형광펜이 이름 칸만 다시 그리게 딱지는 그 밖에
-          '<td><span class="lead" data-pt="' + esc(x.name || u) + '">' + esc(x.name || u) + '</span>' + (isCar(u) ? carTag() : '') + '</td>' +
-          // 메일 로그인이면 아이디 칸이 두 줄 — 첫 줄 아이디 · 둘째 줄 .pmail(등록 메일 · 메일 없음 · 아이디로만(…) · 받는 중 … · 못 받음 –). 칸(.pidc)은 data-pt 를
-          //   그대로 두되(줄 찾기) 형광펜은 안쪽 두 줄만 다시 그린다(permFilter). 둘째 줄 형광펜은 등록 메일일 때만
-          (mo ? '<td class="dim pidc" data-pt="' + esc(u) + '"><span class="pid" data-pt="' + esc(u) + '">' + esc(u) + '</span>' +
-              '<span class="pmail"' + (mo.mail ? ' data-pt="' + esc(mo.mail) + '"' : '') + '>' + esc(mo.t) + '</span></td>'
-            : '<td class="dim" data-pt="' + esc(u) + '">' + esc(u) + '</td>') +
-          (function () {
-            // 소속 칸도 찾은 글자에 형광펜이 들어가게 data-pt 를 단다(orgCell 과 같은 모양).
-            var a = orgName(op), b = [op.team ? op.div : '', op.unit].filter(Boolean).join(' · ');
-            return '<td class="orgc"><b data-pt="' + esc(a) + '">' + esc(a) + '</b>' + (b ? '<span data-pt="' + esc(b) + '">' + esc(b) + '</span>' : '') + '</td>';
-          })() +
-          // 관리자 줄은 둘째 줄에 보는 범위(scope1203 Task 11 — td.pperm · .pscope: 글이 바뀌어도 칸 폭 · 줄 높이 그대로)
-          '<td' + (roleOf(u) !== 'usr' ? ' class="pperm"' : '') + '>' + (u === ACCT.master ? '<span class="st bad">최고 관리자</span>'
-            : MGRS.indexOf(u) >= 0 ? '<span class="st bad">권한 관리자</span>'
-            : x.is_admin ? '<span class="st bad">관리자</span>' : '<span class="dim">일반</span>') +
-            (roleOf(u) !== 'usr' ? admScopeCell(u, roleOf(u)) : '') + '</td>' +
-          // 운전함 / 운전 안 함(개인경비·결재만) — 바꾸기는 줄 끝 「⋯」 메뉴에(2026-10-19 사용성 2차 #14).
-          '<td style="white-space:nowrap">' + (x.uses_driving === false ? '<span class="st dim">운전 안 함</span>' : '<span class="st ok">운전함</span>') + '</td>' +
-          '<td class="n ract" style="white-space:nowrap">' +
-          // 본인 · 마스터 · (마스터가 아니면) 다른 권한 주는 관리자는 권한·비밀번호를 바꿀 수 없다(서버가 거부한다). 그 항목을 아예 안 보인다.
-          (function () {
-            var fixed = u === myName() ? '본인 계정' : u === ACCT.master || (!master && MGRS.indexOf(u) >= 0) ? '바꿀 수 없음' : '';
-            var it = [];
-            if (!fixed) {
-              it.push(['data-perm="' + esc(u) + '" data-on="' + (x.is_admin ? '0' : '1') + '"', x.is_admin ? '관리자 해제' : '관리자 지정']);
-              if (master) it.push(['data-permmgr="' + esc(u) + '" data-on="' + (MGRS.indexOf(u) >= 0 ? '0' : '1') + '"', MGRS.indexOf(u) >= 0 ? '권한 관리자 해제' : '권한 관리자 지정']);
-              it.push(['data-pwreset="' + esc(u) + '"', '비밀번호 초기화', true]);
-              // 메일 로그인(2026-12-03) — 받은 뒤에만. 해제(등록 메일 줄 · 위험) · 아이디로만 표시(메일 없는 줄) · 표시 끄기(표시된 줄). 법인차 · 조직도에서 빠진 줄은 없음
-              if (mo && mailsReady()) {
-                if (mo.pm === '1') it.push(['data-mailrel="' + esc(u) + '"', '메일 로그인 해제', true]);
-                else if (mo.pm === '0') it.push(['data-mailkeep="' + esc(u) + '"', '아이디로만 로그인하게 표시']);
-                else if (mo.keep) it.push(['data-mailunkeep="' + esc(u) + '"', '아이디로만 표시 끄기']);
-              }
-            }
-            it.push(['data-drvset="' + esc(u) + '" data-on="' + (x.uses_driving === false ? '1' : '0') + '"', x.uses_driving === false ? '운전함으로 바꾸기' : '운전 안 함으로 바꾸기']);
-            // 법인차 표시 켜기 · 끄기(2026-12-01) — 운전 항목처럼 모든 줄(본인 · 고정 계정도). data-on = 바꿀 값
-            it.push(['data-carset="' + esc(u) + '" data-on="' + (isCar(u) ? '0' : '1') + '"', isCar(u) ? '법인차 표시 끄기' : '법인차 계정으로 표시']);
-            return (fixed ? '<span class="dim kfix">' + fixed + '</span>' : '') + kmenu((x.name || u) + ' 님 작업', it);
-          })() +
-          '</td></tr>';
-      }).join('') + '<tr class="permnone" hidden><td colspan="6"><div class="blank" style="padding:28px 0"><div class="t">찾는 직원이 없어요.</div>' +
-        '<div class="d">이름 두 글자, 아이디 일부, ‘대전센터’ 같은 소속으로도 찾을 수 있어요.</div></div></td></tr>' +
-      '</tbody></table></div></div>');
-    setTimeout(permFilter, 0);              // 그린 뒤 지금 찾기·거르기를 적용
-    return h;
+  /* ── 사람 칸 권한(2026-12-07 사람·설정 A Task 3) — 예전 권한 관리 화면(viewPerm, 지움)의 권한 칸 · 보는 범위 · 로그인 메일 둘째 줄 · ⋯ 여덟 가지를
+     사람 칸(drv-org.js personPane)이 C.perm 으로 받는다. 항목 data-* 는 예전 그대로라 전역 누름 처리기(openPermConfirm · openDrvSet · openCarSet ·
+     openMailAdmin)가 그대로 받는다. 권한 관리자가 아니면 null(서버도 403) — 사람 탭은 권한 관리자만 열린다. */
+  var ROLE_T = { mst: '최고 관리자', mgr: '권한 관리자', adm: '관리자', usr: '일반' };
+  /** mst(최고 관리자) · mgr(권한 관리자) · adm(관리자) · usr(일반) */
+  function permRole(u) {
+    var M = ACCT.managers || [];
+    return u === ACCT.master ? 'mst' : M.indexOf(u) >= 0 ? 'mgr' : USERS[u] && USERS[u].is_admin ? 'adm' : 'usr';
+  }
+  /** 권한 · 비밀번호를 바꿀 수 없는 계정 — 본인 · 최고 관리자 · (최고 관리자가 아니면) 다른 권한 관리자(서버가 거부한다). */
+  function permFixed(u) { return u === myName() || u === ACCT.master || (!ACCT.is_master && (ACCT.managers || []).indexOf(u) >= 0); }
+  /** ⋯ 항목 [[속성 문자열, 글자, 위험?], …] — 예전 권한 관리 표 줄 끝 「⋯」와 같은 차례 · 같은 글. 바꿀 수 없는 계정은 운전 · 법인차만.
+   *  mo = 로그인 메일 상태(mailOf — 옛 서버면 null). 메일 항목은 받은 뒤에만. */
+  function permItems(u, mo) {
+    var x = USERS[u] || {}, M = ACCT.managers || [], it = [];
+    if (!permFixed(u)) {
+      it.push(['data-perm="' + esc(u) + '" data-on="' + (x.is_admin ? '0' : '1') + '"', x.is_admin ? '관리자 해제' : '관리자 지정']);
+      if (ACCT.is_master) it.push(['data-permmgr="' + esc(u) + '" data-on="' + (M.indexOf(u) >= 0 ? '0' : '1') + '"', M.indexOf(u) >= 0 ? '권한 관리자 해제' : '권한 관리자 지정']);
+      it.push(['data-pwreset="' + esc(u) + '"', '비밀번호 초기화', true]);
+      // 메일 로그인(2026-12-03) — 해제(등록 메일 · 위험) · 아이디로만 표시(메일 없음) · 표시 끄기(표시된 줄). 법인차 · 조직도에서 빠진 줄은 없음
+      if (mo && mailsReady()) {
+        if (mo.pm === '1') it.push(['data-mailrel="' + esc(u) + '"', '메일 로그인 해제', true]);
+        else if (mo.pm === '0') it.push(['data-mailkeep="' + esc(u) + '"', '아이디로만 로그인하게 표시']);
+        else if (mo.keep) it.push(['data-mailunkeep="' + esc(u) + '"', '아이디로만 표시 끄기']);
+      }
+    }
+    it.push(['data-drvset="' + esc(u) + '" data-on="' + (x.uses_driving === false ? '1' : '0') + '"', x.uses_driving === false ? '운전함으로 바꾸기' : '운전 안 함으로 바꾸기']);
+    // 법인차 표시 켜기 · 끄기(2026-12-01) — 모든 계정(본인 · 고정 계정도). data-on = 바꿀 값
+    it.push(['data-carset="' + esc(u) + '" data-on="' + (isCar(u) ? '0' : '1') + '"', isCar(u) ? '법인차 표시 끄기' : '법인차 계정으로 표시']);
+    return it;
+  }
+  /** 사람 칸 권한 — { role, label, scope(보는 범위 칸 HTML · 일반은 ''), fixed, items, mail(로그인 메일 상태 | null), drives, car } | null.
+   *  관리자 줄 보는 범위는 처음 · 관리자 목록이 바뀌면 받고(받으면 admScopePaint 가 그 자리 글만), 로그인 메일 상태도 처음 한 번 받는다. */
+  function permInfo(u) {
+    if (!ACCT.can_manage_admin || !u || !USERS[u]) return null;
+    var role = permRole(u), mo = mailsOn() ? mailOf(u) : null;
+    if (mo) loadMails();
+    if (role !== 'usr') {
+      var asig = admScopeSig(Object.keys(USERS).filter(function (k) { return USERS[k].is_admin || k === ACCT.master; }), ACCT.managers || []);
+      if (!ADMSC.busy && (ADMSC.who !== myName() || ADMSC.sig !== asig)) admScopesLoad(asig);
+    }
+    return { role: role, label: ROLE_T[role], scope: role !== 'usr' ? admScopeCell(u, role) : '', fixed: permFixed(u), items: permItems(u, mo),
+      mail: mo, drives: USERS[u].uses_driving !== false, car: isCar(u) };
+  }
+  /** 사람 칸 「이번 기간」(2026-12-07 Task 3 — 예전 직원 현황 숫자) — 운행 수 · 거리 · 비용(totals — 직원 현황과 같은 셈) · 차량 · 없음 표시 효력 ·
+   *  이번 교육 회차 진도. 여러 기간을 보면 없음 표시 효력을 가리지 않는다(직원 현황과 같음). 계정이 없으면 null. */
+  function personPeriod(u) {
+    if (!u || !USERS[u]) return null;
+    var x = USERS[u], rows = TRIPS.filter(function (t) { return t.username === u; }), s = totals(rows, { who: u });
+    var nkey = isMulti() ? '' : CYCKEY();
+    var none = !s.n && !!nkey && noneEffective('driving', u, nkey, 0, (apprOf(u, nkey) || {}).status || '');
+    var ek = eduNowKey(), pct = eduPctOf(u), vids = EDUV.filter(function (v) { return v.month === ek && !v.deleted; });
+    return { name: viewName(), n: s.n, km: s.km, cost: s.cost, plate: x.plate_no || '', none: none, drives: x.uses_driving !== false,
+      edu: { key: ek, target: EDUT.some(function (t) { return t.month === ek && t.username === u; }), total: vids.length,
+        done: vids.filter(function (v) { return (pct[v.id] || 0) >= 100; }).length } };
   }
   /** 「⋯」 메뉴(2026-10-19 사용성 2차 #14) — 줄마다 단추 서너 개 대신 하나. items = [[속성 문자열, 글자, 위험?], …].
    *  <details> 라 키보드(Enter·Space)로 열리고, 안의 단추는 원래 data-* 를 그대로 가져 같은 처리기가 받는다.
@@ -4063,38 +4052,6 @@
   window.addEventListener('scroll', kmenuFollow, true);
   window.addEventListener('resize', kmenuFollow);
 
-  /** 권한 관리 찾기어·거르기(다시 그려도 남는다). */
-  var PERMQ = '', PERMF = '';
-  /** 표 줄을 감추고 보이며, 맞은 글자에 형광펜. 표를 다시 그리지 않는다. */
-  function permFilter() {
-    var t = $('permT'); if (!t) return;
-    var q = PERMQ.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), n = 0;
-    var mark = function (s) {
-      var low = s.toLowerCase(), out = '', i = 0;
-      if (!words.length) return esc(s);
-      while (i < s.length) {
-        var hit = 0;
-        words.forEach(function (w) { if (!hit && low.substr(i, w.length) === w) hit = w.length; });
-        if (hit) { out += '<mark>' + esc(s.substr(i, hit)) + '</mark>'; i += hit; }
-        else { out += esc(s.charAt(i)); i++; }
-      }
-      return out;
-    };
-    Array.prototype.forEach.call(t.querySelectorAll('tbody tr[data-pq]'), function (tr) {
-      var r = tr.dataset.pr;
-      // 「메일 없음」(2026-12-03) — 받은 메일 상태가 '0' 인 줄만(받기 전에는 고를 줄이 없다)
-      var okF = !PERMF || (PERMF === 'adm' ? r !== 'usr' : PERMF === 'nomail' ? tr.dataset.pm === '0' : r === PERMF);
-      var okQ = words.every(function (w) { return tr.dataset.pq.indexOf(w) >= 0; });
-      tr.hidden = !(okF && okQ);
-      if (!tr.hidden) n++;
-      // 두 줄 아이디 칸(.pidc)은 칸째 다시 쓰지 않는다 — 안쪽 아이디 · 메일 줄이 따로 형광펜을 받는다
-      Array.prototype.forEach.call(tr.querySelectorAll('[data-pt]'), function (c) { if (!c.classList.contains('pidc')) c.innerHTML = mark(c.dataset.pt); });
-    });
-    var none = t.querySelector('.permnone'); if (none) none.hidden = n > 0;
-    var c = $('permN'); if (c) c.textContent = (q || PERMF ? n0(n) + ' / ' : '') + n0(t.querySelectorAll('tbody tr[data-pq]').length) + '명';
-    var x = $('permX'); if (x) x.hidden = !PERMQ;
-  }
-
   /** 권한·비밀번호를 바꾸기 전에 본인 비밀번호를 확인받는 창. */
   function openPermConfirm(kind, target, enabled) {
     var nm = nameOf(target);
@@ -4110,7 +4067,7 @@
     } else if (kind === 'mgr') {
       body += '<div class="anote">' + esc(nm) + ' 님을 <b>' +
         (enabled ? '권한 관리자로 지정' : '권한 관리자에서 해제') + '</b>할까요?' +
-        (enabled ? ' 운행일지 관리자도 함께 켜지고, ‘권한 관리’에서 다른 직원을 관리자로 지정·해제하고 비밀번호를 초기화할 수 있게 돼요.'
+        (enabled ? ' 운행일지 관리자도 함께 켜지고, 사람·설정의 사람 탭에서 다른 직원을 관리자로 지정·해제하고 비밀번호를 초기화할 수 있게 돼요.'
           : ' 운행일지 관리자 권한은 그대로 남아요.') + '</div>';
     } else {
       body += '<div class="anote">' + esc(nm) + ' 님을 <b>' +
@@ -7416,7 +7373,7 @@
    *  상태에 바로 적히는 칸(찾기·거르기·법인카드 칸·통행료 채우기·마감 기간 설정 — 다시 그려도 상태에서 그 값으로 그린다)은 셈하지 않는다. */
   var NAV_DIRTY = [];
   //   의견 적는 칸 · 고치기 칸(.cmt-in · .cmt-ed, 2026-11-26 묶음 D)도 — 적던 글은 CMT_DRAFT · CMT_EDIT 에 바로 적힌다(새 판 지킴은 따로 EXT.hold)
-  var NAV_MIRROR = '.cin,#qBox,#ibQ,[data-finq],[data-tfamt],#permQ,#orgQ,[data-cysf],#cysNote,#dfFrom,#dfTo,#ibD1,#ibD2,.cmt-in,.cmt-ed,#sfQ';
+  var NAV_MIRROR = '.cin,#qBox,#ibQ,[data-finq],[data-tfamt],#orgQ,#orgF,#oMailIn,[data-cysf],#cysNote,#dfFrom,#dfTo,#ibD1,#ibD2,.cmt-in,.cmt-ed,#sfQ';
   document.addEventListener('input', function (e) {
     var t = e.target, inner = $('inner');
     if (!t || !t.matches || !inner || !inner.contains(t) || !t.matches('input,textarea') || /^(file|checkbox|radio|hidden|button|submit)$/.test(t.type || '')) return;
@@ -8853,7 +8810,8 @@
     var sig = P.sig != null ? String(P.sig) : k;
     return '<section class="pnpane" id="pnPane" data-pkey="' + esc(k) + '" data-psig="' + esc(sig) + '" aria-label="고른 항목"><div class="pnin"><div class="pnbox">' +
       '<header class="pnh"><button type="button" class="pnback" data-pnclose aria-label="목록으로 돌아가기">← 목록</button>' +
-      '<div class="pnht"><h2 class="pntitle" id="pnT" tabindex="-1" title="' + esc(P.title || '') + '">' + esc(P.title || '') + '</h2>' +
+      '<div class="pnht"><h2 class="pntitle" id="pnT" tabindex="-1" title="' + esc((P.title || '') + (P.tsub ? ' ' + P.tsub : '')) + '">' + esc(P.title || '') +
+        (P.tsub ? '<small class="pntsub">' + esc(P.tsub) + '</small>' : '') + '</h2>' +   // tsub — 이름 옆 작은 글(사람 칸 직급, 2026-12-07 Task 3)
       (P.sub ? '<span class="pnsub">' + esc(P.sub) + '</span>' : '') + '</div>' +
       (P.chip ? '<span class="pnchip">' + P.chip + '</span>' : '') +
       '<button type="button" class="pnx" data-pnclose aria-label="닫기" title="닫기">' + ic('close', 16) + '</button></header>' +
@@ -9125,6 +9083,7 @@
       '#pnPane .pnback{display:none}',
       '#pnPane .pnht{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px}',
       '#pnPane .pntitle{flex:0 1 auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px;line-height:22px;font-weight:700;color:var(--ink-900)}',
+      '#pnPane .pntsub{margin-left:6px;font-size:13px;font-weight:400;color:var(--ink-500)}',   // 이름 옆 작은 글(사람 칸 직급) — 기준선은 이름과 같은 줄(인라인)
       '#pnPane .pnsub{flex:0 100000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--ink-600)}',
       '#pnPane .pnchip{flex:none;display:inline-flex;align-items:center}',
       '#pnPane .pnx{flex:none;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;margin:0;padding:0;border:0;border-radius:8px;background:none;color:var(--ink-600);cursor:pointer}',
@@ -16128,66 +16087,9 @@ window.EduGuard = {
   }
 
   /* ══════════════════ 관리 화면 ══════════════════ */
-  function viewPeople() {
-    if (!LOADED) return head('직원 현황') + skeleton();
-    // 결재만 하는 계정(운행일지 안 씀)은 운행자 현황·미운행 인원에서 뺀다(2026-10-07).
-    var list = Object.keys(USERS).map(function (u) { return USERS[u]; })
-      .filter(function (u) { return u.uses_driving !== false; })
-      .sort(function (a, b) {
-        return (a.dept || '힣').localeCompare(b.dept || '힣', 'ko') ||
-          (a.name || '').localeCompare(b.name || '', 'ko');
-      });
-    var byU = {};
-    TRIPS.forEach(function (t) { (byU[t.username] = byU[t.username] || []).push(t); });
-    // 「이번 기간 내역 없음」(2026-11-02 SPEC §4) — 운행 0건이고 효력이 있는 사람은 「없음 표시」로 따로 센다. 「기록 없음」(빨강) = 기록도 표시도 없는 사람만.
-    //   여러 기간을 볼 때는 기간마다 갈려 효력을 가리지 않는다(모두 「기록 없음」 그대로)
-    var nkey = isMulti() ? '' : CYCKEY();
-    var marked = function (u) { return !!nkey && noneEffective('driving', u.username, nkey, (byU[u.username] || []).length, (apprOf(u.username, nkey) || {}).status || ''); };
-    var noRec = function (u) { return !(byU[u.username] || []).length; };
-    var mk = list.filter(function (u) { return noRec(u) && marked(u); }).length;
-    var idle = list.filter(noRec).length - mk;
-
-    var h = head('직원 현황', list.length + '명 · ' + esc(viewName()));
-    h += '<div class="hero fade"><div class="eyebrow"><span class="dot"></span>이번 기간</div>' +
-      '<p class="verdict">' + (idle ? '<em>' + idle + '명</em>이 한 건도 기록하지 않았어요' + (mk ? '&nbsp;·&nbsp;없음 표시 ' + n0(mk) + '명' : '')
-        : mk ? '<em>전원</em> 기록했거나 ' + nowrapQ('‘없음’으로') + ' 표시했어요' : '<em>전원 기록</em>했어요') + '</p>' +
-      // 칸 넷(f4) — 태블릿(601~900)에서도 한 줄(두 줄 격자로 바뀌어 위 상자가 커지던 것, 2026-11-02 화면 검토 L3)
-      '<div class="facts f4">' +
-      '<div class="fact"><div class="k">등록 인원</div><div class="v">' + list.length + '<small>명</small></div></div>' +
-      '<div class="fact"><div class="k">기록 있음</div><div class="v">' + (list.length - idle - mk) + '<small>명</small></div></div>' +
-      '<div class="fact"><div class="k">기록 없음</div><div class="v' + (idle ? ' alert' : '') + '" data-k="idle">' + idle + '<small>명</small></div></div>' +
-      '<div class="fact"><div class="k">없음 표시</div><div class="v" data-k="nonemark">' + mk + '<small>명</small></div></div>' +
-      '</div></div>';
-
-    h += sect('명단', list.length + '명', '', '<div class="panel"><div class="scroll" data-rows><table><thead><tr>' +
-      // 운행 칸은 폭을 정해 둔다(nmcol) — 「없음 표시」 딱지가 생겨도 표 칸 너비가 다시 나뉘지 않게(2026-11-02 화면 검토 L5)
-      '<th>파트·센터</th><th>이름</th><th>직급</th><th>차량</th><th class="n nmcol">운행</th>' +
-      '<th class="n">거리</th><th class="n">비용</th></tr></thead><tbody>' +
-      orgGroups(list, function (u) { return u.username; }, true).map(function (g) {
-        var gm = g.list.filter(function (u) { return noRec(u) && marked(u); }).length, gi = g.list.filter(noRec).length - gm;
-        var gl = [gi ? '<span class="unk">기록 없음 ' + n0(gi) + '명</span>' : '', gm ? '없음 표시 ' + n0(gm) + '명' : ''].filter(Boolean).join(' · ');
-        return orgGroupRow(g, 7, gl || '전원 기록') + g.list.map(peopleRow).join('');
-      }).join('') + '</tbody></table></div></div>');
-    return h;
-    function peopleRow(u) {
-      return (function () {
-        var x = totals(byU[u.username] || [], { who: u.username });   // 영수증만 있는 사람도 금액이 나온다(다른 화면과 같은 기준)
-        var nm = !x.n && marked(u);                                    // 운행 칸 — 효력이 있으면 0 대신 딱지
-        return '<tr class="clk" tabindex="0" data-person="' + esc(u.username) + '">' + orgCell(u.username, true) +
-          // 「관리자」는 맨 끝 빈 칸이 아니라 이름 옆 딱지(2026-10-19 웹 사용성 1차)
-          '<td><span class="lead">' + esc(u.name || u.username) + '</span>' + (u.is_admin ? ' <span class="admtag">관리자</span>' : '') +
-          '<div class="dim" style="font-size:12px">' + esc(u.username) + '</div></td>' +
-          '<td class="dim">' + esc(u.position || '—') + '</td>' +
-          '<td class="dim">' + esc(u.plate_no || '—') + '</td>' +
-          '<td class="n' + (x.n || nm ? '' : ' dim') + '">' + (nm ? '<span class="st dim" data-nonechip>없음 표시</span>' : n0(x.n)) + '</td>' +
-          '<td class="n">' + (x.km ? km(x.km) : '—') + '</td>' +
-          '<td class="n total">' + (x.cost ? n0(x.cost) : '—') + '</td></tr>';
-      })();
-    }
-  }
-
   function viewCars() {
-    if (!LOADED) return head('차량') + skeleton();
+    // 불러오는 중에는 부제에 기간만(대 수는 받은 뒤 앞에 붙는다 — 같은 한 줄이라 머리 높이가 그대로, 2026-12-09 마지막 검토 D1)
+    if (!LOADED) return head('차량', esc(viewName())) + skeleton();
     var used = {};
     TRIPS.forEach(function (t) {
       var v = used[t.plate_no] = used[t.plate_no] || { n: 0, km: 0, users: {}, min: Infinity, max: -Infinity };
@@ -16386,11 +16288,12 @@ window.EduGuard = {
      ② 시청 현황: 고른 회차의 대상 / 수료 / 미수료 · 전체 평균 진행률 · 사람별 진행(영상별 %·이월 건수)
      쓰기는 서버 규칙 edu_videos_app_insert/update(관리자만)를 그대로 탄다. */
   function viewEduAdm() {
-    if (!LOADED) return head('교육 관리') + skeleton();
-    setTimeout(eduEnsureMonth, 0);            // 이번 회차 대상자 스냅샷(아직 없는 사람만) — 앱이 이 화면을 열 때와 같다
+    // 부제는 날짜로만 정해진다 — 불러오는 중에도 같은 머리(2026-12-09 마지막 검토 D1)
     var cur = eduNowKey();
-    if (!EDU_ADM.month) EDU_ADM.month = cur;
     var h = head('교육 관리', esc(cur) + ' 회차 · 시청 ' + eduOpenLabel(cur) + '~' + eduDeadlineLabel(cur) + ' · ' + eduDday(cur));
+    if (!LOADED) return h + skeleton();
+    setTimeout(eduEnsureMonth, 0);            // 이번 회차 대상자 스냅샷(아직 없는 사람만) — 앱이 이 화면을 열 때와 같다
+    if (!EDU_ADM.month) EDU_ADM.month = cur;
     h += '<div class="bar"><div class="seg" role="group" aria-label="교육 관리">' +
       [['videos', '영상 관리', EDUV.length], ['status', '시청 현황', null]].map(function (t) {
         var on = EDU_ADM.tab === t[0];
@@ -17964,15 +17867,29 @@ window.EduGuard = {
     // 관리 「현황」(2026-10-15 2차) — 예전 a_close(마감 현황)·a_settle(정산)·a_verify(검증 현황)를 합쳤다. 예전 주소는 OLD_VIEWS 로 돌린다.
     a_status: viewStatus, a_trips: viewTrips, a_check: viewCheck, a_evid: viewEvid,
     a_hipass: viewHipass,
-    people: viewPeople, cars: viewCars, eduadm: viewEduAdm,
-    account: viewAccount, perm: viewPerm, tollfill: viewTollFill, tollacc: viewTollAcc,
+    cars: viewCars, eduadm: viewEduAdm,   // 옛 직원 현황(people) · 권한 관리(perm)는 지움 — 옛 주소는 OLD_VIEWS 로 사람 탭(2026-12-07 사람·설정 A)
+    account: viewAccount, signup: viewSignup, tollfill: viewTollFill, tollacc: viewTollAcc,
     safety: viewSafety, a_safety: viewSafety
   };
   /** 관리자만 열 수 있는 화면. */
   /** 예전 관리 화면 주소 → 새 화면(북마크·알림 링크가 깨지지 않게, 2026-10-15 2차). readHash·go 가 쓴다. */
-  var OLD_VIEWS = { a_close: 'a_status', a_verify: 'a_status', a_settle: 'a_status' };
+  //   2026-12-07 사람·설정 A — 직원 현황(people) · 권한 관리(perm)는 사람 탭(org)으로(서버 메일 · 팀즈 알림이 #/perm 을 연다)
+  var OLD_VIEWS = { a_close: 'a_status', a_verify: 'a_status', a_settle: 'a_status', people: 'org', perm: 'org' };
+  /** 권한 관리자(can_manage_admin)만 여는 화면 — 사람 · 가입 신청 · 마감 기간.
+   *  옛 권한 관리 주소 perm 은 화면을 지웠고 부르는 곳마다 OLD_VIEWS 로 사람 탭(org)으로 먼저 바꾼다 — 목록에 두지 않는다(2026-12-07 Task 3 · 2026-12-09 F8). */
+  var MGR_VIEWS = ['org', 'signup', 'cycset'];
+  /** 주소가 권한 관리자 화면이었는데 아직 권한을 몰라 떨어진 화면(applyHash 가 적고 go 가 지운다) — whoami 가 늦게 오면 이 화면에 그대로 있을 때만 옮긴다(2026-12-07 Task 4). */
+  var MGR_FB = '';
+  /** 권한 관리자 화면인데 권한 관리자가 아니면(whoami 가 아직 안 온 때도) — 운행일지는 차량 탭 · 다른 갈래는 그 갈래 첫 화면으로.
+   *  권한 관리자인 줄 늦게 알면 enter() 가 들어올 때 주소의 화면으로 다시 옮긴다. */
+  function mgrView(v) {
+    if (MGR_VIEWS.indexOf(v) < 0 || ACCT.can_manage_admin) return v;
+    var m = modeOk(NAV_MODE) ? NAV_MODE : 'd';
+    return m === 'd' ? 'cars' : MODE_SYS[m].home;
+  }
   var ADMIN_VIEWS = ['a_status', 'a_trips', 'a_check', 'a_evid', 'a_hipass',
-    'people', 'cars', 'eduadm', 'perm', 'a_safety', 'cycset', 'tollacc'];   // cycset = 마감 기간 설정(drv-cycles.js, 2026-10-20) · tollacc = 통행료 정확도(2026-11-12)
+    'cars', 'eduadm', 'signup', 'a_safety', 'cycset', 'tollacc'];   // cycset = 마감 기간 설정(drv-cycles.js, 2026-10-20) · tollacc = 통행료 정확도(2026-11-12)
+  //   옛 직원 현황(people) · 권한 관리(perm)는 화면을 지웠다 — 주소는 OLD_VIEWS 가 사람 탭(org, 모듈이 넣는다)으로 바꾼다(2026-12-09 F8)
   // ↑ tollacc 도 여기 있으므로 그 화면에 있는 동안 isAll() 이 참 — applyScope 가 전 직원 운행(ALL_TRIPS)으로 바꾼다(그 화면은 운행을 쓰지 않아 해 없음).
   /** 지금 화면이 전사 범위인가. 화면 안에서 '이름 칸을 보일까' 같은 판단에 쓴다. */
   function isAll() { return ADMIN_VIEWS.indexOf(VIEW) >= 0; }
@@ -18004,26 +17921,67 @@ window.EduGuard = {
   var ORGBAR_VIEWS = ['a_status', 'a_trips', 'a_check', 'a_evid', 'a_safety', 'a_final'];
   /* ── A안: 한 단계로 묶인 화면 사이의 탭, 단계 화면 맨 아래 '다음 단계' ── */
   // 하이패스 대조·통행료 채우기의 위 탭(「← 영수증」·「하이패스 PDF」)은 뺐다 — 돌아가는 길은 맨 아래 「← 통행료로 돌아가기」 하나(2026-10-15 2차)
-  var TAB_OF = { trips: 'rec', check: 'rec', a_trips: 'arec', a_check: 'arec', a_evid: 'arec', a_safety: 'arec', tollacc: 'arec' };
+  // 관리 › 사람·설정(2026-12-07 사람·설정 A) — 옛 메뉴 여섯(직원 현황 · 조직도 · 차량 · 교육 관리 · 권한 관리 · 마감 기간 설정)을 탭 묶음 aset 하나로.
+  //   사람 = 조직도 키 org 그대로 · 옛 주소 people · perm 은 OLD_VIEWS 로 org · 가입 신청 signup 은 새 키(권한 관리 안에 있던 가입 신청 · 메일 로그인)
+  var TAB_OF = { trips: 'rec', check: 'rec', a_trips: 'arec', a_check: 'arec', a_evid: 'arec', a_safety: 'arec', tollacc: 'arec',
+    org: 'aset', signup: 'aset', cars: 'aset', eduadm: 'aset', cycset: 'aset' };
   var TAB_SET = {
     rec: [['trips', '운행 기록'], ['check', '기록 확인']],
-    arec: [['a_trips', '운행 기록'], ['a_check', '기록 확인'], ['a_evid', '영수증'], ['a_safety', '안전운전'], ['tollacc', '통행료 정확도']]
+    arec: [['a_trips', '운행 기록'], ['a_check', '기록 확인'], ['a_evid', '영수증'], ['a_safety', '안전운전'], ['tollacc', '통행료 정확도']],
+    aset: [['org', '사람'], ['signup', '가입 신청'], ['cars', '차량'], ['eduadm', '교육 관리'], ['cycset', '마감 기간']]
   };
+  /** 사람·설정 탭 — 운행일지(d)는 다섯 · 개인경비 · 법인카드(x · c)는 사람 · 가입 신청 · 마감 기간만(세 시스템 공용).
+   *  사람 · 가입 신청 · 마감 기간은 권한 관리자(can_manage_admin)만 — 일반 관리자는 운행일지에서 차량 · 교육 관리만, 다른 갈래에선 빈 배열(메뉴도 없다). */
+  function asetTabs(mode, mgr) {
+    return TAB_SET.aset.filter(function (x) {
+      var own = x[0] === 'org' || x[0] === 'signup' || x[0] === 'cycset';
+      return mode === 'd' ? (mgr || !own) : (mgr && own);
+    });
+  }
+  /** 화면 머리(.phead — 칸 이름이 더 붙은 모듈 머리 「phead cys-head」 · 안에 div 가 든 머리도)가 끝나는 곳. 없으면 -1. */
+  function pheadEnd(html) {
+    var i = html.search(/<div class="phead[ "]/);
+    if (i < 0) return -1;
+    var re = /<\/?div\b/g, m, d = 0;
+    re.lastIndex = i;
+    while ((m = re.exec(html))) { if (m[0] === '<div') d++; else if (!--d) return html.indexOf('>', m.index) + 1; }
+    return -1;
+  }
+  /** 사람 탭 위 띠 — 기다리는 가입 신청이 있으면(권한 관리자만) 「보기」로 가입 신청 탭. 처음이면 받기만 한다(받으면 loadSignups 가 다시 그린다). */
+  function signupBand() {
+    if (!ACCT.can_manage_admin) return '';
+    if (SIGNUPS === null) { loadSignups(); return ''; }
+    if (!SIGNUPS.length) return '';
+    return '<div class="hpnote sgband" role="status">' + ic('users', 15) + '<span>가입 신청 <b>' + n0(SIGNUPS.length) + '건</b>이 기다려요.</span>' +
+      '<button type="button" class="btn" data-v="signup">보기</button></div>';
+  }
   var NEXT_OF = {
     trips: ['evid', '2 영수증·통행료로'], check: ['evid', '2 영수증·통행료로'],
     hipass: ['evid', '3 영수증으로'], tollfill: ['evid', '3 영수증으로'], evid: ['verify', '4 검증·상신으로']
   };
+  /** 불러오는 중(LOADED 거짓 — stepChrome 을 건너뛴다) 머리 — 사람·설정 탭이면 다 받은 뒤와 같은 한 줄 꼴(asethd · 부제가 폰에서도 한 줄)로.
+   *  탭 다섯의 불러오는 중 머리는 다 받은 머리와 같은 높이다(부제까지 그린다 — 2026-12-09 마지막 검토 D1). */
+  function loadingHead(html) {
+    return TAB_OF[VIEW] === 'aset' ? html.replace(/<div class="phead([ "])/, '<div class="phead asethd$1') : html;
+  }
   function stepChrome(html) {
     var g = TAB_OF[VIEW];
     // 관리 기록 탭(arec)은 여러 기간이어도 그린다 — 안전운전 · 통행료 정확도는 왼쪽 메뉴에 줄이 없어 이 탭이 유일한 길이다(2026-12-07 최종 검토)
-    if (g && (!isMulti() || g === 'arec')) {
-      var tabs = '<nav class="vtabs" aria-label="이 단계의 화면">' + TAB_SET[g].filter(function (x) { return !(x[0] === 'tollacc' && scopeNarrow()); }).map(function (x) {
+    //   사람·설정 탭(aset)도 같다 — 메뉴 줄이 하나라 탭이 유일한 길(차량은 여러 기간으로도 본다). 탭은 그 화면 갈래(차량 · 교육 관리는 운행일지) · 권한 관리자로 고른다
+    if (g && (!isMulti() || g !== 'rec')) {
+      var tabs = '<nav class="vtabs" aria-label="이 단계의 화면">' + (g === 'aset' ? asetTabs(navModeOf(VIEW), !!ACCT.can_manage_admin)
+        : TAB_SET[g].filter(function (x) { return !(x[0] === 'tollacc' && scopeNarrow()); })).map(function (x) {
         var on = x[0] === VIEW;
         return '<button type="button"' + (on ? ' aria-current="page"' : '') + ' class="' + (on ? 'on' : '') +
           '" data-v="' + x[0] + '">' + esc(x[1]) + '</button>';
       }).join('') + '</nav>';
-      var i = html.indexOf('<div class="phead">'), j = i >= 0 ? html.indexOf('</div>', i) : -1;
-      html = j >= 0 ? html.slice(0, j + 6) + tabs + html.slice(j + 6) : tabs + html;
+      var j = pheadEnd(html);
+      html = j >= 0 ? html.slice(0, j) + tabs + html.slice(j) : tabs + html;
+      // 사람 탭 — 기다리는 가입 신청이 있으면 탭 줄 바로 아래 띠(가입 신청 탭으로 가는 「보기」)
+      if (VIEW === 'org') {
+        var sb = signupBand(), bi = html.indexOf('<nav class="vtabs"'), bj = bi >= 0 ? html.indexOf('</nav>', bi) + 6 : 0;
+        if (sb) html = html.slice(0, bj) + sb + html.slice(bj);
+      }
     }
     if (ORGBAR_VIEWS.indexOf(VIEW) >= 0) {
       var oi = html.indexOf('<div class="phead">'), oj = oi >= 0 ? html.indexOf('</div>', oi) : -1;
@@ -18032,9 +17990,12 @@ window.EduGuard = {
       html = html.slice(0, at) + orgBarHtml() + html.slice(at);
     }
     // 보는 범위를 못 읽었으면(관리 화면만) 머리 · 탭 줄 바로 아래(보는 범위 줄 위)에 한 줄(2026-12-03 scope1203)
+    //   머리 끝은 pheadEnd 로 찾는다 — 사람 탭 머리(phead ohead · 안에 div) · 마감 기간 머리도 머리 다음 · 탭 줄 아래에 온다
+    //   (글자 그대로 '<div class="phead">' 를 찾으면 그 둘에서는 맨 위 — 탭 줄이 다른 탭보다 한 줄 내려갔다, 2026-12-09 마지막 검토 F4)
     var sno = scopeNote();
     if (sno) {
-      var si = html.indexOf('<div class="phead">'), sj = si >= 0 ? html.indexOf('</div>', si) : -1, sat = sj >= 0 ? sj + 6 : 0;
+      var sat = pheadEnd(html);
+      if (sat < 0) sat = 0;
       if (html.indexOf('<nav class="vtabs"', sat) === sat) sat = html.indexOf('</nav>', sat) + 6;
       html = html.slice(0, sat) + sno + html.slice(sat);
     }
@@ -18075,8 +18036,13 @@ window.EduGuard = {
             (sn + 1) + ' ' + esc(STEP_NAMES[sn]) + ' →</button>' : '') + '</div>';
     }
     // 단계를 옮겨 온 직후면 그 방향으로 밀려 들어오는 효과
-    // 기간과 상관없는 화면(결재함·계정·권한·조직도·차량)에는 띠를 달지 않는다.
-    if (['inbox', 'account', 'perm', 'org', 'cars', 'cycset'].indexOf(VIEW) < 0) html = cycleBand() + html;
+    // 사람·설정 탭 다섯 머리(2026-12-07 Task 4 후속) — 머리를 한 줄 꼴(asethd)로: 제목 · 부제는 한 줄씩(넘치면 끝 …) · 사람 탭 머리 단추는
+    //   같은 줄 오른쪽(폰은 탭 줄 아래 줄) — 머리 높이가 탭마다 같아 탭을 옮겨도 탭 줄이 오르내리지 않는다(CSS driving-v2.html .phead.asethd).
+    //   맨 끝에 붙인다 — 위의 조직 줄은 '<div class="phead">' 를 글자 그대로 찾는다(띠는 탭 줄 뒤 · 보는 범위 줄은 pheadEnd)
+    if (g === 'aset') html = html.replace(/<div class="phead([ "])/, '<div class="phead asethd$1');
+    // 기간과 상관없는 화면(결재함 · 계정 · 사람 · 가입 신청 · 차량 · 마감 기간)에는 띠를 달지 않는다.
+    //   교육 관리도(사람·설정 탭 다섯이 같은 머리 높이 — 탭을 옮겨도 탭 줄 아래가 들썩이지 않게, 2026-12-07 Task 4)
+    if (['inbox', 'account', 'org', 'signup', 'cars', 'eduadm', 'cycset'].indexOf(VIEW) < 0) html = cycleBand() + html;
     if (STEP_FX) { html = '<div class="stepfx ' + STEP_FX + '">' + html + '</div>'; STEP_FX = ''; }
     return html;
   }
@@ -18107,7 +18073,8 @@ window.EduGuard = {
   }
   // 메뉴 갈래(2026-10-08): 'd' 운행일지 · 'x' 개인경비 · 'c' 법인카드(2026-10-09). 함께 쓰는 화면에서는 앞 갈래를 그대로 둔다.
   var NAV_MODE = (function () { try { var v = sessionStorage.getItem('drv_navmode'); return v === 'x' || v === 'c' ? v : 'd'; } catch (e) { return 'd'; } })();
-  var SHARED_VIEWS = ['inbox', 'account', 'org', 'perm', 'cycset'];   // 직원 현황은 갈래마다 따로(people / xa_people, 2026-10-08)
+  var SHARED_VIEWS = ['inbox', 'account', 'org', 'signup', 'cycset'];   // 직원 현황은 갈래마다 따로(xa_people · ca_people, 2026-10-08)
+  //   옛 권한 관리 perm 은 지운 화면 — 읽는 곳은 모두 VIEW 나 OLD_VIEWS 로 바꾼 뒤의 이름과 견준다(2026-12-09 F8 마무리. NOCYC_VIEWS · 메뉴 data-alt 도)
   /** 갈래마다 머리 이름·아이콘·첫 화면·기간 이름표(2026-10-09). */
   var MODE_SYS = {
     d: { name: '운행일지', ico: '#i-car', home: 'close', homeLabel: '월 마감으로', cyc: '마감 기간' },
@@ -18153,7 +18120,7 @@ window.EduGuard = {
   }
   var ND_AUTO = false;           // 자료가 오기 전에 첫 화면을 정했다(다 받은 뒤 결재할 것이 있으면 결재함으로 한 번 옮긴다)
 
-  var NOCYC_VIEWS = ['account', 'org', 'perm', 'eduadm', 'edu', 'cycset', 'tollacc'];   // 통행료 정확도는 달력 달마다(마감 기간과 무관, 2026-11-12)
+  var NOCYC_VIEWS = ['account', 'org', 'signup', 'eduadm', 'edu', 'cycset', 'tollacc'];   // 통행료 정확도는 달력 달마다(마감 기간과 무관, 2026-11-12)
   /** 포털(work.html 「시스템 선택」) 카드의 내 상태 한 줄에 쓸 것 — 이 화면이 이미 아는 것만 이 탭(sessionStorage)에 적어 둔다
       (2026-10-19 웹 사용성 1차). 이번 운행일지 기간의 내 단계·결재 상태, 종류별 「결재할 것」 수. 서버를 더 부르지 않는다. */
   function portalHint() {
@@ -18290,7 +18257,7 @@ window.EduGuard = {
         '<div style="font-weight:700;margin-bottom:6px">' + esc(LOAD_ERR) + '</div>' +
         '<div class="dim" style="margin-bottom:16px">' + retryHint(LOAD_ERR) + '</div>' +
         '<button class="btn pri" id="btnRetryLoad">다시 불러오기</button></div></section>'
-      : (LOADED ? stepChrome((VIEWS[VIEW] || viewClose)()) : (VIEWS[VIEW] || viewClose)());
+      : (LOADED ? stepChrome((VIEWS[VIEW] || viewClose)()) : loadingHead((VIEWS[VIEW] || viewClose)()));
     if (ibA) ibAdopt(ibPrevDoc, ibAe);  // afterPaint(apvMount)보다 먼저 — 다시 끼운 문서 보기 그림을 다시 그리지 않게
     pnAdopt(pnPrev, pnAe);
     pnAfterRender();               // 화면 전체 칸(1279 이하) — 방문 기록 칸 · 뒤 막기 맞춤
@@ -18335,13 +18302,12 @@ window.EduGuard = {
     if (NAV_PEND || NAV_RETRY) setTimeout(navKick, 0);
   }
   function go(v) {
-    v = OLD_VIEWS[v] || v;
+    // 사람 · 가입 신청 · 마감 기간은 권한 관리자만(서버 RPC 가 그렇게 못 박혀 있다) — 아니면 차량 탭 · 그 갈래 첫 화면으로(mgrView, 2026-12-07)
+    v = mgrView(OLD_VIEWS[v] || v);
     if (!VIEWS[v]) return;
+    if (v !== VIEW) MGR_FB = '';   // 사용자가 화면을 옮겼다 — whoami 가 늦게 와도 끌어가지 않는다
     // 관리 화면은 관리자만. 주소를 직접 만져도 못 들어간다(서버 RLS 가 이중으로 막는다).
     if (ADMIN_VIEWS.indexOf(v) >= 0 && !(ME && ME.is_admin)) return;
-    // 권한 관리는 관리자 중에서도 마스터 계정만(서버 RPC 가 그렇게 못 박혀 있다).
-    if (v === 'perm' && !ACCT.can_manage_admin) return;
-    if (v === 'cycset' && !ACCT.can_manage_admin) return;     // 마감 기간 설정 — 권한 관리와 같은 사람만(2026-10-20)
     if (noDriving() && NODRV_VIEWS.indexOf(v) < 0) v = ndLanding();
     if (v !== VIEW && !KEEP_ORG && !(TAB_OF[v] && TAB_OF[v] === TAB_OF[VIEW])) ORGF = { div: '', team: '', unit: '' };
     KEEP_ORG = false;
@@ -18398,6 +18364,9 @@ window.EduGuard = {
   /** 주소(#)에 적힌 화면·기간으로 맞춘다. 기간이 바뀌었으면 true. */
   function applyHash(h) {
     var changed = false;
+    // 권한 관리자 화면 — 아니면(아직 모르면) 차량 탭 · 그 갈래 첫 화면(go 와 같다 · 늦게 알면 enter() 가 다시 옮긴다)
+    var v = mgrView(h.view);
+    MGR_FB = v !== h.view && MGR_VIEWS.indexOf(h.view) >= 0 ? v : '';
     var want = h.a ? (h.b && cmpCycle(h.a, h.b) !== 0 ? cycKey(h.a) + '~' + cycKey(h.b) : cycKey(h.a)) : '';
     if (h.a && want !== hashOf().split('/')[2]) {
       var before = hashOf().split('/')[2];
@@ -18405,12 +18374,10 @@ window.EduGuard = {
       else setPeriod({ cyc: h.a }, { silent: true });
       // 앞날의 주기를 주소에 적어 와도 이번 주기까지만 간다.
       // (함께 쓰는 화면은 기간과 무관하다 — 당기지 않는다, 2026-10-08)
-      if (!RANGE && SHARED_VIEWS.indexOf(h.view) < 0 && cmpCycle(CYC, curCyc(h.view)) > 0) setPeriod({ cyc: curCyc(h.view) }, { silent: true });
+      if (!RANGE && SHARED_VIEWS.indexOf(v) < 0 && cmpCycle(CYC, curCyc(v)) > 0) setPeriod({ cyc: curCyc(v) }, { silent: true });
       changed = hashOf().split('/')[2] !== before;
     }
-    var v = h.view;
-    var okView = VIEWS[v] && !(ADMIN_VIEWS.indexOf(v) >= 0 && !(ME && ME.is_admin)) && !(v === 'perm' && !ACCT.can_manage_admin) &&
-      !(v === 'cycset' && !ACCT.can_manage_admin);
+    var okView = VIEWS[v] && !(ADMIN_VIEWS.indexOf(v) >= 0 && !(ME && ME.is_admin));
     // ★ 주소에 기간 없이 개인경비 화면만 적혀 왔으면(포털 카드 driving.html#/x_month, 첫 진입) 개인경비의 이번 기간으로.
     //   운행일지 주기를 그대로 쓰면 20일에는 지난 기간에 떨어진다(2026-10-08). go() 와 같은 규칙 —
     //   개인경비 갈래 안에서 옮겨 다니는 중이면 고른 기간을 그대로 둔다. 주소에 기간이 적혀 있으면 그것을 따른다(위).
@@ -18452,7 +18419,8 @@ window.EduGuard = {
       return;
     }
     closePanel();
-    var oldV = OLD_VIEWS[(/^#\/([a-z_]+)/.exec(location.hash || '') || [])[1]];
+    //   권한 관리자 화면 주소를 권한 관리자가 아닌 분이 열었으면(차량 탭 · 첫 화면으로 — mgrView) 주소도 그 화면으로 고쳐 쓴다(2026-12-07)
+    var oldV = OLD_VIEWS[(/^#\/([a-z_]+)/.exec(location.hash || '') || [])[1]] || (mgrView(h.view) !== h.view ? h.view : '');
     // 문서 꼬리(알림 3판 2026-12-02)는 읽은 뒤 꼬리 없는 주소로 바꿔 쓴다 — 방문 기록을 늘리지 않고 hashchange 도 다시 일으키지 않는다
     var cut = function () { if (h.doc) { try { history.replaceState(null, '', location.pathname + location.search + hashOf()); } catch (e) { } } };
     if (applyHash(h)) { loadAll({ soft: true }); if (oldV) writeHash(); cut(); if (h.doc) docGo(h.doc, true); return; }
@@ -18878,14 +18846,6 @@ window.EduGuard = {
       PAGES = {}; AUDIT = null; applyScope(); render(); window.scrollTo({ top: 0, behavior: (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth') }); return;
     }
     if ((el = e.target.closest('[data-orgunit]'))) { ORGF.unit = el.dataset.orgunit; saveOrgF(); PAGES = {}; AUDIT = null; applyScope(); render(); return; }
-    if ((el = e.target.closest('[data-permf]'))) {
-      PERMF = el.dataset.permf;
-      Array.prototype.forEach.call(document.querySelectorAll('[data-permf]'), function (b) {
-        var on = b.dataset.permf === PERMF; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
-      permFilter(); return;
-    }
-    if (e.target.closest('#permX')) { PERMQ = ''; var pq = $('permQ'); if (pq) { pq.value = ''; pq.focus(); } permFilter(); return; }
     if (e.target.closest('#ofClear')) { ORGF = { div: '', team: '', unit: '' }; saveOrgF(); PAGES = {}; AUDIT = null; applyScope(); render(); return; }
     if (e.target.closest('#btnPrevLine')) {
       var pv = previousLine();
@@ -19246,7 +19206,6 @@ window.EduGuard = {
   });
   document.addEventListener('input', function (e) {
     if (e.target.closest && e.target.closest('#evList [data-evrow]')) evHpNotes();
-    if (e.target.id === 'permQ') { PERMQ = e.target.value; permFilter(); return; }
     // 상신 의견 — 적는 대로 맡아 둔다(결재선을 고쳐 창을 다시 그려도 그대로, 2026-10-21). 다시 그리지 않는다(한글 조합이 끊긴다).
     if (e.target.id === 'subNote') { SUB_NOTE[myName() + '|' + draftKey()] = e.target.value; return; }
     if (e.target.id === 'apprQ') {
@@ -19334,7 +19293,6 @@ window.EduGuard = {
     if (e.key === 'Enter' && (e.target.id === 'u' || e.target.id === 'p')) doLogin();
     if (e.key === 'Enter' && /^pw(Cur|New|New2)$/.test(e.target.id)) { e.preventDefault(); savePassword(); return; }
     // 결재자 찾기 — Enter 로 맨 위 후보를 넣는다.
-    if (e.key === 'Escape' && e.target.id === 'permQ' && PERMQ) { e.preventDefault(); e.stopPropagation(); PERMQ = ''; e.target.value = ''; permFilter(); return; }
     if (e.key === 'Enter' && e.target.id === 'apprQ') {
       e.preventDefault();
       // ★ 한글 조합을 끝내는 Enter(맥은 신호가 두 번 온다)와 빈 검색어 Enter 는 무시한다 —
@@ -20802,7 +20760,13 @@ window.EduGuard = {
         // 온 화면 문서 칸(Task 5) — 시험이 writeHash 와 같은 길로 기간을 바꾸고 · 자판을 가짜 값으로 흉내 낸다
         stepCycle: stepCycle, vv: function (o) { ibVvApply(o || {}); } },      // 내 차례 줄 차례(읽기만 — 시험이 turnOrder 와 견준다)
       // 공용 오른쪽 칸(2026-12-04 관리 화면 개편) — 관리 화면 모듈(개인경비 · 법인카드)도 같은 칸 · 시험이 고른 열쇠를 읽고 열고 닫는다
-      pane: { wrap: pnWrap, open: pnOpen, close: pnClose, sel: function (v) { return PN_SEL[v] || ''; }, paint: pnPaint, sheet: pnSheet },
+      //   openBtn = 줄 이름 칸 여는 단추(pnOpenBtn — 사람 탭 drv-org.js, 2026-12-07 사람·설정 A) · navMode = 지금 메뉴 갈래(d · x · c — 사람 탭 거름 「이번 기간 기록 없음」은 운행일지만)
+      navMode: function () { return navModeOf(VIEW); },
+      pane: { wrap: pnWrap, openBtn: pnOpenBtn, open: pnOpen, close: pnClose, sel: function (v) { return PN_SEL[v] || ''; }, paint: pnPaint, sheet: pnSheet },
+      // 사람 칸(2026-12-07 사람·설정 A Task 3) — 권한 줄 · ⋯ 항목(권한 관리자만 · 아니면 null) · 「이번 기간」 숫자 · 회사 메일 검사(가입 승인 창과 같은 도메인)
+      perm: permInfo, period: personPeriod,
+      // 사람 탭 거르기 「로그인 메일 없음」 · 찾기(2026-12-07 Task 3 고침) — on: 메일 로그인 서버인가 · of: 그 계정 상태(처음 부르면 받기 시작)
+      loginMail: { on: function () { return !!ACCT.can_manage_admin && mailsOn(); }, st: function () { return MAILS === null ? 'wait' : mailsReady() ? 'ok' : 'fail'; }, of: function (u) { if (!mailsOn()) return null; loadMails(); return mailOf(u); } }, coMail: coMail, coDomain: coDomain,
       // 마감 단계 진행 위치(2026-10-20 디자인 v2) — 검증 화면 단계 카드가 앞 단계 차례인지 본다(AU6-L9)
       stepNow: stepNow,
       addCycle: addCycle, cmpCycle: cmpCycle, currentCycle: currentCycle, kd: kd,

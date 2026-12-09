@@ -22,6 +22,9 @@
      상신 창은 이 지정을 자동보다 먼저 채운다(이번 기간 넣다 만 것 · 반려·회수된 결재선 다음). 표·미리보기·주황 경고는
      지정 + 자동을 합친 실제 결재선으로 센다 — 지정으로 고치면 경고가 사라진다.
    · 결재를 누르려면 앱 계정이 있어야 하므로, 사람마다 '계정 연결'을 보여 준다.
+   · 사람 칸(2026-12-07 사람·설정 A Task 3 — personPane): 계정(아이디 + 로그인 메일 · 회사 메일 넣기 · 권한 ⋯ · 보는 범위 · 팀즈 알림 · 목록 숨기기) ·
+     결재선(칸마다 직책 → 사람 · 「지정」 · 이 부서 모두 지정) · 이번 기간(운행일지만 — 운행 · 거리 · 비용 · 차량 · 교육 · 없음 표시 · 운행 기록).
+     권한 · 이번 기간 값은 본체 C.perm · C.period 가 준다(예전 권한 관리 화면 viewPerm 은 지움 — ⋯ 항목 data-* 는 예전 그대로라 본체 누름 처리기가 받는다).
    · 사람을 지우지 않는다. '내리기'는 active=false 로 감출 뿐이다(기록이 남는다).
    · 쓰기는 서버 정책이 운행일지 관리자에게만 허락한다(화면에서 막는 것은 안내일 뿐).
    · 숨김(2026-12-02 알림 3판): 「조직도에 연결되지 않은 계정」 · 「회사 메일 없는 사람」에서 관리자가 숨긴 줄은 타일 수에서 뺀다(driving_list_hide ·
@@ -165,22 +168,17 @@
       ' data-nm="' + esc(name) + '" aria-label="' + esc(name + ' ' + (on ? '숨김 풀기' : '숨기기')) + '"' + (w ? ' aria-hidden="true" tabindex="-1"' : '') +
       (busy ? ' aria-busy="true"' : '') + '><span class="ol" data-v="0">숨기기</span><span class="ol" data-v="1">숨김 풀기</span></button>';
   }
-  /** 타일 수 · 주황 · 설명을 그 자리에서. */
-  function paintTile(t, n, d) {
-    var b = t.querySelector('b'), de = t.querySelector('.d');
-    if (b) b.innerHTML = n0(n) + '<small>명</small>';
-    t.classList.toggle('warn', !!n);
-    if (de) de.textContent = d;
-  }
   /** 받은 숨김 · 바꾼 숨김을 다시 그리지 않고 넣는다 — 타일 두 개 · 딱지 · 단추 · 열린 연결 창 머리(요소는 data-* 로 다시 찾는다). */
   function paintExtra() {
     var S = C.state();
     if (S.VIEW !== 'org' || !S.LOADED) return;
-    var sp = unlinkedSplit(S), w = hideState() !== 'on';
-    var t = document.querySelector('.otile[data-ounl]');
-    if (t) paintTile(t, sp.vis.length, unlDesc(sp.vis.length, sp.hid.length));
-    t = document.querySelector('.otile[data-of="nomail"]');
-    if (t) paintTile(t, noMailRows(S).filter(function (o) { return !hidOn('nomail', o.id); }).length, NOMAIL_D);
+    var sp = unlinkedSplit(S), w = hideState() !== 'on', nm = nomailN(S);
+    // 사람 탭(2026-12-07) — 거름 칩 · 거르기 칸의 회사 메일 없음 수 · 「조직도에 연결 안 됨」 카드의 연결할 계정 수 · 설명(예전 타일 두 개 자리)
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ofn="nomail"]'), function (b) { b.textContent = n0(nm); });
+    Array.prototype.forEach.call(document.querySelectorAll('option[data-ofo="nomail"]'), function (op) { op.textContent = '회사 메일 없음 ' + n0(nm); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ounln]'), function (b) { b.textContent = n0(sp.vis.length); });
+    var ud = canEdit() ? document.querySelector('[data-ounld]') : null;
+    if (ud) ud.textContent = unlDesc(sp.vis.length, sp.hid.length);
     Array.prototype.forEach.call(document.querySelectorAll('[data-ohid]'), function (el) {
       var v = el.getAttribute('data-ohid'), i = v.indexOf('|'), on = hidOn(v.slice(0, i), v.slice(i + 1));
       el.classList.toggle('off', !on);
@@ -198,6 +196,8 @@
     // 팀즈 딱지(웹 2차) — data-s 만 바꾼다(네 글은 늘 겹쳐 있어 줄 높이 · 폭 그대로) · 열린 「수정」 창 「팀즈 알림」 칸도
     var now = Date.now();
     Array.prototype.forEach.call(document.querySelectorAll('[data-ots]'), function (el) { var s = tsView(tsOf(el.getAttribute('data-ots')), now).s; showOne(el, 'data-s', s, s); });
+    // 사람 칸 「팀즈 알림」 줄(2026-12-07 Task 3) — 팀즈로 받는 중(ok) 글도 있다
+    Array.prototype.forEach.call(document.querySelectorAll('[data-otsp]'), function (el) { var s = tsView(tsOf(el.getAttribute('data-otsp')), now).s; showOne(el, 'data-s', s, s || 'ok'); });
     paintTsWin();
   }
   function hideCopy() { var h = { acct: {}, nomail: {} }; ['acct', 'nomail'].forEach(function (l) { Object.keys(EXTRA.hide[l]).forEach(function (k) { h[l][k] = 1; }); }); return h; }
@@ -416,7 +416,11 @@
     var p = parts(k);
     return (!p[0] || o.division === p[0]) && (p.length < 2 || o.team === p[1]) && (p.length < 3 || o.unit === p[2]);
   }
-  function nodeName(k) { var p = parts(k); return p.length ? (p[p.length - 1] || p[p.length - 2]) : '전체'; }
+  function nodeName(k) { if (k === UNL) return '연결 안 됨'; var p = parts(k); return p.length ? (p[p.length - 1] || p[p.length - 2]) : '전체'; }
+  /** 나무 마디 「조직도에 연결 안 됨」의 키 — 조직도 줄이 없는 계정(사람 탭 u: 줄)만 든다(2026-12-07 사람·설정 A). */
+  var UNL = '-';
+  /** 조직도 줄의 나무 마디 키 — 가장 아래 자리(팀 없이 파트만이면 「사업부||파트」 — 나무와 같은 꼴). */
+  function rowNode(o) { return o.unit ? [o.division, o.team || '', o.unit].join('|') : o.team ? nodeKey(o, 2) : nodeKey(o, 1); }
   /** 부서 카드 직책 예시 — 묶음별(2026-12 사업부별 결재란, 기본은 지금 글). */
   var ROLE_HINT = { v2: '센터장, 파트장, 팀장, 사업부장', r1: '팀장, 실장, 사업부장', s1: '파트장, 팀장, 실장' };
 
@@ -485,17 +489,111 @@
     }).join('') + '</div>' : '';
   }
 
-  /** 사람 표에 보이는 줄 — 고른 부서 · 걸러 보기 · 찾는 말(화면과 엑셀이 같은 것을 쓴다). 숨긴 메일 없는 줄은 「숨김」으로도 찾는다(2026-12-02). */
-  function shownPeople(S) {
-    var q = Q.trim().toLowerCase();
-    return S.ORG.filter(function (o) {
-      if (!inNode(o, SEL)) return false;
-      if (OF === 'noacct' && o.username && S.PEOPLE[o.username]) return false;
-      if (OF === 'nomail' && !(o.username && S.PEOPLE[o.username] && noMail(o))) return false;
+  /* ══════════════════ 사람 탭 줄 (2026-12-07 사람·설정 A Task 2) ══════════════════
+     줄 = 조직도 줄(계정 없음 포함 · 같은 아이디가 두 줄이면 두 줄) + 조직도에 연결 안 된 계정(나무 「조직도에 연결 안 됨」 마디 '-').
+     칸 키 = 'o:<조직도 id>' 또는 'u:<아이디>' — 정보 수정은 조직도 id, 결재선 지정 · 권한은 아이디에 건다(Task 3 사람 칸).
+     운전 안 함 · 법인차 계정도 줄에 넣고 칩으로 보인다. 결재선 칩 글은 예전 조직도 표 글 그대로(다 채움 · N칸 직접 · 지정 무효 N칸 · 계정 없음). */
+  /** 거름 — 운행일지(d)면 「이번 기간 기록 없음」을 더한다(지금 불러온 기간의 운행으로 센다). */
+  var PF = [['', '모두'], ['short', '결재선 못 채움'], ['nomail', '회사 메일 없음'], ['nolmail', '로그인 메일 없음'], ['noacct', '앱 계정 없음'], ['admin', '관리자'], ['notrip', '이번 기간 기록 없음']];
+  /** 로그인 메일(2026-12-07 Task 3 고침 — 예전 권한 표 「메일 없음」 거르기 · 메일 찾기를 사람 탭으로) — 본체 C.loginMail. 메일 로그인이 없는 서버면 거르기 줄도 없음. */
+  function lmOn() { return !!(C.loginMail && C.loginMail.on()); }
+  function lmOf(u) { return lmOn() && u ? C.loginMail.of(u) : null; }
+  /** 로그인 메일 목록 상태 — 'wait' 받는 중 · 'fail' 못 받음 · 'ok' 받음(앞 판 본체는 st 가 없어 ok). 받기 전에는 거르기 수를 붙이지 않는다(0 으로 보이지 않게, 2026-12-07 Task 4). */
+  function lmSt() { return lmOn() && C.loginMail.st ? C.loginMail.st() : 'ok'; }
+  function peopleFilters(mode) { return PF.filter(function (x) { return (x[0] !== 'notrip' || mode === 'd') && (x[0] !== 'nolmail' || lmOn()); }); }
+  /** 지금 메뉴 갈래(d · x · c) — 앞 판 본체(손잡이 없음)면 운행일지. */
+  function navMode() { return C.navMode ? C.navMode() : 'd'; }
+  /** 결재선 칩 { t, cls } — 계정이 있는 조직도 줄은 실제 결재선(관리자 지정 + 자동)으로, 계정 없음 · 연결 안 됨은 글만. */
+  function lineChip(o, has) {
+    if (!o) return { t: '연결 안 됨', cls: 'dim' };
+    if (!has) return { t: '계정 없음', cls: 'dim' };
+    var ln = lineOf(o);
+    if (need(ln)) return { t: need(ln) + '칸 직접', cls: 'warn' };
+    if (ln.notes.length) return { t: '지정 무효 ' + ln.notes.length + '칸', cls: 'neu' };
+    return { t: '다 채움', cls: 'ok' };
+  }
+  /** 조직도 어디에도 안 이어진 계정 전부(법인차 포함) — 이름 차례. */
+  function freeAll(S) {
+    return freeAccts(S, false).concat(freeAccts(S, true)).sort(function (a, b) { return C.nameOf(a).localeCompare(C.nameOf(b), 'ko'); });
+  }
+  /** 사람 줄 전부 — { key, org, user, name, rank, unitPath, node, acct: 'ok'|'none', mail(회사 메일 · 없으면 ''), lineChip, isAdmin, flags }. */
+  function peopleRows() {
+    var S = C.state(), U = S.USERS || {}, rows = [];
+    var adm = function (u) { return !!(u && U[u] && U[u].is_admin); }, nodrv = function (u) { return !!(u && U[u] && U[u].uses_driving === false); };
+    S.ORG.forEach(function (o) {
+      if (o.active === false) return;
+      var u = o.username || '', has = !!(u && S.PEOPLE[u]), ln = has ? lineOf(o) : null;
+      rows.push({ key: 'o:' + o.id, org: o, user: u, name: o.name || '', rank: o.rank || '', unitPath: [o.division, o.team, o.unit].filter(Boolean),
+        node: rowNode(o), acct: has ? 'ok' : 'none', mail: noMail(o) ? '' : String(o.email || '').trim(), lineChip: lineChip(o, has), isAdmin: has && adm(u),
+        flags: { car: has && carAcct(u), nodrv: has && nodrv(u), gone: !!(u && !has), out: !!o.outsourced, over: !!(ln && ln.over), need: ln ? need(ln) : 0 } });
+    });
+    freeAll(S).forEach(function (u) {
+      var pp = S.PEOPLE[u] || {};
+      rows.push({ key: 'u:' + u, org: null, user: u, name: C.nameOf(u), rank: pp.position || '', unitPath: [], node: UNL, acct: 'ok', mail: '',
+        lineChip: lineChip(null, true), isAdmin: adm(u), flags: { car: carAcct(u), nodrv: nodrv(u), gone: false, out: false, over: false, need: 0 } });
+    });
+    return rows;
+  }
+  /** 이번 기간 운행 수(아이디별) — 같은 운행 목록이면 다시 세지 않는다. */
+  var TRIP_N = { src: null, by: {} };
+  function tripsBy(S) {
+    if (TRIP_N.src !== S.TRIPS) {
+      var by = {};
+      (S.TRIPS || []).forEach(function (t) { if (t && t.username) by[t.username] = (by[t.username] || 0) + 1; });
+      TRIP_N = { src: S.TRIPS, by: by };
+    }
+    return TRIP_N.by;
+  }
+  /** 이번 기간 기록 없음 — 운행일지를 쓰는 계정(운전 안 함 · 법인차 뺌)인데 지금 불러온 기간 운행이 0건이고 「없음 표시」도 없는 사람(직원 현황 「기록 없음」과 같은 셈). */
+  function noTrip(r) {
+    var S = C.state(), U = S.USERS || {}, u = r.user;
+    if (r.acct !== 'ok' || !u || !U[u] || U[u].uses_driving === false || r.flags.car) return false;
+    if (tripsBy(S)[u]) return false;
+    var k = S.CYCKEY && String(S.CYCKEY).indexOf('~') < 0 ? S.CYCKEY : '';
+    return !(k && C.noneEffective && C.noneEffective('driving', u, k, 0, ((C.apprOf && C.apprOf(u, k)) || {}).status || ''));
+  }
+  /** 거름 하나를 지나는가. */
+  function rowPass(r, of) {
+    if (!of) return true;
+    if (of === 'short') return r.acct === 'ok' && !!r.org && r.flags.need > 0;
+    if (of === 'nomail') return r.acct === 'ok' && !!r.org && noMail(r.org);
+    if (of === 'nolmail') { var lm = r.acct === 'ok' ? lmOf(r.user) : null; return !!lm && lm.pm === '0'; }   // 계정은 있는데 로그인 메일 없음(예전 권한 표 data-pm 0)
+    if (of === 'noacct') return !!r.org && r.acct === 'none';
+    if (of === 'admin') return r.isAdmin;
+    if (of === 'notrip') return noTrip(r);
+    return true;
+  }
+  /** 고른 나무 마디 안인가 — '' 전체 · '-' 연결 안 됨 · 그 밖은 조직도 자리(아래 마디 포함). */
+  function rowIn(r, k) {
+    if (!k) return true;
+    if (k === UNL) return r.node === UNL;
+    return !!r.org && inNode(r.org, k);
+  }
+  /** 거름 칩 · 거르기 칸 수 — 회사 메일 없음은 숨긴 줄을 뺀다(예전 타일 그대로 · 2026-12-02). */
+  function filterCounts(all) {
+    var c = {};
+    PF.forEach(function (x) { if (x[0]) c[x[0]] = 0; });
+    all.forEach(function (r) {
+      PF.forEach(function (x) {
+        if (!x[0] || !rowPass(r, x[0])) return;
+        if (x[0] === 'nomail' && hidOn('nomail', r.org.id)) return;
+        c[x[0]]++;
+      });
+    });
+    return c;
+  }
+  /** 회사 메일 없음 수(숨긴 줄 뺌) — 그 자리 넣기(paintExtra)가 쓴다. */
+  function nomailN(S) { return noMailRows(S).filter(function (o) { return o.active !== false && !hidOn('nomail', o.id); }).length; }
+  /** 사람 표에 보이는 줄 — 고른 마디 · 거름 · 찾는 말(화면과 엑셀이 같은 것을 쓴다). 숨긴 줄은 「숨김」 · 팀즈 딱지 글로도 찾는다(2026-12-02). */
+  function shownRows(all) {
+    var S = C.state(), q = Q.trim().toLowerCase();
+    return (all || peopleRows()).filter(function (r) {
+      if (!rowIn(r, SEL) || !rowPass(r, OF)) return false;
       if (!q) return true;
-      // 팀즈 딱지 글도(2026-12-02 웹 2차 — 「팀즈 안 됨」으로 찾으면 그 사람만)
-      var ts = o.username && S.PEOPLE[o.username] && !noMail(o) ? tsLabel(o.email) : '';
-      return [o.name, o.rank, o.role, o.duty, o.team, o.unit, o.username || '', o.email || '', hidOn('nomail', o.id) ? '숨김' : '', ts].join(' ').toLowerCase().indexOf(q) >= 0;
+      var o = r.org || {}, ts = r.acct === 'ok' && r.org && !noMail(o) ? tsLabel(o.email) : '';
+      var hid = r.org ? hidOn('nomail', o.id) : hidOn('acct', r.user), lm = r.acct === 'ok' ? lmOf(r.user) : null;
+      return [r.name, r.rank, o.role || '', o.duty || '', o.division || '', o.team || '', o.unit || '', r.user, o.email || '', lm && lm.mail ? lm.mail : '', hid ? '숨김' : '', ts,
+        r.isAdmin ? '관리자' : '', r.org ? '' : (S.PEOPLE[r.user] || {}).dept || ''].join(' ').toLowerCase().indexOf(q) >= 0;
     });
   }
 
@@ -505,11 +603,14 @@
   function orgXlsx() {
     var X = window.Xlsx;
     if (!X || !X.zip || !C.saveBlob) { C.toast('엑셀 모듈을 불러오지 못했어요. 새로고침해 주세요.', true); return; }
-    var S = C.state(), people = shownPeople(S);
+    // 사람 탭(2026-12-07) — 표에 보이는 줄 그대로(조직도에 연결 안 된 계정 줄은 소속 「조직도에 연결 안 됨」)
+    var S = C.state(), people = shownRows();
     if (!people.length) { C.toast('내려받을 사람이 없어요.', true); return; }
     var head = ['이름', '직급', '직책', '소속', '담당 업무', '앱 계정', '회사 메일', '결재선', '숨김'];
-    var rows = people.map(function (o) {
-      var has = !!(o.username && S.PEOPLE[o.username]), ln = has ? lineOf(o) : null;
+    var rows = people.map(function (r) {
+      var o = r.org;
+      if (!o) return [r.name, r.rank, '', '조직도에 연결 안 됨', '', r.user, '', '', hidOn('acct', r.user) ? '숨김' : ''];
+      var has = r.acct === 'ok', ln = has ? lineOf(o) : null;
       return [o.name + (o.outsourced ? ' (외주)' : ''), o.rank || '', o.role || '', [o.division, o.team, o.unit].filter(Boolean).join(' › '), o.duty || '',
         o.username ? o.username + (has ? '' : ' (없어진 계정)') : '없음',
         has ? (noMail(o) ? '메일 없음' : String(o.email || '').trim()) : '',
@@ -546,40 +647,27 @@
       { name: 'xl/worksheets/sheet1.xml', data: sheet }
     ]);
     var d = new Date(), pad = function (n) { return (n < 10 ? '0' : '') + n; };
-    var tail = (SEL ? '_' + nodeName(SEL) : '') + (OF === 'nomail' ? '_메일없음' : OF === 'noacct' ? '_계정없음' : '') + (Q.trim() ? '_찾기' : '');
+    var tail = (SEL ? '_' + nodeName(SEL) : '') + ({ short: '_결재선못채움', nomail: '_메일없음', nolmail: '_로그인메일없음', noacct: '_계정없음', admin: '_관리자', notrip: '_기록없음' }[OF] || '') + (Q.trim() ? '_찾기' : '');
     C.saveBlob(bytes, ('조직도_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + tail).replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx');
     C.toast('조직도 ' + n0(people.length) + '명을 엑셀로 내려받았어요.');
   }
 
-  /* ══════════════════ 화면 ══════════════════ */
-  function viewOrg() {
-    var S = C.state();
-    if (!S.LOADED) return C.head('조직도') + C.skeleton();
-    orgMarkCss();
-    // 읽기 전용(좁은 범위 관리자 — 2026-12-03 scope1203): 고치기 단추는 자리만 · 숨김 표 · 팀즈 상태 표는 읽지 않는다
-    var ro = !canEdit();
-    // 숨김 표는 처음 한 번만 여기서 받는다(그 뒤로는 들어올 때 onGo — 찾기 칸에 칠 때마다 다시 그려도 받지 않는다)
-    extraWho();
-    if (!ro && scopeReady() && !EXTRA.at && !EXTRA.loading && !EXTRA.tried) loadExtra();
-    var st = hideState();
-    var org = S.ORG;
-    // 앱 계정이 있는데 자동 결재선을 다 못 채우는 사람(까닭이 하나라도 있음) — 관리자가 직책·계정을 맞춰야 한다.
-    var short = org.filter(function (o) { return o.active !== false && o.username && S.PEOPLE[o.username] && need(lineOf(o)); });
-    // 머리 줄에 「앱 계정 연결 N명」은 뺐다 — 아래 「앱 계정 없는 사람」 칸과 같은 숫자를 두 번 보였다(2026-10-15 화면 정리).
-    var h = C.head('조직도', n0(org.length) + '명' +
-      (short.length ? ' · 결재선을 다 못 채우는 사람 ' + n0(short.length) + '명' : ''));
-    // 읽기 전용 한 줄 — 범위가 바뀔 때만 생기거나 없어진다(그때는 자료 전체를 다시 받는다)
-    if (ro) h += '<div class="anote orro" role="note">' + RO_NOTE + '</div>';
-
-    // ── 왼쪽: 부서 나무 ──
-    var tree = {}, order = [], first = {};
+  /* ══════════════════ 화면 — 사람 탭 (2026-12-07 사람·설정 A Task 2) ══════════════════
+     머리 「사람·설정」(오른쪽 엑셀 · 사람 추가) → 탭(본체 stepChrome) → [부서 나무 | 사람 표 카드 | 공용 오른쪽 칸(사람 칸)].
+     1279 이하는 나무 대신 표 카드 위 「부서 전체 N ▾」 단추(누르면 옆 창 · 폰은 아래에서 올라오는 창에 나무) · 빠른 칩 · 카드 줄.
+     예전 위 도움 카드 · 타일 셋 · 결재선 못 채우는 사람 글은 거름(결재선 못 채움 · 회사 메일 없음 · 앱 계정 없음)과 나무 「조직도에 연결 안 됨」 마디로 옮겼다.
+     부서를 고르면 그 부서 결재선 카드(#oLine)는 그대로 표 위 — 사람 칸 「결재선 지정」 창의 「이 부서 사람 모두에 적용」이 그 부서에 쓴다. */
+  /** 나무 마디 차례 · 수 — 사업부 → 팀 → 센터·파트(처음 나온 차례, 윗부서가 먼저). */
+  function orgTree(org) {
+    var cnt = {}, order = [], first = {};
     org.forEach(function (o) {
+      if (o.active === false) return;
       [1, 2, 3].forEach(function (d) {
         if (d === 2 && !o.team) return;
         if (d === 3 && !o.unit) return;
         var k = d === 3 && !o.team ? [o.division, '', o.unit].join('|') : nodeKey(o, d);
-        if (!tree[k]) { tree[k] = 0; first[k] = order.length; order.push(k); }
-        tree[k]++;
+        if (!cnt[k]) { cnt[k] = 0; first[k] = order.length; order.push(k); }
+        cnt[k]++;
       });
     });
     // 사업부 → 팀 → 센터·파트로 묶는다. 처음 나온 순서대로만 늘어놓으면, 나중에 만든 팀이
@@ -599,150 +687,350 @@
       }
       return 0;
     });
-    var left = '<button class="onode root' + (SEL === '' ? ' on' : '') + '" data-onode="">전체 <span class="c">' + n0(org.length) + '</span></button>' +
-      order.map(function (k) {
+    return { cnt: cnt, order: order };
+  }
+  /** 나무 단추들 — 전체 · 부서 마디(결재선을 다 못 채우는 사람이 있으면 수가 주황) · 조직도에 연결 안 됨 · 아래 한 줄. PC 나무와 폰 창이 같은 것을 쓴다. */
+  function treeBtns(S, all) {
+    var T = orgTree(S.ORG), nU = all.filter(function (r) { return r.node === UNL; }).length;
+    return '<button type="button" class="onode root' + (SEL === '' ? ' on' : '') + '" data-onode=""' + (SEL === '' ? ' aria-current="true"' : '') + '>' +
+      '<span class="nm">전체</span><span class="c">' + n0(all.length) + '</span></button>' +
+      T.order.map(function (k) {
         var d = parts(k).length;
-        // 이 부서 직원의 결재선을 다 못 채우면(장이 없음·둘 이상·계정 없음) 주황 점 — 부서 모두에 지정했으면 그 결재선으로 본다
+        // 이 부서 직원의 결재선을 다 못 채우면(장이 없음·둘 이상·계정 없음) 수가 주황 — 부서 모두에 지정했으면 그 결재선으로 본다
         // 사람마다 다르게 지정했어도 맞게 — 계정 있는 직원이 있으면 그 사람들 결재선으로, 없으면 부서 결재선으로 본다(검증로봇)
         // 다만 직원이 모두 장이라 자기 결재선은 다 차도(예: 사업부장 둘), 지정 없는 직원이 있으면 그 부서 보통 직원 결재선도 본다
         var mem = members(k), anyAuto = !mem.length || mem.some(function (o) { return !C.lineOverride(o.username); }),
           warn = mem.some(function (o) { return need(lineOf(o)) > 0; }) || (anyAuto && need(nodeLine(k)) > 0);
-        return '<button class="onode d' + d + (SEL === k ? ' on' : '') + '" data-onode="' + esc(k) + '"' + (warn ? ' data-owarn="1"' : '') + '>' +
+        return '<button type="button" class="onode d' + d + (SEL === k ? ' on' : '') + '" data-onode="' + esc(k) + '"' + (warn ? ' data-owarn="1"' : '') +
+          (SEL === k ? ' aria-current="true"' : '') + '>' +
           '<span class="nm">' + esc(nodeName(k)) + '</span>' +
-          (warn ? '<span class="dot warn" title="결재선을 다 못 채우는 직원이 있어요"></span>' : '') +
-          '<span class="c">' + n0(tree[k]) + '</span></button>';
-      }).join('');
+          '<span class="c' + (warn ? ' w" title="결재선을 다 못 채우는 직원이 있어요' : '') + '">' + n0(T.cnt[k]) + '</span></button>';
+      }).join('') +
+      // 「조직도에 연결 안 됨」은 0명이어도 둔다 — 계정 연결 창으로 가는 길(예전 타일 「0명 · 모두 연결됐어요」 자리, 2026-12-07 Task 3)
+      '<button type="button" class="onode root ounode' + (SEL === UNL ? ' on' : '') + '" data-onode="' + UNL + '"' + (SEL === UNL ? ' aria-current="true"' : '') + '>' +
+        '<span class="nm">조직도에 연결 안 됨</span><span class="c">' + n0(nU) + '</span></button>' +
+      '<p class="otnote">주황 숫자 = 결재선을 다 못 채우는 사람</p>';
+  }
+  /** 고른 부서 카드 — 그 부서 보통 직원이 상신할 때 미리 채워지는 결재선(상신 창과 같은 계산 · 그 자리 직원 모두에게 같은 지정이면 그것). */
+  function nodeCard(k) {
+    var ch = nodeLine(k);
+    return '<div class="ocard" id="oLine" data-oover="' + (ch.over ? 1 : 0) + '"><div class="ohd"><b>' + esc(nodeName(k)) + ' 직원의 결재선' + (ch.over ? '(지정)' : '(자동)') + '</b>' +
+      '<span class="st ' + (ch.notes.length ? 'warn' : 'ok') + '">' + (ch.notes.length ? '다 못 채움 ' + ch.notes.length + '칸' : ch.over ? '지정으로 다 채움' : '조직도로 다 채움') + '</span></div>' +
+      lineHtml(ch.steps, ch.set) + notesHtml(ch.notes) +
+      (!ch.over && ch.nOv ? '<div class="anote" id="oLineOv" style="margin-top:10px">이 부서 직원 ' + n0(ch.mem) + '명 중 <b>' + n0(ch.nOv) +
+        '명</b>은 관리자가 결재선을 지정했어요. 표에 ‘지정’으로 표시돼요.</div>' : '') +
+      '<div class="anote" style="margin-top:10px">장 본인이 상신하면 자기 칸은 빈칸이 돼요. 다만 맨 위 장은 자기 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 들어가요. 사람의 <b>직책</b>(' + (ROLE_HINT[ch.set] || ROLE_HINT.v2) + '), ' +
+      '<b>소속</b>, <b>앱 계정</b>을 고치면 결재선에 바로 반영돼요. 직책으로 맞지 않는 사람은 사람을 눌러 ‘결재선 지정’으로 한 사람씩 또는 이 부서 모두의 ' +
+      '칸을 정하세요. 직원도 상신 창에서 칸마다 바꾸거나 비울 수 있어요.</div></div>';
+  }
+  /** 「조직도에 연결 안 됨」 마디 카드 — 연결할 계정 수(숨긴 것 뺌) · 계정 연결 창(예전 타일 그대로 — 수 · 설명은 paintExtra 가 그 자리에서). */
+  function unlCard(S, ro) {
+    var sp = unlinkedSplit(S);
+    return '<div class="ocard ounlc" id="oUnl"><div class="ohd"><b>조직도에 연결 안 된 계정</b><span class="ounlh">연결할 계정 <b data-ounln>' + n0(sp.vis.length) + '</b>명</span></div>' +
+      '<p class="ounld" data-ounld>' + esc(ro ? (sp.vis.length ? '권한 관리자가 조직도에 연결해요.' : unlDesc(0, 0)) : unlDesc(sp.vis.length, sp.hid.length)) + '</p>' +
+      (sp.car.length ? '<p class="ounld">법인차 계정 ' + n0(sp.car.length) + '개는 사람과 잇지 않아도 돼요.</p>' : '') +
+      (ro ? '' : '<div class="ounlb"><button type="button" class="btn" data-ounl>계정 연결하기</button></div>') + '</div>';
+  }
+  /** 사람 줄 하나 — 이름(직급 · 관리자 칩) | 소속 | 계정 · 메일(점 + 아이디 · 둘째 줄 회사 메일 또는 「회사 메일 없음」) | 결재선 칩. 줄 누름 = 사람 칸(data-pnkey). */
+  function peopleRowHtml(r, st, sel, openBtn) {
+    var o = r.org, u = r.user;
+    var tags = (r.isAdmin ? '<span class="admtag">관리자</span>' : '') + (r.flags.out ? '<span class="ptag">외주</span>' : '') +
+      (r.flags.car ? '<span class="ptag">법인차</span>' : '') + (r.flags.nodrv ? '<span class="ptag">운전 안 함</span>' : '');
+    var nm = '<span class="pnl"><b class="pnb">' + esc(r.name) + '</b>' + (r.rank ? '<span class="prk">' + esc(r.rank) + '</span>' : '') + tags + '</span>';
+    var full = o ? r.unitPath.join(' · ') : '';
+    var place = o ? '<span class="ppn" title="' + esc(full) + '">' + esc(o.unit || o.team || o.division) + '</span>'
+      : '<span class="ppn dim" title="' + esc((C.state().PEOPLE[u] || {}).dept || '') + '">연결 안 됨</span>';
+    // 계정 줄 — 점(초록 있음 · 회색 없음 · 빨강 없어진 계정) + 아이디(「@」 앞에서만 끊음) + 팀즈 딱지 자리(회사 메일 줄) · 연결 안 된 계정은 「숨김」 딱지 자리
+    var id = r.acct === 'ok' ? '<span class="pdot ok" aria-hidden="true"></span>' + atWrap(u)
+      : u ? '<span class="pdot bad" aria-hidden="true"></span><span title="연결한 계정이 없어졌어요">' + atWrap(u) + '</span>'
+        : '<span class="pdot" aria-hidden="true"></span><span class="dim">계정 없음</span>';
+    if (o && r.acct === 'ok' && r.mail) id += tsTag(o.email);
+    if (!o && !r.flags.car && st !== 'no') id += hidTag('acct', u);
+    var mail = '';
+    if (o && r.acct === 'ok') {
+      mail = r.mail ? '<div class="pml" title="' + esc(r.mail) + '">' + atWrap(r.mail) + '</div>'
+        : '<div class="pml miss">회사 메일 없음' + (st !== 'no' ? hidTag('nomail', o.id) : '') + '</div>' + (OF === 'nomail' && st !== 'no' ? hideBtn('nomail', o.id, o.name) : '');
+    } else if (o && r.mail) mail = '<div class="pml" title="' + esc(r.mail) + '">' + atWrap(r.mail) + '</div>';
+    var ch = r.lineChip, line = '<span class="d2chip ' + ch.cls + ' pchip">' + esc(ch.t) + '</span>' +
+      (r.flags.over ? '<span class="kind olov-tag" data-oover="1" title="관리자가 지정한 결재선(지정 안 한 칸은 자동)">지정</span>' : '');
+    var ttl = '';
+    if (o && r.acct === 'ok') {
+      var ln = lineOf(o);
+      ttl = [lineText(ln.steps), ln.notes.map(function (x) { return x.t; }).join(' / ')].filter(Boolean).join(' · ');
+    }
+    return '<tr class="clk" data-pnkey="' + esc(r.key) + '">' +
+      '<td class="pnm">' + openBtn(nm, sel === r.key) + '</td>' +
+      '<td class="ppl">' + place + '</td>' +
+      '<td class="pac"><div class="pid">' + id + '</div>' + mail + '</td>' +
+      '<td class="pln"' + (o && r.acct === 'ok' ? ' data-oline="' + esc(u) + '"' : '') + (ttl ? ' title="' + esc(ttl) + '"' : '') + '>' + line + '</td></tr>';
+  }
+  /** 짧은 지문(칸 data-psig — 같은 글이면 같은 값). */
+  function sig(s) { var h = 0; s = String(s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + '.' + s.length; }
+  /* ══════════════════ 사람 칸 (2026-12-07 사람·설정 A Task 3) ══════════════════
+     머리 = 이름(직급은 표에) · 부제 사업부 · 팀 · 센터 · 결재선 칩. 1280 이상은 본문 위 단추 줄(.ppacts), 1279 이하(화면 전체 칸)는 아래 단추 줄(.pnf) —
+     같은 단추 둘(정보 고치기 · 비밀번호 초기화)이고 CSS 가 폭마다 하나만 보인다(data-fk 는 서로 다름 — 다시 그린 뒤 초점이 제자리로).
+     「계정」 아이디(+로그인 메일) · 회사 메일(없으면 「넣기」 → 회사 메일 넣기 창) · 권한(+보는 범위 · 법인차 · 운전 안 함 · ⋯ 예전 권한 관리 여덟 가지) ·
+     팀즈 알림 · 목록 숨기기 / 「결재선」 칸마다 직책 이름 → 사람 + 「지정」 · 이 부서 모두 지정 / 「이번 기간」(운행일지만) 운행 · 거리 · 비용 · 차량 · 교육 · 운행 기록.
+     권한 · 이번 기간 값은 본체가 준다(C.perm · C.period — 권한 관리자가 아니거나 앞 판 본체면 없음). 칸 안 단추는 모두 예전 data-* 그대로라
+     본체 · 이 모듈의 전역 누름 처리기가 그대로 받는다(새 서버 호출 없음 — 회사 메일 넣기도 수정 창과 같은 driving_org 고치기).
+     칸은 표에서 빠져도(거름 · 찾기 · 다른 마디) 그 사람이 있으면 그대로 둔다 — 저장 뒤(회사 메일을 넣어 「회사 메일 없음」 거름에서 빠짐 등) 같은 칸이 남게. */
+  /** 팀즈 알림 줄 글 — 상태마다(겹치기 칸 · paintExtra 가 data-s 만 바꾼다). */
+  var PP_TS = [['ok', '팀즈로 받아요'], ['fail', '팀즈가 안 돼서 메일로 보내요'], ['mail', '메일로만 보내요'], ['due', '다음 알림은 팀즈로 다시 보내요'], ['bad', '팀즈와 메일 모두 못 받아요']];
+  function ppTs(email) {
+    var s = tsView(tsOf(email), Date.now()).s;
+    return '<span class="ots-t ppts" data-otsp="' + esc(tsKey(email)) + '" data-s="' + s + '">' + PP_TS.map(function (x) {
+      return '<span data-v="' + x[0] + '"' + (x[0] === (s || 'ok') ? '' : ' aria-hidden="true"') + '>' + x[1] + '</span>';
+    }).join('') + '</span>';
+  }
+  /** 사람 칸 — 없어진 사람이면 null(칸을 조용히 닫는다). */
+  function personPane(key) {
+    var r = peopleRows().filter(function (x) { return x.key === key; })[0];
+    if (!r) return null;
+    var ro = !canEdit(), o = r.org, u = r.user, has = r.acct === 'ok', st = hideState();
+    var P = has && C.perm ? C.perm(u) : null;
+    var kv = function (l, v, cls) { return '<div class="pnkv pkv' + (cls ? ' ' + cls : '') + '"><span>' + esc(l) + '</span><b>' + v + '</b></div>'; };
+    var sec = function (k, t, side, inner) {
+      return '<section class="pnsec" data-sec="' + k + '"><div class="pph"><h3>' + esc(t) + '</h3>' + (side ? '<span class="pphs">' + side + '</span>' : '') + '</div>' + inner + '</section>';
+    };
+    // 단추 줄(위 · 아래 같은 단추) — 조직도 줄: 정보 고치기(수정 창) · 연결 안 된 계정: 조직도에 연결(계정 연결 창) · 바꿀 수 있는 계정: 비밀번호 초기화
+    var acts = function (k) {
+      var b = '';
+      if (!ro) b += o ? '<button type="button" class="btn" data-fk="ppEdit' + k + '" data-oedit="' + esc(String(o.id)) + '" aria-label="' + esc(r.name) + ' 정보 고치기">정보 고치기</button>'
+        : '<button type="button" class="btn" data-fk="ppUnl' + k + '" data-ounl aria-label="' + esc(r.name) + ' 조직도에 연결">조직도에 연결</button>';
+      if (P && !P.fixed) b += '<button type="button" class="btn" data-fk="ppPw' + k + '" data-pwreset="' + esc(u) + '" aria-label="' + esc(r.name) + ' 비밀번호 초기화">비밀번호 초기화</button>';
+      return b;
+    };
+    var top = acts('T'), body = top ? '<div class="ppacts">' + top + '</div>' : '';
 
-    // ── 오른쪽: 사람 ──
-    var right;
-    if (SEL) {
-      // 고른 부서의 직원(장이 아닌 보통 직원)이 상신할 때 미리 채워지는 결재선 — 상신 창과 같은 계산.
-      // 그 자리 직원 모두에게 같은 결재선을 지정했으면 그것을 보인다(2026-10-14).
-      var ch = nodeLine(SEL);
-      right = '<div class="ocard" id="oLine" data-oover="' + (ch.over ? 1 : 0) + '"><div class="ohd"><b>' + esc(nodeName(SEL)) + ' 직원의 결재선' + (ch.over ? '(지정)' : '(자동)') + '</b>' +
-        '<span class="st ' + (ch.notes.length ? 'warn' : 'ok') + '">' + (ch.notes.length ? '다 못 채움 ' + ch.notes.length + '칸' : ch.over ? '지정으로 다 채움' : '조직도로 다 채움') + '</span></div>' +
-        lineHtml(ch.steps, ch.set) + notesHtml(ch.notes) +
-        (!ch.over && ch.nOv ? '<div class="anote" id="oLineOv" style="margin-top:10px">이 부서 직원 ' + n0(ch.mem) + '명 중 <b>' + n0(ch.nOv) +
-          '명</b>은 관리자가 결재선을 지정했어요. 표에 ‘지정’으로 표시돼요.</div>' : '') +
-        '<div class="anote" style="margin-top:10px">장 본인이 상신하면 자기 칸은 빈칸이 돼요. 다만 맨 위 장은 자기 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 들어가요. 사람의 <b>직책</b>(' + (ROLE_HINT[ch.set] || ROLE_HINT.v2) + '), ' +
-        '<b>소속</b>, <b>앱 계정</b>을 고치면 결재선에 바로 반영돼요. 직책으로 맞지 않는 사람은 ‘결재선 지정’으로 한 사람씩 또는 이 부서 모두의 ' +
-        '칸을 정하세요. 직원도 상신 창에서 칸마다 바꾸거나 비울 수 있어요.</div></div>';
-    } else {
-      // 설명 6줄은 「?」 안에 접는다(2026-10-19 웹 사용성 1차) — 첫 문장만 늘 보인다.
-      right = '<div class="ocard"><div class="anote" style="margin:0"><b>결재선은 상신 창을 열 때 조직도로 미리 채워져요.</b> ' +
-        '<details class="ohelp"><summary aria-label="결재선이 채워지는 방법 자세히">?<span> 어떻게 채워지나요</span></summary><div>' +
-        // 가운뎃점 낱말(「센터·파트장」·「센터장·파트장」)은 한 덩이 — 1024 에서 줄이 「·파트장, 같은 팀의…」로 시작했다(2026-11-03 화면 다듬기)
-        // 사업부별 결재란(2026-12) — 묶음별 칸 · 층의 장 · 전결 · 대표이사 칸 · 맨 위 장(대표이사 전자 결재 2026-12-01 문단을 이 글로 — 맨 위 장은 lineAt top)
-        '결재란은 사업부마다 달라요. 기본은 <span style="white-space:nowrap">센터·파트장</span>, 팀장, 사업부장 칸, 연구소는 팀장, 실장, 연구소장 칸, ' +
-        '시스템운영실과 플랫폼개발실은 파트장, 팀장, 실장 칸이에요. 칸에는 상신자 자리에서 바로 위 장부터 차례로, 장의 직책에 맞는 칸으로 들어가요. ' +
-        '전결은 기본은 사업부장, 실은 실장이에요. 연구소는 운행일지와 법인카드는 연구소장, 개인경비는 10만 원 미만이면 실장, 10만 원 이상이면 연구소장이에요. ' +
-        '전결 뒤 칸은 비워 두지만 상신 창에서 넣을 수 있어요. ' +
-        '대표이사 칸은 보통 비어 있어요(빗금). 대표이사 결재가 필요하면 상신 창에서 그 칸에 넣으면 돼요. ' +
-        '<b>맨 위 장(사업부장, 연구소장, 실장)이 올리는 문서</b>는 맨 위 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 미리 들어가요. 대표이사는 직책이 대표이사이고 앱 계정이 있는 분이에요. ' +
-        '직책으로 맞지 않는 사람은 ‘결재선 지정’으로 칸마다 정해 두면 그 결재선이 먼저 채워져요. 직원도 상신 창에서 칸마다 바꾸거나 비울 수 있어요. ' +
-        '여기서는 사람의 <b>직책</b>, <b>소속</b>, <b>앱 계정</b>을 맞춰 두세요. ' +
-        '앱 계정이 있어야 결재자 목록에 나오고 결재도 할 수 있어요. 부서를 고르면 그 부서 직원의 결재선이 미리 보여요.</div></details></div>' +
-        // 숫자는 머리 줄에 이미 있다 — 여기서는 누구인지만(2026-10-15, 같은 숫자 두 번)
-        (short.length ? '<div class="awarn" id="oShort" style="margin-top:12px">' + ic('alert', 15) + '<span>앱 계정이 있는데 결재선을 다 못 채우는 사람: ' +
-          esc(short.slice(0, 8).map(function (o) { return o.name; }).join(', ') + (short.length > 8 ? ' 외 ' + (short.length - 8) + '명' : '')) +
-          '. 주황 점이 있는 부서를 눌러 이유를 확인하세요.</span></div>' : '') + '</div>';
+    // 계정 — 아이디(+로그인 메일 둘째 줄) · 회사 메일 · 권한 · 보는 범위 · 팀즈 알림 · 목록 숨기기
+    var idv = has ? atWrap(u) : u ? atWrap(u) + '<span class="ppsub">연결한 계정이 없어졌어요</span>' : '<span class="dim">없음</span>';
+    if (P && P.mail) idv += '<span class="ppsub" data-pmail="' + esc(P.mail.pm) + '">' + esc(P.mail.t) + '</span>';
+    var acc = kv('아이디', idv, 'ppw');
+    if (o) {
+      acc += kv('회사 메일', r.mail ? atWrap(r.mail) : '<span class="ppmiss">없음</span>' +
+        (!ro ? '<button type="button" class="btn sm ppin" data-fk="ppMail" data-omail="' + esc(String(o.id)) + '" aria-label="' + esc(r.name) + ' 회사 메일 넣기">넣기</button>' : ''), 'ppw');
+    }
+    if (P) {
+      var tags = (P.car ? '<span class="ptag">법인차</span>' : '') + (P.drives ? '' : '<span class="ptag">운전 안 함</span>');
+      acc += kv('권한', '<span class="pprole">' + (P.role === 'usr' ? '<span class="dim">' + esc(P.label) + '</span>' : '<span class="st bad">' + esc(P.label) + '</span>') + tags + '</span>' +
+        (P.fixed ? '<span class="dim kfix">바꿀 수 없어요</span>' : '') + (C.kmenu ? C.kmenu(r.name + ' 님 작업', P.items) : ''), 'ppperm');
+      if (P.scope) acc += kv('보는 범위', P.scope, 'ppw');
+    }
+    if (o && has && r.mail) acc += kv('팀즈 알림', ppTs(o.email), 'ppw');
+    if (st !== 'no' && has && (o ? !r.mail : !r.flags.car)) {
+      var hl = o ? 'nomail' : 'acct', hr = o ? o.id : u;
+      acc += kv('목록 숨기기', hidTag(hl, hr) + hideBtn(hl, hr, r.name), 'pphide');
+    }
+    body += sec('acct', '계정', '', acc);
+
+    // 결재선 — 칸마다 직책 이름 → 사람(관리자 지정 + 자동 · 상신 창과 같은 계산) · 못 채운 칸 글 · 지정 · 이 부서 모두 지정
+    if (o && has) {
+      var ln = lineOf(o), labels = (ln.set && C.setLabels ? C.setLabels(ln.set) : C.BOXES).slice(1), lov = !ro && canLov();
+      var rows = labels.map(function (b) {
+        var s = ln.steps.filter(function (x) { return x.box === b; })[0];
+        return '<div class="pnkv pkv" data-obox="' + esc(b) + '"><span>' + esc(b) + '</span><b>' + (s ? esc(C.nameOf(s.approver)) : '<span class="dim">/ 비움</span>') + '</b></div>';
+      }).join('');
+      var side = (ln.over ? '<span class="kind olov-tag" data-oover="1" title="관리자가 지정한 결재선(지정 안 한 칸은 자동)">지정됨</span>' : '') +
+        (lov ? '<button type="button" class="btn sm" data-fk="ppLov" data-olov="' + esc(u) + '" data-oid="' + esc(String(o.id)) + '" aria-label="' + esc(r.name) + ' 결재선 지정">지정</button>' : '');
+      // data-oid — 이 칸의 조직도 줄(같은 아이디가 두 줄이면 지정 창이 이 줄의 직책 · 결재란 묶음 · 자동 글로 열린다, 2026-12-09 F2)
+      //   안내 글은 아래 부서도 함께 들어간다는 것까지(확인 줄의 「하위 부서 포함」과 같은 뜻, 2026-12-09 F3)
+      var allv = lov ? '<div class="ppall"><button type="button" class="btn sm" data-fk="ppAll" data-olovall="' + esc(u) + '" data-oid="' + esc(String(o.id)) + '" data-node="' + esc(r.node) + '">이 부서 모두 지정</button>' +
+        '<span class="ppnote">' + esc(nodeName(r.node)) + ' 사람 모두에 같은 결재선을 써요. 아래 부서 사람도 들어가요.</span></div>' : '';
+      body += sec('line', '결재선', side, rows + notesHtml(ln.notes) + allv);
+    } else if (o) body += sec('line', '결재선', '', '<p class="pnone">앱 계정이 없어서 결재선이 없어요. 가입하면 정보 고치기에서 계정을 이어 주세요.</p>');
+
+    // 이번 기간(운행일지만 — 직원 현황 숫자 · 없음 표시 · 운행 기록으로 가기)
+    var pd = has && navMode() === 'd' && C.period ? C.period(u) : null;
+    if (pd) {
+      var pin;
+      if (!pd.drives) pin = '<p class="pnone">운전 안 함 계정이라 운행일지를 쓰지 않아요.</p>';
+      else {
+        var fact = function (l, v) { return '<div class="ppf"><span>' + esc(l) + '</span><b>' + v + '</b></div>'; };
+        var e = pd.edu, ev = !e || !e.target ? '<span class="dim">대상 아님</span>' : !e.total ? '<span class="dim">영상 없음</span>'
+          : '<span class="ppedu' + (e.done < e.total ? ' warn' : '') + '" title="' + esc(e.key) + ' 회차">' + n0(e.done) + ' / ' + n0(e.total) + '</span>';
+        pin = '<div class="ppfacts">' + fact('운행', pd.none ? '<span class="st dim" data-nonechip>없음 표시</span>' : n0(pd.n) + '건') +
+          fact('거리', pd.km ? C.km(pd.km) + 'km' : '—') + fact('비용', pd.cost ? n0(pd.cost) + '원' : '—') + '</div>' +
+          kv('차량', esc(pd.plate || '—')) + kv('교육', ev) +
+          '<div class="ppgo"><button type="button" class="btn sm" data-fk="ppTrips" data-person="' + esc(u) + '" title="' + esc(r.name + ' 님 운행 기록만 보기') + '">운행 기록</button></div>';
+      }
+      body += sec('period', '이번 기간 · ' + pd.name, '', pin);
     }
 
-    // ── 정리할 것 — 계정 잇기·메일 채우기 ──
-    // 숨긴 것은 수에서 뺀다(2026-12-02) — 받기 전 · 옛 서버면 숨김 없음으로 센다(받은 뒤 paintExtra 가 그 자리에서 고친다)
-    var sp = unlinkedSplit(S);
-    var nNoAcct = org.filter(function (o) { return !o.username || !S.PEOPLE[o.username]; }).length;
-    var nNoMail = noMailRows(S).filter(function (o) { return !hidOn('nomail', o.id); }).length;
-    var tile = function (attr, on, n, t, d, warn) {
-      return '<button class="otile' + (on ? ' on' : '') + (n && warn ? ' warn' : '') + '" ' + attr + '>' +
-        '<b>' + n0(n) + '<small>명</small></b><span class="t">' + t + '</span><span class="d">' + d + '</span></button>';
-    };
-    // 읽기 전용이면 「연결되지 않은 계정」은 누를 수 없는 같은 상자(div — 계정 잇기 창 없음 · 수 · 색 그대로)
-    var roTile = function (n, t, d) {
-      return '<div class="otile ro' + (n ? ' warn' : '') + '"><b>' + n0(n) + '<small>명</small></b><span class="t">' + t + '</span><span class="d">' + d + '</span></div>';
-    };
-    right += '<div class="otiles">' +
-      (ro ? roTile(sp.vis.length, '조직도에 연결되지 않은 계정', sp.vis.length ? '권한 관리자가 조직도에 연결해요.' : unlDesc(0, 0))
-        : tile('data-ounl', false, sp.vis.length, '조직도에 연결되지 않은 계정', unlDesc(sp.vis.length, sp.hid.length), true)) +
-      tile('data-of="noacct"', OF === 'noacct', nNoAcct, '앱 계정 없는 사람', '결재자로 고를 수 없어요. 가입하면 연결해 주세요.', false) +
-      // 설명은 팀즈 · 메일 · 앱 알림 어느 모드에서도 맞는 말(2026-12-02 알림 3판 — 예전 「팀즈 알림(결재 차례·반려)을 받지 못해요.」)
-      tile('data-of="nomail"', OF === 'nomail', nNoMail, '회사 메일 없는 사람', NOMAIL_D, true) +
-      '</div>';
+    var foot = acts('');
+    var sub = o ? r.unitPath.join(' · ') : '조직도에 연결 안 됨';
+    var chip = '<span class="d2chip ' + r.lineChip.cls + ' pchip">' + esc(r.lineChip.t) + '</span>';
+    // 머리 = 이름 + 직급(작은 글 — 공용 칸 tsub) · 소속 줄
+    return { title: r.name, tsub: r.rank || '', sub: sub, chip: chip, body: body, foot: foot, sig: sig(r.name + '|' + r.rank + '|' + sub + '|' + chip + body + foot) };
+  }
 
-    var q = Q.trim().toLowerCase();
-    var people = shownPeople(S);
-    right += '<div class="bar" style="margin-top:14px"><label class="field">' + ic('search', 14) +
-      '<input id="orgQ" aria-label="사람 찾기" placeholder="이름·직급·업무로 찾기" value="' + esc(Q) + '"></label>' +
-      (OF ? '<button class="btn sm" data-of="">' + ic('close', 12) + (OF === 'noacct' ? '계정 없는 사람만' : '메일 없는 사람만') + ' — 풀기</button>' : '') +
-      '<div class="sp" style="flex:1"></div>' +
-      // 조직도 엑셀(2026-12-02 사용자가 고른 기능 — 지금 보이는 사람 · 열 그대로, 숨김 열 포함)
-      '<button class="btn sm" data-oxlsx>엑셀로 내려받기</button>' +
-      (ro ? ghost('sm pri', '＋ 사람 추가') : '<button class="btn sm pri" data-oadd>＋ 사람 추가</button>') + '</div>';
-    // 폰·태블릿(≤820)은 사람마다 한 덩이(rcard) — 가로 스크롤 표에서 보이는 이름 칸 옆으로 안 보이는 소속·결재선 칸이 줄을 98~147px 로 늘려 빈 띠가 생겼다(2026-10-28 로봇)
-    // PC 표는 옆으로 밀지 않는다(2026-12-03 사용자 — 1310 폭에서 가로 스크롤): 직급 · 직책 한 칸(직책 딱지는 직급 아래), 아이디 · 메일은 「@」 앞에서 끊고,
-    //   담당 업무 · 소속은 줄을 바꾼다. 결재선 「칸 이름 + 이름」 · 사람 이름은 한 덩이(가운데서 안 끊음)
-    right += people.length ? '<div class="panel"><div class="scroll" data-rows><table class="rcard"><thead><tr>' +
-      '<th>이름</th><th>직급 · 직책</th><th>소속</th><th>담당 업무</th><th>앱 계정 · 메일</th><th>결재선</th><th></th></tr></thead><tbody>' +
-      people.map(function (o) {
-        var acct = o.username
-          ? (S.PEOPLE[o.username] ? '<span class="st ok oacct">' + atWrap(o.username) + '</span>'
-            : '<span class="st bad oacct" title="연결한 계정이 없어졌어요">' + atWrap(o.username) + '</span>')
-          : '<span class="st dim">없음</span>';
-        // 회사 메일 줄 — 계정 딱지 바로 뒤에 팀즈 딱지 자리를 늘 잡는다(받은 뒤 paintExtra 가 data-s 만 고친다 · 2026-12-02 웹 2차)
-        // PC 표는 계정 딱지 + 팀즈 딱지를 한 줄 덩이(.oacw)로 — 긴 아이디는 딱지 안에서 「@」 앞에서 끊기고 팀즈 딱지는 늘 첫 줄 끝(2026-12-03 ·
-        //   덩이가 없으면 팀즈 딱지 자리가 아이디 아래 빈 줄로 내려갔다). 폰 덩이에서는 .oacw 가 없는 것처럼(display:contents) 예전 그대로
-        if (o.username && S.PEOPLE[o.username] && !noMail(o)) acct += tsTag(o.email);
-        acct = '<div class="oacw">' + acct + '</div>';
-        // 메일 없음 줄 — 딱지 「숨김」 자리는 늘(옛 서버만 없음) · 단추는 「회사 메일 없는 사람」 걸러 보기에서만(2026-12-02)
-        acct += o.username && S.PEOPLE[o.username]
-          ? (noMail(o) ? '<div class="omail miss">메일 없음' + (st !== 'no' ? hidTag('nomail', o.id) : '') + '</div>' +
-              (OF === 'nomail' && st !== 'no' ? hideBtn('nomail', o.id, o.name) : '')
-            : '<div class="omail" title="' + esc(o.email) + '">' + atWrap(o.email) + '</div>') : '';
-        return '<tr><td class="oname"><span class="lead">' + esc(o.name) + '</span>' + (o.outsourced ? ' <span class="kind">외주</span>' : '') + '</td>' +
-          // 직급 · 직책 한 칸(2026-12-03) — 직책 딱지는 직급 아래. 직책 없는 「—」는 폰 덩이에서만(예전 직책 칸 그대로)
-          '<td class="orank" data-l="직급"><span class="orank-t">' + esc(o.rank || '—') + '</span>' +
-          (o.role ? '<span class="kind biz">' + esc(o.role) + '</span>' : '<span class="dim orole0">—</span>') + '</td>' +
-          // 소속은 자르지 않는다(2026-10-14 사용자 「잘 안 보인다」) — 팀 / 센터·파트 두 줄.
-          '<td class="oplace" data-l="소속"><b>' + esc(o.team || o.division) + '</b>' + (o.unit ? '<small>' + esc(o.unit) + '</small>' : '') + '</td>' +
-          // 담당 업무는 PC 에서 세 줄까지 줄을 바꾼다(넘치면 「…」 · 전체는 title) — 폰 덩이는 예전처럼 한 줄 「…」
-          '<td class="el" data-l="담당" title="' + esc(o.duty || '') + '">' + (o.duty ? '<span class="oduty">' + esc(o.duty) + '</span>' : '') + '</td>' +
-          '<td data-l="계정">' + acct + '</td>' +
-          // 이 사람이 상신할 때 미리 채워질 결재선(계정이 있는 사람만 — 없으면 상신을 못 한다).
-          // 관리자 지정이 있으면 지정 + 자동을 합친 것에 「지정」 딱지(2026-10-14).
-          (function () {
-            if (!(o.username && S.PEOPLE[o.username])) return '<td class="dim">—</td>';
-            var ln = lineOf(o), lt = lineText(ln.steps), why = ln.notes.map(function (n) { return n.t; }).join(' / ');
-            // 결재선도 자르지 않는다(2026-10-14) — 결재자 한 사람씩 한 줄: 「칸 이름  이름」.
-            return '<td class="olinec" data-l="결재선" data-oline="' + esc(o.username) + '" title="' + esc([lt, why].filter(Boolean).join(' · ')) + '">' +
-              (ln.over ? '<span class="kind olov-tag" data-oover="1" title="관리자가 지정한 결재선(지정 안 한 칸은 자동)">지정</span>' : '') +
-              (ln.steps.length ? '<ol>' + ln.steps.map(function (s) {
-                return '<li><em>' + esc(s.box) + '</em><b>' + esc(C.nameOf(s.approver)) + '</b></li>';
-              }).join('') + '</ol>' : '<span class="dim">비움</span>') +
-              (need(ln) ? '<span class="st warn" title="' + esc(why) + '">' + need(ln) + '칸 직접</span>'
-                : ln.notes.length ? '<span class="st" title="' + esc(why) + '">지정 무효 ' + ln.notes.length + '칸</span>' : '') +
-              (canLov() ? '<button class="btn sm olov-btn" data-olov="' + esc(o.username) + '" aria-label="' + esc(o.name) + ' 결재선 지정">결재선 지정</button>'
-                : ro && C.lineOvOk() ? ghost('sm olov-btn', '결재선 지정') : '') +
-              '</td>';
-          })() +
-          // 「내리기」는 고치기 창 안에 있다 — 줄마다 두면 표가 넘쳐 잘리고, 「고치기」 옆이라 잘못 누르기 쉽다.
-          '<td class="n" style="white-space:nowrap">' + (ro ? ghost('sm', '수정') : '<button class="btn sm" data-oedit="' + o.id + '" aria-label="' +
-          esc(o.name) + ' 수정">수정</button>') + '</td></tr>';
-      }).join('') + '</tbody></table></div></div>'
-      : '<div class="panel"><div class="blank"><div class="t">' + (q ? '찾는 사람이 없어요.' : '이 부서에 사람이 없어요.') + '</div></div></div>';
+  /* ── 회사 메일 넣기(사람 칸 「넣기」) — 그 사람 조직도 줄의 email 만 고친다(수정 창 savePerson 과 같은 길 · 연 때 updated_at 조건). 회사 도메인(C.coDomain —
+     조직도 메일에서 가장 많은 도메인 · 가입 승인 창과 같은 검사) 밖이면 막는다. */
+  var MAIL_ORIG = null;
+  function mailDomain() { return C.coDomain ? C.coDomain() : 'atecmobility.com'; }
+  function mailOk(v) {
+    var s = String(v || '').trim().toLowerCase();
+    return C.coMail ? !!C.coMail(s) : /^[a-z0-9._-]+@atecmobility\.com$/.test(s);
+  }
+  function openMailAdd(id) {
+    var S = C.state(), o = S.ORG.filter(function (x) { return String(x.id) === String(id); })[0];
+    if (!o) return;
+    MAIL_ORIG = { id: String(o.id), updated_at: o.updated_at || null };
+    var dom = mailDomain();
+    C.openPanel('회사 메일 넣기', o.name + ' · ' + ([o.team, o.unit].filter(Boolean).join(' › ') || o.division),
+      '<div class="form" style="border-top:0;margin-top:0"><div class="frow"><label class="flab" for="oMailIn">회사 메일</label><div class="fbody">' +
+      '<input class="inp" id="oMailIn" type="email" inputmode="email" autocomplete="off" spellcheck="false" placeholder="아이디@' + esc(dom) + '">' +
+      '<div class="fhint">@' + esc(dom) + ' 메일만 넣을 수 있어요. 팀즈 아이디와 같은 메일이에요. 넣으면 알림을 팀즈와 메일로 받아요.</div></div></div></div>',
+      '<span style="flex:1"></span><button class="btn" data-close>취소</button><button class="btn pri" id="oMailGo" data-id="' + esc(String(o.id)) + '">넣기</button>');
+    var i = $('oMailIn'); if (i) try { i.focus(); } catch (e) { }
+  }
+  /** 넣기 — 회사 메일이 아니면 false(서버를 부르지 않음). 맞으면 고치기를 보내고 true. */
+  function saveMail(id, v) {
+    var m = String(v || '').trim().toLowerCase();
+    if (!mailOk(m)) { C.toast('회사 메일(@' + mailDomain() + ')만 넣을 수 있어요.', true); var i = $('oMailIn'); if (i) try { i.focus(); } catch (e) { } return false; }
+    var S = C.state(), o = S.ORG.filter(function (x) { return String(x.id) === String(id); })[0];
+    var orig = MAIL_ORIG && MAIL_ORIG.id === String(id) ? MAIL_ORIG : { id: String(id), updated_at: o ? o.updated_at || null : null };
+    var cond = orig.updated_at ? '&updated_at=eq.' + encodeURIComponent(orig.updated_at) : '&updated_at=is.null';
+    var btn = $('oMailGo'); if (btn) btn.disabled = true;
+    C.apiRetry('/rest/v1/driving_org?id=eq.' + encodeURIComponent(id) + cond, {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ email: m, updated_by: C.myName(), updated_at: new Date().toISOString() })
+    }).then(function (r) {
+      if (!r.ok) return fail(r, '회사 메일을 넣지 못했어요');
+      return r.json().then(function (rows) { return Array.isArray(rows) && rows.length > 0; }, function () { return true; });
+    }).then(function (wrote) {
+      return reloadOrg().then(function () {
+        MAIL_ORIG = null;
+        C.closePanel();
+        if (wrote === false) C.toast('그사이 다른 분이 이 사람을 고쳤어요. 목록을 다시 불러왔으니 확인해 주세요.', true);
+        else C.toast((o ? o.name + ' 님 ' : '') + '회사 메일을 넣었어요.');
+        C.render();
+      });
+    }).catch(function (e) { if (btn) btn.disabled = false; C.toast((e && e.message) || '회사 메일을 넣지 못했어요. 잠시 후 다시 해 주세요.', true); });
+    return true;
+  }
+  /** 「이 부서 모두 지정」 — 그 사람 부서 마디를 고르고(부서 결재선 카드 · 지정 창 「이 부서 사람 모두에 적용」이 그 부서에 쓴다) 지정 창을 연다. 나무 스크롤 그대로.
+   *  oid — 사람 칸의 조직도 줄(openLov). 부서를 옮겨 열었으면 취소(취소 · 닫기 · Esc)할 때 고른 부서 · 찾기 글 · 쪽 스크롤 · 나무 스크롤을 열기 전으로
+   *  되돌린다(열린 사람 칸은 그대로 — 2026-12-09 마지막 검토 F3). 저장 · 자동으로 되돌리기 · 모두 적용은 지금처럼 그 부서에 둔다. */
+  function lovAll(u, node, oid) {
+    var tr = document.querySelector('#inner .otree');
+    var back = { sel: SEL, q: Q, ty: tr ? tr.scrollTop : 0, py: window.scrollY }, moved = false;
+    if (node && node !== UNL && SEL !== node) {
+      SEL = node; Q = ''; C.render(); moved = true;
+      var nt = tr ? document.querySelector('#inner .otree') : null; if (nt) nt.scrollTop = back.ty;
+      window.scrollTo(0, back.py);
+    }
+    if (!openLov(u, oid)) { if (moved) lovBack(back); return; }   // 열지 못했으면(알림만) 옮긴 부서도 되돌린다
+    if (moved) { back.lov = LOV; lovBackWatch(back); }
+  }
+  /** 지정 창이 닫힐 때 — LOV 가 그대로면(취소) 되돌리고, lovDone 이 먼저 비웠으면(확정) 그대로 둔다. 창은 본체가 닫아서(closePanel) 「열림」을 지켜본다
+   *  (창을 열 때 초점을 옮기는 본체 지킴이와 같은 꼴). 지켜볼 수 없는 브라우저는 지금처럼 옮긴 부서에 둔다. */
+  var LOV_OBS = null;
+  function lovBackWatch(back) {
+    var p = $('panel');
+    if (LOV_OBS) { LOV_OBS.disconnect(); LOV_OBS = null; }
+    if (!p || !window.MutationObserver) return;
+    LOV_OBS = new MutationObserver(function () {
+      if (p.classList.contains('open')) return;
+      LOV_OBS.disconnect(); LOV_OBS = null;
+      if (LOV && LOV === back.lov) lovBack(back);
+    });
+    LOV_OBS.observe(p, { attributes: true, attributeFilter: ['class'] });
+  }
+  function lovBack(back) {
+    SEL = back.sel; Q = back.q;
+    if (C.state().VIEW !== 'org') return;      // 창을 연 채 다른 화면으로 갔으면 값만(돌아오면 열기 전 그대로)
+    C.render();
+    var nt = document.querySelector('#inner .otree'); if (nt) nt.scrollTop = back.ty;
+    window.scrollTo(0, back.py);
+  }
+  /** 사람·설정 머리 부제(불러오는 중 머리와 다 받은 머리가 같은 글 — D1). */
+  var ORG_SUB = '직원 현황 · 조직도 · 권한을 사람 한 명 칸으로 모았어요';
+  function viewOrg() {
+    var S = C.state();
+    // 불러오는 중에도 같은 머리(부제까지 — 다 받으면 머리가 자라 탭 줄이 내려갔다, 2026-12-09 마지막 검토 D1)
+    if (!S.LOADED) return C.head('사람·설정', ORG_SUB) + C.skeleton();
+    orgMarkCss();
+    // 읽기 전용(좁은 범위 관리자 — 2026-12-03 scope1203): 고치기 단추는 자리만 · 숨김 표 · 팀즈 상태 표는 읽지 않는다
+    var ro = !canEdit();
+    // 숨김 표는 처음 한 번만 여기서 받는다(그 뒤로는 들어올 때 onGo — 찾기 칸에 칠 때마다 다시 그려도 받지 않는다)
+    extraWho();
+    if (!ro && scopeReady() && !EXTRA.at && !EXTRA.loading && !EXTRA.tried) loadExtra();
+    var st = hideState(), mode = navMode();
+    if (OF === 'notrip' && mode !== 'd') OF = '';
+    if (OF === 'nolmail' && !lmOn()) OF = '';
+    var all = peopleRows();
+    var people = shownRows(all), cnt = filterCounts(all), q = Q.trim(), lms = lmSt();
+    var pane = C.pane || null, openBtn = pane && pane.openBtn ? pane.openBtn : function (inner) { return inner; };
+    var sel = pane && pane.sel ? pane.sel('org') : '';
+
+    // 조직도 엑셀(2026-12-02 사용자가 고른 기능 — 지금 보이는 사람 · 열 그대로, 숨김 열 포함)
+    var xlsxBtn = '<button type="button" class="btn" data-oxlsx>엑셀로 내려받기</button>';
+    var addBtn = ro ? '' : '<button type="button" class="btn pri" data-oadd>＋ 사람 추가</button>';
+    // 머리 단추는 머리 줄 오른쪽. 폰(600 이하)은 머리를 한 줄 높이로 두려고 머리 단추를 숨기고 탭 줄 아래 줄(.ohm)에 한 벌 더 둔다
+    //   (사람·설정 탭 다섯 머리 높이가 같아 탭을 옮겨도 탭 줄이 오르내리지 않게 — 2026-12-07 Task 4 후속, 탭 줄은 stepChrome 이 머리 바로 뒤에 끼운다)
+    var h = '<div class="phead ohead"><div><h1>사람·설정</h1><p>' + ORG_SUB + '</p></div><div class="ohacts">' +
+      xlsxBtn + (ro ? ghost('pri', '＋ 사람 추가') : addBtn) + '</div></div>' +
+      '<div class="ohacts ohm">' + xlsxBtn + addBtn + '</div>';
+    // 읽기 전용 한 줄 — 범위가 바뀔 때만 생기거나 없어진다(그때는 자료 전체를 다시 받는다)
+    if (ro) h += '<div class="anote orro" role="note">' + RO_NOTE + '</div>';
+
+    // 표 카드 머리 — 부서 단추(1279 이하) · 찾기 · 거르기 / 빠른 칩(1279 이하)
+    var nSel = all.filter(function (r) { return rowIn(r, SEL); }).length;
+    var tools = '<div class="ptools">' +
+      '<button type="button" class="btn osheet" data-osheet aria-haspopup="dialog">부서 ' + esc(nodeName(SEL)) + ' <b>' + n0(nSel) + '</b><span class="ocar" aria-hidden="true">▾</span></button>' +
+      '<label class="field ofq">' + ic('search', 14) + '<input id="orgQ" aria-label="사람 찾기" placeholder="이름 · 아이디 · 업무로 찾기" autocomplete="off" value="' + esc(Q) + '"></label>' +
+      // ofd — 「이번 기간 기록 없음」 줄이 있는 갈래(운행일지). 1280 이상에서 그 줄 + 세 자리 수 고정 폭(CSS · 2026-12-09 D2)
+      '<label class="ofsel' + (mode === 'd' ? ' ofd' : '') + '"><span>거르기</span><select id="orgF" aria-label="거르기">' + peopleFilters(mode).map(function (x) {
+        return '<option value="' + x[0] + '"' + (OF === x[0] ? ' selected' : '') + (x[0] ? ' data-ofo="' + x[0] + '"' : '') + '>' + esc(x[1]) + (x[0] && (x[0] !== 'nolmail' || lms === 'ok') ? ' ' + n0(cnt[x[0]]) : '') + '</option>';
+      }).join('') + '</select></label></div>' +
+      '<div class="ochips" role="group" aria-label="빠른 거르기">' + [['short', '결재선 못 채움', ' warn', '결재선을 다 못 채워 상신 창에서 직접 골라야 하는 사람이에요.'], ['nomail', '회사 메일 없음', ' warn', NOMAIL_D], ['noacct', '앱 계정 없음', '', '결재자로 고를 수 없어요. 가입하면 연결해 주세요.']].map(function (x) {
+        return '<button type="button" class="ochip' + x[2] + (OF === x[0] ? ' on' : '') + '" data-of="' + x[0] + '" aria-pressed="' + (OF === x[0] ? 'true' : 'false') + '" title="' + esc(x[3]) + '">' +
+          x[1] + ' <b data-ofn="' + x[0] + '">' + n0(cnt[x[0]]) + '</b></button>';
+      }).join('') + '</div>';
+    var table = people.length ? '<div class="ptw" data-rows><table class="ptab"><caption class="sr">사람 목록</caption>' +
+      '<thead><tr><th class="pnm">이름</th><th class="ppl">소속</th><th class="pac">계정 · 메일</th><th class="pln">결재선</th></tr></thead><tbody>' +
+      people.map(function (r) { return peopleRowHtml(r, st, sel, openBtn); }).join('') + '</tbody></table></div>'
+      // 로그인 메일 없음 거름인데 목록을 아직 못 받았으면 빈 표가 아니라 그 말(2026-12-07 Task 4)
+      : '<div class="blank"><div class="t">' + (OF === 'nolmail' && lms !== 'ok' ? (lms === 'fail' ? '로그인 메일을 못 불러왔어요. 잠시 뒤 다시 열어 주세요.' : '로그인 메일을 불러오고 있어요.')
+        : q ? '찾는 사람이 없어요.' : OF ? '이 거름에 맞는 사람이 없어요.' : '이 부서에 사람이 없어요.') + '</div></div>';
+
+    var main = (SEL === UNL ? unlCard(S, ro) : SEL ? nodeCard(SEL) : '') +
+      '<div class="panel pcard">' + tools + table + '</div>' +
+      // 설명은 「?」 안에 접는다(2026-10-19 웹 사용성 1차) — 첫 문장만 늘 보인다.
+      '<div class="anote ohelpn"><b>결재선은 상신 창을 열 때 조직도로 미리 채워져요.</b> ' +
+      '<details class="ohelp"><summary aria-label="결재선이 채워지는 방법 자세히">?<span> 어떻게 채워지나요</span></summary><div>' +
+      // 가운뎃점 낱말(「센터·파트장」·「센터장·파트장」)은 한 덩이 — 1024 에서 줄이 「·파트장, 같은 팀의…」로 시작했다(2026-11-03 화면 다듬기)
+      // 사업부별 결재란(2026-12) — 묶음별 칸 · 층의 장 · 전결 · 대표이사 칸 · 맨 위 장(대표이사 전자 결재 2026-12-01 문단을 이 글로 — 맨 위 장은 lineAt top)
+      '결재란은 사업부마다 달라요. 기본은 <span style="white-space:nowrap">센터·파트장</span>, 팀장, 사업부장 칸, 연구소는 팀장, 실장, 연구소장 칸, ' +
+      '시스템운영실과 플랫폼개발실은 파트장, 팀장, 실장 칸이에요. 칸에는 상신자 자리에서 바로 위 장부터 차례로, 장의 직책에 맞는 칸으로 들어가요. ' +
+      '전결은 기본은 사업부장, 실은 실장이에요. 연구소는 운행일지와 법인카드는 연구소장, 개인경비는 10만 원 미만이면 실장, 10만 원 이상이면 연구소장이에요. ' +
+      '전결 뒤 칸은 비워 두지만 상신 창에서 넣을 수 있어요. ' +
+      '대표이사 칸은 보통 비어 있어요(빗금). 대표이사 결재가 필요하면 상신 창에서 그 칸에 넣으면 돼요. ' +
+      '<b>맨 위 장(사업부장, 연구소장, 실장)이 올리는 문서</b>는 맨 위 칸에 본인이, 대표이사 칸에 조직도의 대표이사가 미리 들어가요. 대표이사는 직책이 대표이사이고 앱 계정이 있는 분이에요. ' +
+      '직책으로 맞지 않는 사람은 ‘결재선 지정’으로 칸마다 정해 두면 그 결재선이 먼저 채워져요. 직원도 상신 창에서 칸마다 바꾸거나 비울 수 있어요. ' +
+      '여기서는 사람의 <b>직책</b>, <b>소속</b>, <b>앱 계정</b>을 맞춰 두세요. ' +
+      '앱 계정이 있어야 결재자 목록에 나오고 결재도 할 수 있어요. 부서를 고르면 그 부서 직원의 결재선이 미리 보여요.</div></details></div>' +
+      '<div class="anote">앱 계정이 없는 사람은 상신 창에서 결재자로 찾을 수 없어요. ' + (ro ? '가입한 뒤 권한 관리자가 조직도에 연결해요.</div>' :
+        '먼저 앱에서 가입하게 한 뒤 사람을 눌러 ‘정보 고치기’에서 계정을 연결해 주세요. 퇴사하거나 이동한 사람은 직원 정보 수정 창의 ‘조직도에서 제외’로 감추세요. 기록은 남아요.</div>');
 
     // ★ <aside> 를 쓰지 않는다 — 좌측 메뉴(aside)의 폭·고정 위치·좁은 화면 감춤 규칙을 그대로 물려받는다.
     // data-keep — 찾기 칸 다시 그리기 등 같은 화면을 다시 그려도 부서 나무 스크롤이 그대로(2026-12-02)
-    h += '<div class="orgwrap"><nav class="otree" aria-label="부서" data-keep="otree">' + left + '</nav><div class="omain">' + right + '</div></div>';
-    h += '<div class="anote">앱 계정이 없는 사람은 상신 창에서 결재자로 찾을 수 없어요. ' + (ro ? '가입한 뒤 권한 관리자가 조직도에 연결해요.</div>' :
-      '먼저 앱에서 가입하게 한 뒤 ‘수정’에서 계정을 연결해 주세요. 퇴사하거나 이동한 사람은 직원 정보 수정 창의 ‘조직도에서 제외’로 감추세요. 기록은 남아요.</div>');
+    var list = '<div class="pgrid"><nav class="otree" aria-label="부서" data-keep="otree">' + treeBtns(S, all) + '</nav><div class="pmain">' + main + '</div></div>';
+    h += pane ? pane.wrap('org', list, personPane, { t: '사람을 골라 주세요', d: '표에서 사람을 누르면 계정과 결재선이 여기에 보여요.' }) : list;
     return h;
+  }
+  /** 폰 · 태블릿(1279 이하) 부서 창 — PC 나무와 같은 단추(누르면 창을 닫고 그 부서로). */
+  function openTreeSheet() {
+    var S = C.state();
+    C.openPanel('부서', '누르면 그 부서 사람만 보여요', '<nav class="otree osh" aria-label="부서">' + treeBtns(S, peopleRows()) + '</nav>',
+      '<span style="flex:1"></span><button class="btn" data-close>닫기</button>');
   }
 
   /* ══════════════════ 사람 추가·고치기 ══════════════════ */
   function openPerson(id) {
     var S = C.state();
     var o = id ? S.ORG.filter(function (x) { return String(x.id) === String(id); })[0] : null;
-    var p = parts(SEL);
+    var p = SEL === UNL ? [] : parts(SEL);           // 「조직도에 연결 안 됨」 마디면 빈 소속(2026-12-07)
     var v = o || { division: p[0] || '', team: p[1] || '', unit: p[2] || '', name: '', rank: '', role: '', duty: '', username: '', email: '', outsourced: false };
     var uniq = function (f) {
       var s = {};
@@ -765,7 +1053,7 @@
         (hint ? '<div class="fhint">' + hint + '</div>' : '') + '</div></div>';
     };
     var tsb = tsField(o);
-    C.openPanel(o ? '직원 정보 수정' : '사람 추가', o ? o.name : (nodeName(SEL) === '전체' ? '' : nodeName(SEL)),
+    C.openPanel(o ? '직원 정보 수정' : '사람 추가', o ? o.name : (!SEL || SEL === UNL ? '' : nodeName(SEL)),
       '<div class="form">' +
       fld('이름', '<input class="inp" id="oName" maxlength="30" value="' + esc(v.name) + '">', null, 'oName') +
       fld('사업부', '<input class="inp" id="oDiv" list="dlDiv" maxlength="40" value="' + esc(v.division) + '">' + dl('dlDiv', uniq('division')),
@@ -823,6 +1111,7 @@
   /** 닫기 전에 되물어야 하는가 — 사람 창에서 실제로 바꾼 것이 있을 때만. */
   function dirty() {
     if ($('oSave')) return personSig() !== P_INIT;
+    if ($('oMailGo')) return String(($('oMailIn') || {}).value || '').trim() !== '';     // 회사 메일 넣기 창(2026-12-07)
     if ($('lovSave') && LOV) return lovSig() !== LOV.init;      // 결재선 지정 창(2026-10-14)
     return false;
   }
@@ -917,11 +1206,14 @@
   function lovSig() {
     return LOV.boxes.map(function (k) { return k + '=' + LOV.mode[k] + ':' + (LOV.who[k] || ''); }).join('|');
   }
-  function openLov(u) {
+  /** 결재선 지정 창. oid — 사람 칸이 연 그 조직도 줄(같은 아이디가 두 줄이면 창의 직책 · 결재란 묶음 · 자동 글이 그 줄 것, 2026-12-09 F2).
+   *  oid 가 없거나 그 줄이 없으면 지금처럼 그 아이디의 첫 활성 줄. 저장은 아이디마다 하나 그대로(writeLov). 창을 열었으면 true. */
+  function openLov(u, oid) {
     var S = C.state();
-    if (!canLov()) { C.toast('운행일지 관리자만 결재선을 지정할 수 있어요.', true); return; }
-    var o = S.ORG.filter(function (x) { return x.username === u && x.active !== false; })[0];
-    if (!o) return;
+    if (!canLov()) { C.toast('운행일지 관리자만 결재선을 지정할 수 있어요.', true); return false; }
+    var act = S.ORG.filter(function (x) { return x.username === u && x.active !== false; });
+    var o = (oid ? act.filter(function (x) { return String(x.id) === String(oid); })[0] : null) || act[0];
+    if (!o) return false;
     var b = C.lineOverride(u) || {};
     var set = C.boxSetFor ? C.boxSetFor(o) : 'v2', boxes = apprBoxesOf(set);
     LOV = { u: u, o: o, set: set, boxes: boxes, foreign: Object.keys(b).filter(function (k) { return boxes.indexOf(k) < 0; }),
@@ -934,6 +1226,7 @@
     LOV.init = lovSig();
     C.openPanel('결재선 지정', o.name + ' · ' + ([o.team, o.unit].filter(Boolean).join(' › ') || o.division), '', '', true);
     paintLov();
+    return true;
   }
   /** 이 칸에 자동이면 들어갈 것(흐리게 보인다). */
   function autoText(al, k) {
@@ -1016,7 +1309,7 @@
     }
     $('pBody').innerHTML = h;
     $('pFoot').innerHTML = (had ? '<button class="btn" id="lovClear">자동으로 되돌리기</button>' : '') +
-      (SEL ? '<button class="btn" data-lovall>이 부서 사람 모두에 적용</button>' : '') +
+      (SEL && SEL !== UNL ? '<button class="btn" data-lovall>이 부서 사람 모두에 적용</button>' : '') +
       '<span style="flex:1"></span><button class="btn" data-close>취소</button>' +
       '<button class="btn pri" id="lovSave">저장</button>';
     var qb = $('lovQ'); if (qb) qb.focus();
@@ -1150,22 +1443,29 @@
     var el;
     if ((el = e.target.closest('[data-onode]'))) {
       // 다시 그리면 부서 나무의 스크롤이 맨 위로 돌아갔다(2026-10-14 사용자) — 보던 자리를 지킨다.
+      //   폰 · 태블릿 부서 창(#panel 안 나무)에서 골랐으면 창을 닫고 그린다(2026-12-07 사람 탭)
       var tr = el.closest('.otree'), st = tr ? tr.scrollTop : 0, py = window.scrollY;
+      if (el.closest && el.closest('#panel')) { C.closePanel(); tr = null; st = 0; }
       SEL = el.dataset.onode; Q = ''; C.render();
-      var nt = document.querySelector('.otree'); if (nt) nt.scrollTop = st;
+      var nt = tr ? document.querySelector('#inner .otree') : null; if (nt) nt.scrollTop = st;
       window.scrollTo(0, py);
       return;
     }
     // 읽기 전용(좁은 범위 관리자 — 2026-12-03 scope1203)이면 고치기 누름은 모두 무시(단추는 자리만이지만 개발 도구 · 남은 창으로 눌러도). 걸러 보기 · 엑셀은 그대로
-    if (!canEdit() && e.target.closest('[data-ounl],[data-ohide],[data-olink],[data-oadd],[data-oedit],#oTsBtn,#oSave,[data-ooff],#oOffGo,[data-olov],#lovSave,#lovClear,[data-lovall],#lovAllGo')) return;
+    if (!canEdit() && e.target.closest('[data-ounl],[data-ohide],[data-olink],[data-oadd],[data-oedit],#oTsBtn,#oSave,[data-ooff],#oOffGo,[data-olov],#lovSave,#lovClear,[data-lovall],#lovAllGo,[data-omail],#oMailGo,[data-olovall]')) return;
     if (e.target.closest('[data-ounl]')) { openUnlinked(); return; }
     // 숨기기 · 숨김 풀기(2026-12-02) — 아직 못 받았으면(owait) 감춘 단추라 무시
     if ((el = e.target.closest('[data-ohide]'))) { if (!el.classList.contains('owait')) runHide(el); return; }
     if (e.target.closest('[data-oxlsx]')) { orgXlsx(); return; }
+    if (e.target.closest('[data-osheet]')) { openTreeSheet(); return; }
     if ((el = e.target.closest('[data-olink]'))) { linkAcct(el.dataset.olink); return; }
     if ((el = e.target.closest('[data-of]'))) { OF = OF === el.dataset.of ? '' : el.dataset.of; C.render(); return; }
     if (e.target.closest('[data-oadd]')) { openPerson(null); return; }
     if ((el = e.target.closest('[data-oedit]'))) { openPerson(el.dataset.oedit); return; }
+    // 사람 칸(2026-12-07 Task 3) — 회사 메일 넣기 · 이 부서 모두 지정
+    if ((el = e.target.closest('[data-omail]'))) { openMailAdd(el.dataset.omail); return; }
+    if ((el = e.target.closest('#oMailGo'))) { if (!el.disabled) saveMail(el.dataset.id, ($('oMailIn') || {}).value); return; }
+    if ((el = e.target.closest('[data-olovall]'))) { lovAll(el.dataset.olovall, el.dataset.node, el.dataset.oid); return; }
     // 팀즈 알림 단추(2026-12-02 웹 2차) — 잠겼거나(메일을 고치는 중) 기다리는 중이면 무시
     if ((el = e.target.closest('#oTsBtn'))) {
       var tf = el.closest('.ots-f');
@@ -1176,7 +1476,7 @@
     if ((el = e.target.closest('[data-ooff]'))) { askOff(el.dataset.ooff); return; }
     if ((el = e.target.closest('#oOffGo'))) { runOff(el.dataset.id); return; }
     // 결재선 지정(2026-10-14)
-    if ((el = e.target.closest('[data-olov]'))) { openLov(el.dataset.olov); return; }
+    if ((el = e.target.closest('[data-olov]'))) { openLov(el.dataset.olov, el.dataset.oid); return; }
     if (!LOV) return;
     if (e.target.matches && e.target.matches('input[data-lovset]')) {
       var k = e.target.dataset.lovset, v = e.target.value;
@@ -1201,6 +1501,13 @@
     if (e.target.closest('[data-lovallno]')) { LOV.confirm = false; paintLov(); return; }
     if (e.target.closest('#lovAllGo')) { applyAllLov(); return; }
   });
+  // 사람 탭 거르기 칸(2026-12-07) — 고르면 다시 그리고 초점은 그 칸에(찾기 칸 글 · 나무 스크롤 그대로)
+  document.addEventListener('change', function (e) {
+    if (e.target.id !== 'orgF') return;
+    OF = e.target.value || '';
+    C.render();
+    var f = $('orgF'); if (f) { try { f.focus({ preventScroll: true }); } catch (er) { f.focus(); } }
+  });
   // 회사 메일을 고치면 팀즈 알림 단추를 잠근다(저장된 메일과 다를 때 — 2026-12-02 웹 2차)
   document.addEventListener('input', function (e) { if (e.target.id === 'oEmail') tsLock(); });
   // 결재자 찾기 — 목록만 다시 그린다(입력 칸은 그대로라 한글 조합이 깨지지 않는다)
@@ -1208,6 +1515,12 @@
     if (e.target.id !== 'lovQ' || !LOV) return;
     LOV.q = e.target.value;
     var c = $('lovCand'); if (c) c.innerHTML = lovCandHtml();
+  });
+  // 회사 메일 넣기 칸 Enter = 넣기(한글 조합 중 Enter 는 건너뛴다)
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || e.isComposing || e.target.id !== 'oMailIn') return;
+    e.preventDefault();
+    var g = $('oMailGo'); if (g && !g.disabled) saveMail(g.dataset.id, e.target.value);
   });
   // Enter = 맨 위 후보 넣기(한글 조합 중 Enter 는 글자 확정이라 건너뛴다)
   document.addEventListener('keydown', function (e) {
@@ -1233,6 +1546,8 @@
   }
 
   return { views: { org: viewOrg }, admin: ['org'], dirty: dirty, onCycle: function () { },
+    // 사람 탭 줄 · 거름 · 칸(2026-12-07 사람·설정 A) — 시험(people-list.test.mjs)과 다음 작업이 읽는다. 본체는 쓰지 않는다
+    people: { rows: peopleRows, filters: peopleFilters, pass: rowPass, shown: shownRows, pane: personPane, mailOk: mailOk, saveMail: saveMail },
     // 조직도에 들어올 때 숨김 표를 받는다 — 처음 · 60초 지남 · 지난번 실패 · 관리자가 바뀜(2026-12-02)
     onGo: function (v) {
       if (v !== 'org' || !canEdit() || !scopeReady()) return;      // 읽기 전용은 숨김 · 팀즈 상태 표를 읽지 않는다 · 범위를 받기 전이면 viewOrg 가 받은 뒤 읽는다(2026-12-03 scope1203)

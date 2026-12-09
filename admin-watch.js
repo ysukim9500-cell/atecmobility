@@ -106,8 +106,8 @@
   function view(panel, signups, o) {
     var drv = (o && typeof o.drv === 'string' && o.drv) || 'driving.html';
     var rows = [], sg = num(signups), good = !!panel && panel.ok === true && panel.v === 1;
-    if (sg > 0) rows.push(row('signup', '계정', '가입 승인을 기다리는 신청 ' + sg + '건', '권한 관리에서 승인하거나 거절해 주세요.',
-      ['', '승인 대기'], '', { text: '가입 승인하기', href: drv + '#/perm' }));
+    if (sg > 0) rows.push(row('signup', '계정', '가입 승인을 기다리는 신청 ' + sg + '건', '사람·설정의 가입 신청에서 승인하거나 거절해 주세요.',
+      ['', '승인 대기'], '', { text: '가입 승인하기', href: drv + '#/signup' }));
     var lines = good && Array.isArray(panel.lines) ? panel.lines : [];
     for (var i = 0; i < lines.length; i++) { var r = lineRow(lines[i], drv); if (r) rows.push(r); }
     var ok = good && Array.isArray(panel.lines);

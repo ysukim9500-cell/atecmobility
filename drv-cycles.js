@@ -576,14 +576,16 @@
   function jsonOf(x) { if (typeof x === 'string') { try { return JSON.parse(x); } catch (e) { return null; } } return x; }
 
   /* ══════════════════ 화면 ══════════════════ */
+  // 머리는 제목 · 한 줄 부제만 — 고칠 해 고르기는 머리 뒤 줄(탭 줄은 driving-app.js stepChrome 이 머리 바로 뒤에 끼워 고르기 줄은 탭 줄 아래).
+  //   사람·설정 탭 다섯 머리 높이가 같아 탭을 옮겨도 탭 줄이 오르내리지 않게(2026-12-07 Task 4 후속 — 고르기가 머리 안에 있을 때 1280 에서 6.4px 낮았다)
   function headHtml(withYear) {
     var sel = '';
     if (withYear) {
-      sel = '<label class="cys-yr" for="cysYear"><span>고칠 해</span><select id="cysYear">' + years().map(function (y) {
+      sel = '<div class="cys-yrbar"><label class="cys-yr" for="cysYear"><span>고칠 해</span><select id="cysYear">' + years().map(function (y) {
         return '<option value="' + y + '"' + (y === ST.year ? ' selected' : '') + '>' + y + '년 연말' + (yearSet(ST.rules, y) ? ' · 정해 둠' : '') + '</option>';
-      }).join('') + '</select></label>';
+      }).join('') + '</select></label><p class="cys-yrnote">정하지 않으면 늘 하던 대로예요.</p></div>';
     }
-    return '<div class="phead cys-head"><div><h1>마감 기간 설정</h1><p>12월분·1월분 마감일을 바꾸거나 12월 말에 추가 기간을 둬요. 정하지 않으면 늘 하던 대로예요.</p></div>' + sel + '</div>';
+    return '<div class="phead cys-head"><div><h1>마감 기간 설정</h1><p>12월분·1월분 마감일을 바꾸거나 12월 추가 기간을 둬요</p></div></div>' + sel;
   }
   function viewCycSet() {
     css();
@@ -824,6 +826,10 @@
       '.cys{max-width:1128px;word-break:keep-all;overflow-wrap:break-word}',
       '.cys .cys-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 24px;flex-wrap:wrap}',
       '.cys .cys-head>div{min-width:0;flex:1 1 420px}',
+      // 고칠 해 줄(탭 줄 아래) — 고르기 오른쪽에 한 줄 안내, 글 가운데가 고르기 가운데(40 의 반 20 = 줄 높이 20 의 반 10 + 아래 10). 좁으면 고르기 아래 줄
+      '.cys-yrbar{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 16px}',
+      '.cys-yrnote{margin:0;padding-bottom:10px;font-size:13px;line-height:20px;color:var(--ink-600)}',
+      '.cys.narrow .cys-yrnote{padding-bottom:0}',
       '.cys-yr{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-600)}',
       '.cys-yr select{height:40px;min-width:200px;padding:0 12px;border:1px solid var(--ink-200);border-radius:8px;background:var(--surface);font:inherit;font-size:14px;font-weight:700;color:var(--ink-900)}',
       '.cys-card{background:var(--surface);border:1px solid var(--ink-200);border-radius:12px;padding:20px 24px 24px;margin-top:20px;min-width:0}',

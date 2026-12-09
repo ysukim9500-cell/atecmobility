@@ -1935,7 +1935,8 @@
             '<td>' + (x.a ? stChip(x.a) : (x.n ? '<span class="st warn">상신 전</span>' : '<span class="dim">—</span>')) + '</td></tr>';
         }).join('');
       }).join('') + '</tbody></table></div></div>' : C.blank('보는 범위에 직원이 없어요.', null, 'users'));
-    h += '<div class="anote">줄을 누르면 전체 내역에서 그 사람의 경비 내역이 열려요. 운행, 거리, 차량 유지비는 운행일지 직원 현황에서 확인하세요.</div>';
+    // 운행 · 거리 · 비용은 운행일지 현황(a_status) 오른쪽 칸 — 운행일지 관리자 누구나 연다(사람 탭은 권한 관리자만, 2026-12-09)
+    h += '<div class="anote">줄을 누르면 전체 내역에서 그 사람의 경비 내역이 열려요. 운행, 거리, 차량 유지비는 운행일지 현황에서 그 사람을 누르면 보여요.</div>';
     return h;
   }
   var XL = { cat: 'all', who: '', meal: false };
