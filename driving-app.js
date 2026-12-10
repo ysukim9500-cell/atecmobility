@@ -2488,7 +2488,7 @@
   }
 
   /** 안전운전 오른쪽 운행 칸(2026-12-09 안전 A — 공용 칸 pn · 본보기 tripPane) — 머리: 날짜 시각 · 구간 · 거리 · 최고 속도 · 점수 + 등급 /
-   *  지도 자리(.tpmap — 기록 A 와 같은 자리 · kmapFill 이 채움) · 무엇이 깎였나(SA.tripBreak — 줄 합 = 100 − 점수, 0점 아래는 안내) · 과속 기록(.osev — body 맨 끝, 짝 계획이 안을 채움) /
+   *  무엇이 깎였나(SA.tripBreak — 줄 합 = 100 − 점수, 0점 아래는 안내 · 2026-12-10 지도 위로) · 지도 자리(.tpmap — 기록 A 와 같은 자리 · kmapFill 이 채움) · 과속 기록(.osev — body 맨 끝, 짝 계획이 안을 채움) /
    *  아래 줄 지도 크게 보기(지도가 그려진 뒤에만 눌림) · 이 운행 기록으로. 수기 · 없는 운행 · 표에서 빠진 운행이면 null(칸을 조용히 닫는다). */
   function safePane(id) {
     var k = String(id == null ? '' : id);
@@ -2509,8 +2509,10 @@
     if (!lines) lines = '<p class="pnone">깎인 것이 없어요.</p>';
     else if (br.cut) lines += '<p class="pnone sacut">0점 아래로는 내려가지 않아요.</p>';
     var os = z(t.overspeed_count) + z(t.school_zone_overspeed_count) + z(t.sustained_overspeed_count);
-    var body = sec('map', '', '<div class="tpmap" data-trip-map="' + esc(k) + '"><span>' + esc(KMAP_MSG.load) + '</span></div>') +
-      sec('brk', '무엇이 깎였나', lines) +
+    // 차례 = 무엇이 깎였나 → 지도 → (과속 기록) — 2026-12-10 사용자 결정: 노트북(보이는 자리 1280×670 · 1920 125% 1536×730)에서 칸이 요약 카드 아래(y≈414)에서 시작해
+    //   지도(220)가 위에 있으면 「무엇이 깎였나」가 단추 줄 밑에 가려졌다. 직원이 가장 궁금한 「왜 깎였나」를 처음부터 보이게 위로. 지도 자리는 높이 고정이라 늦게 그려져도 위 칸이 움직이지 않는다
+    var body = sec('brk', '무엇이 깎였나', lines) +
+      sec('map', '', '<div class="tpmap" data-trip-map="' + esc(k) + '"><span>' + esc(KMAP_MSG.load) + '</span></div>') +
       (!SAFE_OS_LIVE ? '' : sec('os', '과속 기록', '<div class="osev" data-os-trip="' + esc(k) + '"><p class="pnone">' + (os > 0 ? esc(SAFE_OS_NOTE) : '과속이 없는 운행이에요.') + '</p></div>'));   // 맨 끝 — 뒤에 받은 줄이 붙어도 위 칸이 움직이지 않게
     var foot = '<button type="button" class="btn" id="saBig" data-fk="saBig" data-kmbig="' + esc(k) + '" disabled title="지도를 그린 뒤에 볼 수 있어요">지도 크게 보기</button>' +
       '<button type="button" class="btn pri" id="saGo" data-fk="saGo" data-safego="' + esc(k) + '">이 운행 기록으로</button>';
