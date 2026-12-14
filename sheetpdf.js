@@ -2335,10 +2335,114 @@
     });
   }
 
+  // ─────────────────────────── 견적 사내 결재서 (2026-12-08, 세로 A4 1~2쪽) ───────────────────────────
+  /* 사내 보관용 — 고객 제출본 엑셀과는 별개(엑셀은 건드리지 않는다). 재료는 보는 사람의 quote-act get 답(보는 사람마다 가려진 것)뿐이다.
+       ① 결재란(오른쪽 위, box_set 칸) · 견적 머리 표(번호·고객·건명·종류·견적가·판·sha 앞 8자)
+       ② 검토 지적과 처리(확인 지적마다 고침 / 그대로 — 사유 · 참고는 개수만) · ③ 고객 질의 요약(최근 5개)
+     opts = { quote:{ no, customer, title, qtype, amount, ver, sha256 }, approval:{ boxes, boxLabels, docNo },
+              review:{ findings:[{ fid, level('확인'|'참고'), what, where }] } | null, marks:[{ fid, choice, reason }],
+              logs:[{ at, channel, summary }], signs:{ 서명 id: PNG data URL } }   deps 는 build 와 같다. */
+  function buildQuote(opts, deps) {
+    var lib = deps.PDFLib, c, q = opts.quote || {}, ap = opts.approval || {}, meta = { name: q.no || '', cycleName: '견적 결재', docNo: ap.docNo || '', mark: '' };
+    var boxes = {};
+    Object.keys(ap.boxes || {}).forEach(function (k) {
+      var v = ap.boxes[k]; boxes[k] = v ? Object.assign({}, v) : v;
+      if (v && !v.sign && v.signId && opts.signs && opts.signs[v.signId]) boxes[k].sign = opts.signs[v.signId];
+    });
+    return lib.PDFDocument.create().then(function (pdf) {
+      pdf.registerFontkit(deps.fontkit);
+      pdf.setTitle('견적 결재 ' + (q.no || '') + ' ' + (q.title || ''));
+      pdf.setAuthor('ATEC Driving');
+      pdf.setProducer('ATEC Driving sheetpdf');
+      return Promise.all([   // ★ subset:false — build() 와 같은 까닭(한글 합성 글리프)
+        pdf.embedFont(deps.fontRegular, { subset: false }),
+        pdf.embedFont(deps.fontBold, { subset: false })
+      ]).then(function (f) { c = new Ctx(pdf, lib, f[0], f[1], { meta: meta }); return pdf; });
+    }).then(function (pdf) {
+      c.signs = {};
+      var urls = [];
+      Object.keys(boxes).forEach(function (k) { var v = boxes[k]; if (v && v.sign && urls.indexOf(v.sign) < 0) urls.push(v.sign); });
+      return Promise.all(urls.map(function (u) {
+        var m = /^data:image\/png;base64,(.+)$/.exec(u);
+        if (!m) return null;
+        var bin = atob(m[1]), bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return pdf.embedPng(bytes).then(function (img) { c.signs[u] = img; }, function () { c.issue('image', '서명 그림을 넣지 못함'); });
+      })).then(function () { return pdf; });
+    }).then(function (pdf) {
+      c.geo(PW, PH, LIMIT);
+      c.newPage();
+      // 결재란(오른쪽 위) + 제목
+      var labels = ap.boxLabels || BOXES, top = c.y;
+      var g = { labW: 7 * MM, boxW: 17 * MM, hdH: 5.8 * MM, sgH: 13 * MM };
+      var bw = g.labW + labels.length * g.boxW;
+      var bottom = drawBoxes(c, MX + CW - bw, top, boxes, g, labels);
+      c.text('견 적 결 재 서', MX, top + 3 * MM, { size: 20, bold: true });
+      c.text('사내 보관용 · 고객 제출본이 아니에요', MX, top + 3 * MM + 20 * LH + 1 * MM, { size: 8.5, color: 0.3, maxW: CW - bw - 4 * MM });
+      c.y = bottom + 6 * MM;
+      var sec = function (t) { c.text(t, MX, c.y, { size: 11, bold: true }); c.y += 11 * LH + 1.5 * MM; };
+      var kv = function (pairs) {
+        var LW = 24 * MM, VW = CW / 2 - LW;
+        for (var i = 0; i < pairs.length; i += 2) {
+          var a = pairs[i], b = pairs[i + 1] || ['', ''];
+          c.row([{ w: LW, t: a[0], size: 9, align: 'center', fill: 0.95 }, { w: VW, t: a[1], size: 9.5, wrap: true, maxLines: 2, padX: 1.6 * MM },
+            { w: LW, t: b[0], size: 9, align: 'center', fill: b[0] ? 0.95 : null }, { w: VW, t: b[1], size: 9.5, wrap: true, maxLines: 2, padX: 1.6 * MM }], { minH: 7 * MM });
+        }
+      };
+      sec('1. 견적');
+      kv([['견적번호', q.no || ''], ['고객', q.customer || ''], ['건명', q.title || ''], ['종류', q.qtype || ''],
+        ['견적가', q.amount != null ? n0(q.amount) + '원' : ''], ['판', q.ver != null ? '판 ' + q.ver : ''], ['파일 식별(sha)', String(q.sha256 || '').slice(0, 8)], ['', '']]);
+      c.y += 5 * MM;
+      // 검토 지적과 처리 — 마스킹된 글은 받은 그대로 싣는다(풀지 않는다)
+      if (c.y + 30 * MM > LIMIT) c.newPage();
+      sec('2. 검토 지적과 처리');
+      var rv = opts.review, fs = rv && rv.findings ? rv.findings : [], mk = {};
+      (opts.marks || []).forEach(function (m) { if (m && m.fid != null) mk[m.fid] = m; });
+      var need = fs.filter(function (f) { return f.level === '확인'; }), info = fs.length - need.length;
+      if (!rv) {
+        c.text('검토 기록이 없어요.', MX, c.y, { size: 9.5 }); c.y += 9.5 * LH + 3 * MM;
+      } else {
+        c.text('확인 ' + n0(need.length) + '건 · 참고 ' + n0(info) + '건(참고는 개수만 적어요)', MX, c.y, { size: 9, color: 0.2 });
+        c.y += 9 * LH + 1.5 * MM;
+        if (need.length) {
+          var W = [34 * MM, CW - 34 * MM - 52 * MM, 52 * MM];
+          var th = function () {
+            c.row([{ w: W[0], t: '위치', size: 8.5, align: 'center', fill: 0.95 }, { w: W[1], t: '지적', size: 8.5, align: 'center', fill: 0.95 },
+              { w: W[2], t: '처리', size: 8.5, align: 'center', fill: 0.95 }], { minH: 6 * MM });
+          };
+          var brk = function () { c.newPage(); th(); };
+          th();
+          need.forEach(function (f) {
+            var m = mk[f.fid], how = m && m.choice === 'fixed' ? '고침' : m && m.choice === 'keep' ? '그대로 — ' + (m.reason || '') : '처리 안 함';
+            c.row([{ w: W[0], t: f.where || '', size: 8.5, wrap: true, maxLines: 3, padX: 1.4 * MM },
+              { w: W[1], t: f.what || '', size: 8.5, wrap: true, maxLines: 4, padX: 1.6 * MM },
+              { w: W[2], t: how, size: 8.5, wrap: true, maxLines: 4, padX: 1.6 * MM }], { onBreak: brk, minH: 6 * MM });
+          });
+        } else {
+          c.text('확인할 지적이 없어요.', MX, c.y, { size: 9.5 }); c.y += 9.5 * LH;
+        }
+        c.y += 5 * MM;
+      }
+      if (c.y + 30 * MM > LIMIT) c.newPage();
+      sec('3. 고객 질의 · 회신(최근 5개)');
+      var ls = (opts.logs || []).slice().sort(function (a, b) { return String(a.at) < String(b.at) ? 1 : String(a.at) > String(b.at) ? -1 : 0; }).slice(0, 5);
+      if (!ls.length) { c.text('남긴 기록이 없어요.', MX, c.y, { size: 9.5 }); c.y += 9.5 * LH; }
+      else {
+        var LWs = [24 * MM, 16 * MM, CW - 40 * MM], CH = { mail: '메일', call: '전화', meeting: '미팅' };
+        ls.forEach(function (l) {
+          c.row([{ w: LWs[0], t: String(l.at || '').slice(0, 10), size: 8.5, align: 'center' }, { w: LWs[1], t: CH[l.channel] || '', size: 8.5, align: 'center' },
+            { w: LWs[2], t: l.summary || '', size: 8.5, wrap: true, maxLines: 3, padX: 1.6 * MM }], { onBreak: function () { c.newPage(); }, minH: 6 * MM });
+        });
+      }
+      var n = finishPages(c, meta);
+      return pdf.save().then(function (bytes) { return { bytes: bytes, pages: n, issues: c.issues, stats: c.stats, totals: [{ all: Number(q.amount) || 0 }] }; });
+    });
+  }
+
   return {
     build: build, basePay: basePay, sheetTotals: sheetTotals, exifOrientation: exifOrientation,
     buildExpense: buildExpense, expenseGroups: expenseGroups, EXPENSE_CATS: X_CATS,
-    buildCard: buildCard, CARD_COLS_W: CCOLS_W,
+    buildCard: buildCard, buildQuote: buildQuote, CARD_COLS_W: CCOLS_W,
     // 근거 흐름(2026-10-23) — 시험·결재 화면(사진 수 세기)이 쓴다
     tollFlow: tollFlow, dayChecks: dayChecks, evTime: evTime, photoSections: photoSections, odoPicks: odoPicks, scanPlan: scanPlan,
     imagePaths: imagePaths, scanPaths: scanPaths, samePhotoFn: samePhotoFn, odoKmOf: odoKmOf, hipassName: hipassName, lateText: lateText, lateNote: lateNote,

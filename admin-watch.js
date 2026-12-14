@@ -68,7 +68,8 @@
       return row('waiting', '결재', '결재가 2일 넘게 멈춘 문서 ' + num(x.n) + '건',
         '가장 오래된 문서가 ' + d + '일째예요. 결재자에게는 평일 아침마다 안내가 가요.',
         ['warn', d + '일째'], '',
-        { text: '결재 중 문서 보기', href: drv + '#/' + (FINAL[x.kind] || FINAL.driving) + '/' + x.cycle });
+        // 견적(2026-12-07)은 기간이 없다 — 가장 오래된 문서가 견적이면 견적 목록(#/q_list)
+        { text: '결재 중 문서 보기', href: x.kind === 'quote' ? drv + '#/q_list' : drv + '#/' + (FINAL[x.kind] || FINAL.driving) + '/' + x.cycle });
     }
     if (x.k === 'morning') {
       var t = x.state === 'missing' ? '오늘 아침 자동 알림이 돌지 않았어요'

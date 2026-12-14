@@ -460,7 +460,8 @@
     // 2026-10-09 법인카드 — 기간 규칙이 둘이 되어 목록으로(개인경비 20~19일 'x' · 법인카드 1일~말일 'c'). 규칙마다 mode.
     // loadMode — load 마다 그 모듈의 갈래('x'·'c', 2026-11-02 조용히 새로 받기는 지금 갈래 모듈 것만 받는다)
     // loadAdmin — load 마다 그 모듈의 관리 화면(그 화면에서는 전 직원 줄까지 받는다 — 조용히 새로 받기의 범위 열쇠, 고침 1차 N3)
-    kinds: {}, periods: [], load: [], loadMode: [], loadAdmin: [], orgUsers: null };
+    // tails — 기간 없는 화면(견적 q_list · q_doc, 2026-12-07)의 주소 꼬리 { 화면: { get() → 꼬리 글, set(꼬리 글) } } — hashOf · readHash · applyHash
+    kinds: {}, periods: [], load: [], loadMode: [], loadAdmin: [], orgUsers: null, tails: {} };
   /** 그 화면의 기간 규칙(확장 모듈) — 없으면 null(운행일지 21~20일). */
   function periodOf(v) {
     for (var i = 0; i < EXT.periods.length; i++) if (EXT.periods[i].views.indexOf(v) >= 0) return EXT.periods[i];
@@ -933,8 +934,13 @@
 
   /* ── 주소(#)에 보던 화면·기간을 남긴다 — 새로고침·뒤로가기를 해도 제자리로 온다 ── */
   var HASH_LOCK = false;
+  /** 주소의 기간 조각 — 한 기간 「2026-11」 · 여러 기간 「2026-09~2026-11」. 기간 없는 화면(견적)의 주소에는 없지만 applyHash · hashchange 가 견줄 때 쓴다(2026-12-07). */
+  function cycPart() { return RANGE ? cycKey(RANGE.from) + '~' + cycKey(RANGE.to) : cycKey(CYC); }
   function hashOf() {
-    return '#/' + VIEW + '/' + (RANGE ? cycKey(RANGE.from) + '~' + cycKey(RANGE.to) : cycKey(CYC));
+    // 기간 없는 화면(견적 q_list · q_doc — 2026-12-07)은 모듈이 꼬리(문서 번호)를 준다: #/q_list · #/q_doc/3000001
+    var tl = EXT.tails[VIEW];
+    if (tl) { var t = ''; try { t = String(tl.get() || ''); } catch (e) { t = ''; } return '#/' + VIEW + (t ? '/' + t : ''); }
+    return '#/' + VIEW + '/' + cycPart();
   }
   function writeHash() {
     var h = hashOf();
@@ -947,6 +953,9 @@
    *  끝의 문서 꼬리 「/<driving|expense|card><번호>」(알림 3판 2026-12-02 — 알림 단추가 그 문서로, 서버 approval-act/kinds.ts docTail)는 doc 으로 —
    *  #/inbox/driving7 · #/inbox/2026-10/expense12 · #/close/2026-10/driving7. 꼬리는 주소에 남기지 않는다(hashOf 에 없음 · 읽은 뒤 바꿔 씀). */
   function readHash() {
+    // 기간 없는 화면의 꼬리(견적 #/q_doc/<번호> — 2026-12-07, 서버 approval-act kinds.ts quoteHash). 모듈이 꼬리를 받는 화면만(EXT.tails)
+    var qm = /^#\/([a-z_]+)\/([1-9]\d{0,14})$/.exec(location.hash || '');
+    if (qm && EXT.tails[qm[1]]) return { view: qm[1], a: null, b: null, doc: null, tail: qm[2] };
     var m = /^#\/([a-z_]+)(?:\/(\d{4}-\d{1,2}b?)(?:~(\d{4}-\d{1,2}b?))?)?(?:\/(driving|expense|card)([1-9]\d{0,14}))?$/.exec(location.hash || '');
     if (!m) return null;
     var a = m[2] ? parseCyc(m[2]) : null, b = m[3] ? parseCyc(m[3]) : null;
@@ -4245,6 +4254,70 @@
       el.setAttribute('title', '보는 범위: ' + t);
     });
   }
+  /* ── 견적 권한 낱말(2026-12-08 견적 Task 16b) — 사람 칸 권한 「⋯」 항목(2026-12-10 사람·설정 A 로 옮김 — 예전 권한 관리 표 줄 끝 ⋯ 은 지운 화면).
+     단가 관리(quote_price) = 권한 관리를 맡은 사람 누구나 · 다른 부서 숫자 보기(quote_cross) = 최고 관리자에게만 항목이 있다(서버 DB 도 최고 관리자만 받는다).
+     견적 게시판 보기(quote_board — 2026-12-09 추가 묶음 Task 10)도 최고 관리자에게만(quote_cross 와 같은 자리). 받는 명단 칸 이름은 board(진짜 quote_perm.ts).
+     누가 가졌는지는 driving-account quote_perms 로 한 번 받고(사람 칸을 그릴 때 — permInfo), 받으면 다시 그리지 않고 항목 글 · 켤 값만 바꾼다(qpermPaint — 메뉴는 닫혀 있어 화면이 안 움직인다).
+     받기 전 · 못 받음이면 항목이 꺼져 있다(지금 값을 모르고 주기 · 거두기를 고를 수 없다). 옛 서버(동작이 없어 400)면 항목을 숨긴다.
+     QPERM.who = 받은 관리자 · data = { quote_price: {아이디: true}, quote_cross: {…}, quote_board: {…} } · undefined = 아직 · null = 못 받음 · off = 옛 서버.
+     board 칸이 없는 옛 응답이면 게시판 명단은 빈 것으로 본다(항목은 「주기」 — 서버가 다시 본다). */
+  var QPERM = { who: '', data: undefined, busy: false, off: false };
+  var QP_KINDS = { quote_price: '단가 관리', quote_cross: '다른 부서 숫자 보기', quote_board: '견적 게시판 보기' };
+  function qpermLoad() {
+    var who = myName();
+    if (QPERM.who !== who) QPERM = { who: who, data: undefined, busy: false, off: false };
+    if (QPERM.busy) return;
+    QPERM.busy = true; QPERM.at = Date.now();
+    apiRetry('/functions/v1/driving-account', { method: 'POST', body: JSON.stringify({ action: 'quote_perms' }) })
+      .then(function (r) { return r.json().then(function (j) { return { st: r.status, j: j }; }, function () { return { st: r.status, j: null }; }); })
+      .then(function (x) { return x; }, function () { return { st: 0, j: null }; })
+      .then(function (x) {
+        if (QPERM.who !== who) return;                   // 그새 다른 관리자 — 버린다
+        QPERM.busy = false;
+        var j = x.j;
+        if (j && j.ok && Array.isArray(j.quote_price) && Array.isArray(j.quote_cross)) {
+          var d = { quote_price: {}, quote_cross: {}, quote_board: {} };
+          j.quote_price.forEach(function (u) { d.quote_price[String(u)] = true; });
+          j.quote_cross.forEach(function (u) { d.quote_cross[String(u)] = true; });
+          (Array.isArray(j.board) ? j.board : []).forEach(function (u) { d.quote_board[String(u)] = true; });   // 응답 칸 board → 낱말 quote_board
+          QPERM.data = d; QPERM.off = false;
+        } else if (x.st === 400) { QPERM.off = true; QPERM.data = null; }   // 옛 서버 — 알 수 없는 요청
+        else QPERM.data = null;
+        qpermPaint();
+      });
+  }
+  function qpermHas(k, u) { return !!(QPERM.data && QPERM.data[k] && QPERM.data[k][u]); }
+  function qpermReady() { return QPERM.who === myName() && !!QPERM.data; }
+  function qpermText(k, u) {
+    if (!qpermReady()) return QP_KINDS[k] + ' 권한' + (QPERM.data === null && QPERM.who === myName() ? ' (불러오지 못함)' : ' (확인 중)');
+    return QP_KINDS[k] + ' 권한 ' + (qpermHas(k, u) ? '거두기' : '주기');
+  }
+  /** 사람 칸 「⋯」 항목 — 단가 관리 · (최고 관리자만) 다른 부서 숫자 보기 · 견적 게시판 보기. 옛 서버면 없음. */
+  function qpermItems(u, master) {
+    if (QPERM.off && QPERM.who === myName()) return [];
+    return (master ? ['quote_price', 'quote_cross', 'quote_board'] : ['quote_price']).map(function (k) {
+      return ['data-qperm="' + esc(u) + '" data-qk="' + k + '" data-on="' + (qpermHas(k, u) ? '0' : '1') + '"' + (qpermReady() ? '' : ' disabled'), qpermText(k, u)];
+    });
+  }
+  /** 처음 · 못 받았으면 30초 뒤 다시(그리기마다 부르지 않게 — 예전 viewPerm 과 같은 판정) */
+  function qpermWant() {
+    if (QPERM.who !== myName() || (!QPERM.busy && (QPERM.data === undefined || (QPERM.data === null && !QPERM.off && Date.now() - (QPERM.at || 0) > 30000)))) qpermLoad();
+  }
+  /** 받은 뒤 그 자리 항목만 바꾼다(다시 그리지 않음 — 찾기 칸 한글 조합 · 칸 스크롤 그대로). 항목은 사람 칸 ⋯ 메뉴 안(details.kmenu .kpop) */
+  function qpermPaint() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-qperm]'), function (b) {
+      var u = b.getAttribute('data-qperm'), k = b.getAttribute('data-qk');
+      // 메뉴를 연 채 명단이 오면 「(확인 중)」이 빠지며 상자가 줄어 오른쪽 끝이 ⋯ 단추에서 떨어졌다(209 → 190) — 연 상자 폭을 그대로 잡아 둔다.
+      //   글을 바꾸기 전에 잰다. 다음에 열 때 kmenuPlace 가 놓는다(2026-12-10 검토 m1)
+      var pop = b.closest('details.kmenu[open] .kpop');
+      if (pop && !pop.style.minWidth) pop.style.minWidth = pop.offsetWidth + 'px';
+      if (QPERM.off) { b.hidden = true; return; }
+      var t = qpermText(k, u);
+      if (b.textContent !== t) b.textContent = t;
+      b.disabled = !qpermReady();
+      b.setAttribute('data-on', qpermHas(k, u) ? '0' : '1');
+    });
+  }
   /* ── 사람 칸 권한(2026-12-07 사람·설정 A Task 3) — 예전 권한 관리 화면(viewPerm, 지움)의 권한 칸 · 보는 범위 · 로그인 메일 둘째 줄 · ⋯ 여덟 가지를
      사람 칸(drv-org.js personPane)이 C.perm 으로 받는다. 항목 data-* 는 예전 그대로라 전역 누름 처리기(openPermConfirm · openDrvSet · openCarSet ·
      openMailAdmin)가 그대로 받는다. 권한 관리자가 아니면 null(서버도 403) — 사람 탭은 권한 관리자만 열린다. */
@@ -4263,6 +4336,8 @@
     if (!permFixed(u)) {
       it.push(['data-perm="' + esc(u) + '" data-on="' + (x.is_admin ? '0' : '1') + '"', x.is_admin ? '관리자 해제' : '관리자 지정']);
       if (ACCT.is_master) it.push(['data-permmgr="' + esc(u) + '" data-on="' + (M.indexOf(u) >= 0 ? '0' : '1') + '"', M.indexOf(u) >= 0 ? '권한 관리자 해제' : '권한 관리자 지정']);
+      // 견적 권한(2026-12-08 · 2026-12-10 사람 칸으로) — 단가 관리 · (최고 관리자만) 다른 부서 숫자 보기 · 견적 게시판 보기. 받기 전에는 꺼진 항목
+      qpermItems(u, !!ACCT.is_master).forEach(function (q) { it.push(q); });
       it.push(['data-pwreset="' + esc(u) + '"', '비밀번호 초기화', true]);
       // 메일 로그인(2026-12-03) — 해제(등록 메일 · 위험) · 아이디로만 표시(메일 없음) · 표시 끄기(표시된 줄). 법인차 · 조직도에서 빠진 줄은 없음
       if (mo && mailsReady()) {
@@ -4282,6 +4357,7 @@
     if (!ACCT.can_manage_admin || !u || !USERS[u]) return null;
     var role = permRole(u), mo = mailsOn() ? mailOf(u) : null;
     if (mo) loadMails();
+    qpermWant();                            // 견적 권한 명단(2026-12-10 — 예전 viewPerm 이 부르던 것)
     if (role !== 'usr') {
       var asig = admScopeSig(Object.keys(USERS).filter(function (k) { return USERS[k].is_admin || k === ACCT.master; }), ACCT.managers || []);
       if (!ADMSC.busy && (ADMSC.who !== myName() || ADMSC.sig !== asig)) admScopesLoad(asig);
@@ -4317,6 +4393,7 @@
   }
   function kmenuPlace(d) {
     var s = d.querySelector('summary'), p = d.querySelector('.kpop'); if (!s || !p) return;
+    p.style.minWidth = '';         // 견적 권한 명단을 받는 동안 잡아 둔 폭(qpermPaint)을 놓고 지금 글로 잰다
     var r = s.getBoundingClientRect(), W = document.documentElement.clientWidth, H = window.innerHeight;
     p.style.left = '0px'; p.style.top = '0px';
     var pw = p.offsetWidth, ph = p.offsetHeight;
@@ -4376,7 +4453,8 @@
   function openPermConfirm(kind, target, enabled) {
     var nm = nameOf(target);
     $('pTitle').textContent = kind === 'admin' ? (enabled ? '관리자 지정' : '관리자 해제')
-      : kind === 'mgr' ? (enabled ? '권한 관리자 지정' : '권한 관리자 해제') : '비밀번호 초기화';
+      : kind === 'mgr' ? (enabled ? '권한 관리자 지정' : '권한 관리자 해제')
+      : QP_KINDS[kind] ? QP_KINDS[kind] + ' 권한 ' + (enabled ? '주기' : '거두기') : '비밀번호 초기화';
     $('pSub').textContent = nm + ' (' + target + ')';
     var body = '<div class="form" style="border-top:0;margin-top:0">';   // 창 맨 위 빈 구분선 없음(2026-10-19, 내 계정과 같게)
     if (kind === 'pw') {
@@ -4389,6 +4467,15 @@
         (enabled ? '권한 관리자로 지정' : '권한 관리자에서 해제') + '</b>할까요?' +
         (enabled ? ' 운행일지 관리자도 함께 켜지고, 사람·설정의 사람 탭에서 다른 직원을 관리자로 지정·해제하고 비밀번호를 초기화할 수 있게 돼요.'
           : ' 운행일지 관리자 권한은 그대로 남아요.') + '</div>';
+    } else if (QP_KINDS[kind]) {
+      // 견적 권한(2026-12-08) — 단가 관리 · 다른 부서 숫자 보기 · 견적 게시판 보기(2026-12-09). 포털에 한 번도 로그인하지 않은 사람에게는 서버가 주지 않는다
+      body += '<div class="anote">' + esc(nm) + ' 님' + (enabled ? '에게' : '의') + ' <b>' + QP_KINDS[kind] + ' 권한을 ' + (enabled ? '줄까요' : '거둘까요') + '?</b> ' +
+        (kind === 'quote_price'
+          ? (enabled ? '견적 단가표의 값을 고칠 수 있게 돼요. 바꾼 값과 이유는 이력에 남아요.' : '단가표는 계속 볼 수 있지만 값은 고칠 수 없어요.')
+          : kind === 'quote_board'
+          ? (enabled ? '견적 게시판에서 다른 부서의 결재 끝난 견적도 보고 고객 제출본을 받을 수 있게 돼요.' : '견적 게시판에는 원래 볼 수 있는 견적만 보여요.')
+          : (enabled ? '다른 부서 견적의 금액과 견적번호도 가리지 않고 보게 돼요.' : '다른 부서 견적의 숫자는 다시 가려져요.')) +
+        '</div>';
     } else {
       body += '<div class="anote">' + esc(nm) + ' 님을 <b>' +
         (enabled ? '운행일지 관리자로 지정' : '관리자에서 해제') + '</b>할까요?' +
@@ -4404,18 +4491,21 @@
       '<div class="fhint">지금 로그인한 <b>' + esc(loginName()) + '</b> 계정의 비밀번호를 입력해 주세요.</div>' +
       '</div></div></div>';
     $('pBody').innerHTML = body;
+    // 단추 차례 [동작][취소](2026-10-20 모든 창 통일) — footOrder 가 나중에 옮겨 주기 전에 처음부터 그 차례로
     $('pFoot').innerHTML = '<span style="flex:1"></span>' +
-      '<button class="btn" data-close>취소</button>' +
       '<button class="btn pri" id="btnPermGo" data-kind="' + kind + '" data-target="' + esc(target) +
-      '" data-on="' + (enabled ? '1' : '0') + '">확인</button>';
+      '" data-on="' + (enabled ? '1' : '0') + '">확인</button>' +
+      '<button class="btn" data-close>취소</button>';
     $('panel').classList.add('open');
   }
 
   function runPerm(kind, target, enabled) {
     var mine = ($('rsMine') || {}).value || '';
     if (!mine) { toast('본인 비밀번호를 넣어 주세요.', true); return; }
-    var payload = { action: kind === 'admin' ? 'set_admin' : kind === 'mgr' ? 'set_manager' : 'reset_password', target: target, password: mine };
-    if (kind === 'admin' || kind === 'mgr') payload.enabled = enabled;
+    var qk = !!QP_KINDS[kind];               // 견적 권한(2026-12-08) — set_quote_perm { kind, target, enabled }
+    var payload = { action: kind === 'admin' ? 'set_admin' : kind === 'mgr' ? 'set_manager' : qk ? 'set_quote_perm' : 'reset_password', target: target, password: mine };
+    if (qk) { payload.kind = kind; payload.enabled = enabled; }
+    else if (kind === 'admin' || kind === 'mgr') payload.enabled = enabled;
     else {
       var np = ($('rsNew') || {}).value || '';
       if (np.length < 4) { toast('새 비밀번호는 4자 이상 입력해 주세요.', true); return; }
@@ -4435,6 +4525,7 @@
           if (enabled) { ml.push(target); if (USERS[target]) USERS[target].is_admin = true; }
           ACCT.managers = ml;
         }
+        if (qk && QPERM.data && QPERM.data[kind]) { if (enabled) QPERM.data[kind][target] = true; else delete QPERM.data[kind][target]; }
         closePanel(); render();
         toast(res.j.message || '처리했어요.');
       }).catch(function () {
@@ -4619,6 +4710,8 @@
      번호(id)는 표마다 따로 매기므로 겹칠 수 있다 — 결재 건을 찾을 때는 늘 종류와 함께 찾는다. */
   function kindOf(a) { return (a && a._kind) || ''; }
   function kindDef(k) { return (k && EXT.kinds[k]) || null; }
+  /** 기간이 없는 결재 종류의 문서인가(견적 — 모듈 noCycle, 2026-12-07). 결재함 「그 밖의 건」을 보는 기간으로 거르지 않는다. */
+  function noCycKind(a) { var kd = kindDef(kindOf(a)); return !!(kd && kd.noCycle); }
   function extAppr() {
     var out = [];
     Object.keys(EXT.kinds).forEach(function (k) { try { out = out.concat(EXT.kinds[k].rows() || []); } catch (e) { } });
@@ -4670,7 +4763,7 @@
     //   한 기간에 문서가 여럿인 종류(법인카드 추가 상신)는 이번 기간에 먼저 올린 다른 문서의 결재선이 「지난번」이다(sameMonthLine).
     var mon = cur ? null : sameMonthLine();
     if (mon && !ok(mon)) mon = null;
-    var past = cur || mon || (kd ? (latest(kd.rows() || []) || latest(APPR)) : latest(APPR));
+    var past = cur || mon || (kd ? (latest((kd.lineRows ? kd.lineRows() : kd.rows()) || []) || latest(APPR)) : latest(APPR));   // lineRows — 결재함에 안 섞는 오래된 줄도 결재선은 쓴다(견적, 2026-12-08)
     var st = past ? usableSteps(past.steps) : null;
     if (!st) return null;
     // 사업부별 결재란(2026-12): 창의 묶음(SUB_SET)으로 올린 문서만 · 맨 위 장 채우기 뒤 전결 뒤 칸을 자른다(대표이사 칸은 남김 — 단추 글과 불러오는 것이 같다)
@@ -5466,7 +5559,7 @@
   /** 조각 열쇠 — 결재함 카드 열쇠(akey)와 같은 꼴 「d:번호」·「expense:번호」·「card:번호」. */
   function cmtKeyOf(a) { return (kindOf(a) || 'd') + ':' + a.id; }
   function cmtParse(key) {
-    var m = /^(d|expense|card):(\d+)$/.exec(String(key || ''));
+    var m = /^(d|expense|card|quote):(\d+)$/.exec(String(key || ''));   // quote — 견적 의견(2026-12-07, 서버 approval_comments kind 'quote')
     return m ? { kind: m[1] === 'd' ? 'driving' : m[1], id: Number(m[2]) } : null;
   }
   function cmtRowsKey(key) { var p = cmtParse(key); return p && CM ? CM.rowsOf(CMT, p.kind, p.id) : []; }
@@ -6623,7 +6716,8 @@
   function openSubmit(kind) {
     SUB_KIND = kindDef(kind) ? kind : '';
     APPR_SWAP = false;
-    if (isMulti()) { toast('상신은 한 기간씩 해요. 기간을 하나 골라 주세요.', true); return; }
+    // 기간 없는 종류(견적 noCycle, 2026-12-07)는 여러 기간 보기여도 상신한다 — 그 화면엔 기간 단추가 없어 고를 수도 없다
+    if (isMulti() && !(SUB_KIND && kindDef(SUB_KIND).noCycle)) { toast('상신은 한 기간씩 해요. 기간을 하나 골라 주세요.', true); return; }
     var a = SUB_KIND ? kindDef(SUB_KIND).mine(CYCKEY()) : myAppr();
     if (a && (a.status === 'submitted' || a.status === 'approved')) {
       toast(a.status === 'approved' ? '이미 결재가 끝났어요.' : '이미 상신했어요.', true); return;
@@ -8033,7 +8127,10 @@
         keepDotsH(kd ? (kd.withdrawText || '이 기간의 경비를 다시 고칠 수 있게') : '이 기간의 운행·영수증을 다시 고칠 수 있게') + '</b> 돼요. ' +
         '고친 뒤 다시 상신하면 그때 자료로 결재가 진행돼요.</div>' + apprTrack(a);
     } else {
-      body = sumHtml + apprTrack(a) + (kd ? (kd.extra ? kd.extra(a) : '') : (EXT.apprExtra ? EXT.apprExtra(a) : '')) +
+      var dx = kd ? (kd.extra ? kd.extra(a) : '') : (EXT.apprExtra ? EXT.apprExtra(a) : '');
+      // 모듈이 상자 제목을 주면(견적 「결재 전에 볼 것」 — 2026-12-09 견적 추가 묶음 Task 9 고침 1) 결재선 아래 상자 위에 — 결재함 문서 칸(ibDocHtml)과 같은 제목 · 받는 중에도 같은 자리
+      if (kd && kd.briefHead && /^<div class="abrief/.test(dx)) dx = '<h3 class="apbh">' + esc(kd.briefHead) + '</h3>' + dx;
+      body = sumHtml + apprTrack(a) + dx +
         // 지금까지의 의견(담당 상신 의견 → 앞 결재자 승인 의견) — 「의견」 칸 바로 위(2026-10-21)
         //   2026-11-26 묶음 D: 의견 줄과 본인 줄의 수정 · 삭제만 — 적는 칸은 두지 않는다(이 창의 적는 칸은 아래 #apprWhy — 그 글이 승인 의견 · 반려 사유 줄이 된다)
         opinionsHtml(a, { write: false }) +
@@ -8255,6 +8352,8 @@
   function ibPer(a) {
     a = a || {};
     var k = kindOf(a), kd = kindDef(k), p = parseCyc(a.cycle);
+    // 기간 없는 종류(견적 2026-12-07)는 모듈이 칸 글을 준다 — { t: 짧은 이름, long, sub }
+    if (kd && typeof kd.perText === 'function') { var pt = kd.perText(a) || {}; return { t: String(pt.t || ''), long: String(pt.long || ''), sub: String(pt.sub || '') }; }
     var t = p && CYC && p.y === CYC.y ? keyShort(a.cycle) : keyName(a.cycle);
     var long = kd && typeof kd.cycLabel === 'function' ? kd.cycLabel(a) : keyName(a.cycle) + ' (' + keySpan('driving', a.cycle) + ')';
     var sub = '';
@@ -8280,7 +8379,7 @@
   function ibSwLines(SP) {
     if (IB_SW.mode !== SP.mode) IB_SW = { mode: SP.mode, keep: {} };
     SP.other.forEach(function (o) { IB_SW.keep[o.mode] = 1; });
-    return ['d', 'x', 'c'].filter(function (m) { return m !== SP.mode && IB_SW.keep[m] && MODE_NAME[m]; }).map(function (m) {
+    return ['d', 'x', 'c', 'q'].filter(function (m) { return m !== SP.mode && IB_SW.keep[m] && MODE_NAME[m]; }).map(function (m) {
       var o = SP.other.filter(function (x) { return x.mode === m; })[0] || { mode: m, turn: 0 }, oName = MODE_NAME[m];
       return '<button type="button" class="ibswitch' + (o.turn ? ' hot' : '') + '" data-inboxmode="' + m + '">' +
         ic(MODE_ICO[m], 15) + '<span>' + (o.turn
@@ -8323,8 +8422,8 @@
     o = o || {};
     var th = function (cls, t) { return '<th scope="col" class="' + cls + '">' + t + '</th>'; };
     var h = '<div class="ibl ' + (o.cls || '') + (o.box ? ' ' + o.box : '') + '"><table class="ibt">' + IB_COLS +
-      '<thead' + (o.head ? '' : ' class="ibsrh"') + '><tr>' + th('ibc-who', '상신자') + th('ibc-per', o.kind === 'card' ? '기간 · 카드' : '기간') +
-      th('ibc-amt n', '금액') + th('ibc-prog', '결재 진행') + th('ibc-st', '상태') + th('ibc-vf', '검증') + '</tr></thead>';
+      '<thead' + (o.head ? '' : ' class="ibsrh"') + '><tr>' + th('ibc-who', '상신자') + th('ibc-per', o.kind === 'card' ? '기간 · 카드' : o.kind === 'quote' ? '견적' : '기간') +
+      th('ibc-amt n', o.kind === 'quote' ? '견적가' : '금액') + th('ibc-prog', '결재 진행') + th('ibc-st', '상태') + th('ibc-vf', '검증') + '</tr></thead>';
     (groups || []).forEach(function (g) {
       var turn = g.key === 'turn' || g.key === 'ndturn';
       h += '<tbody' + (turn ? ' class="ibturn"' : '') + ' data-ibg="' + g.key + '"' + (g.busy ? ' aria-busy="true"' : '') + '>' +
@@ -8339,6 +8438,12 @@
   }
   /** 빈 줄 글(이미 esc 한 조각) — 첫 줄 · 둘째 줄. */
   function ibEmpty(t, d) { return '<span class="t">' + esc(t) + '</span>' + (d ? '<span class="d">' + esc(d) + '</span>' : ''); }
+  /** 결재함 금액 글 — 모듈이 금액을 주면(견적 amountOf — 견적가, 2026-12-07) 그 글, 아니면 요약의 청구 금액(예전 그대로). 없으면 「—」. */
+  function ibAmt(a) {
+    var kd = kindDef(kindOf(a)), sn = (a && a.snapshot) || {};
+    if (kd && typeof kd.amountOf === 'function') { var t = kd.amountOf(a); return t ? String(t) : '—'; }
+    return sn.cost == null ? '—' : won(sn.cost);
+  }
   /** 문서 줄 하나 — DOM 약속(inbox1201 plan)대로. 값은 모두 esc, 모듈 조각(검증 딱지 · 출력 딱지)은 HTML 글 그대로. */
   function ibRow(a, o) {
     o = o || {};
@@ -8363,7 +8468,7 @@
         '<span class="ib2"><span class="ibdept"' + (deptT ? ' title="' + esc(deptT) + '"' : '') + '>' + esc(dept) + '</span><span class="ibm">' + ibm + '</span>' +
         '<span class="ibcm">' + ops + '</span></span></td>' +
       '<td class="ibc-per" title="' + esc(P.long) + '"><span class="ib1 ibper"><span>' + esc(P.t) + '</span></span><span class="ib2 ibpers">' + esc(P.sub) + '</span></td>' +
-      '<td class="ibc-amt n"><b class="ib1 ibamt">' + (sn.cost == null ? '—' : esc(won(sn.cost))) + '</b><span class="ib2 ibcnt"' +
+      '<td class="ibc-amt n"><b class="ib1 ibamt">' + esc(ibAmt(a)) + '</b><span class="ib2 ibcnt"' +
         (!kind && sn.trips != null ? ' title="' + esc(snapTrips(sn)) + '"' : '') + '>' + esc(cnt) + '</span></td>' +
       '<td class="ibc-prog"><span class="ib1 ibsq" aria-hidden="true">' + sq + '</span><span class="sr">' + esc(ibSr(a, labels, me)) + '</span>' +
         '<span class="ib2 ibwho2">' + esc(ibTurnText(a, me)) + '</span></td>' +
@@ -8410,10 +8515,10 @@
     var old = INBOX_SEL ? $('ibDoc') : null;
     IB_HOLD = old && old.getAttribute('data-dkey') ? old : null;
     return head(title, '&nbsp;') +
-      '<div class="ibwrap' + (IB_HOLD ? ' has-doc' : '') + '" data-ibmode="' + esc(mode) + '" style="--ibper:' + (mode === 'c' ? 140 : 112) + 'px">' +
+      '<div class="ibwrap' + (IB_HOLD ? ' has-doc' : '') + '" data-ibmode="' + esc(mode) + '" style="--ibper:' + (mode === 'q' ? 156 : mode === 'c' ? 140 : 112) + 'px' + (mode === 'q' ? ';--ibamt:156px' : '') + '">' +
       (bar ? ibToolbar([], INBOX_F, { sk: true }) : '') +
       '<div class="ibl ibl-sk"><table class="ibt">' + IB_COLS + '<thead><tr><th scope="col" class="ibc-who">상신자</th><th scope="col" class="ibc-per">' +
-        (mode === 'c' ? '기간 · 카드' : '기간') + '</th><th scope="col" class="ibc-amt n">금액</th><th scope="col" class="ibc-prog">결재 진행</th>' +
+        (mode === 'c' ? '기간 · 카드' : mode === 'q' ? '견적' : '기간') + '</th><th scope="col" class="ibc-amt n">금액</th><th scope="col" class="ibc-prog">결재 진행</th>' +
         '<th scope="col" class="ibc-st">상태</th><th scope="col" class="ibc-vf">검증</th></tr></thead>' +
         '<tbody aria-busy="true">' + ibSkel(6) + '</tbody></table></div>' +
       (IB_HOLD ? '<section class="ibdoc" id="ibDoc" data-hold aria-label="고른 문서"></section>' : '') + '</div>';
@@ -8426,7 +8531,7 @@
     var st = INBOX_F, cyk = CYCKEY(), q = INBOX_Q.replace(/\s+/g, '');
     var dayOf = function (a) { var t = Date.parse(a.submitted_at || ''); return isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ''; };
     var base = others.filter(function (a) {
-      if (!INBOX_ALLCYC && a.cycle !== cyk && (kindOf(a) || 'd') + ':' + a.id !== INBOX_JUST) return false;
+      if (!INBOX_ALLCYC && !noCycKind(a) && a.cycle !== cyk && (kindOf(a) || 'd') + ':' + a.id !== INBOX_JUST) return false;   // 기간 없는 종류(견적)는 기간으로 거르지 않는다(2026-12-07)
       if (q && String(ownerLabel(a) || '').replace(/\s+/g, '').indexOf(q) < 0) return false;
       var d = dayOf(a);
       if (INBOX_D1 && (!d || d < INBOX_D1)) return false;
@@ -8449,7 +8554,7 @@
     [mine, SP.ndMine].forEach(function (l) { turnOrder(waitOut(l)).forEach(function (k) { if (INBOX_ORDER.indexOf(k) < 0) INBOX_ORDER.push(k); }); });
     var h = head(SP.split ? MODE_NAME[SP.mode] + ' 결재함' : '결재함', nTurn ? '내 차례 ' + nTurn + '건' : '내 차례인 건이 없어요');
     h += ibSwLines(SP);
-    var kindN = SP.mode === 'c' ? 'card' : SP.mode === 'x' ? 'expense' : '';
+    var kindN = SP.mode === 'c' ? 'card' : SP.mode === 'x' ? 'expense' : SP.mode === 'q' ? 'quote' : '';
     var akey = function (a) { return (kindOf(a) || 'd') + ':' + a.id; };
     var selK = INBOX_SEL && ibFind(INBOX_SEL) ? INBOX_SEL : '';          // 고른 문서(문서 칸) — 그 줄 .on
     // 내 차례 묶음 — 확인 필요 → 이상 없음(turnOrder 차례). 검증 요약을 받는 중이면(조용히 다시 그리는 중이 아니면) 문서 수만큼 뼈대 줄
@@ -8480,7 +8585,8 @@
     }
     if (!tg.length && !rg.length && !bar) return h;          // 결재선에 든 적 없고 문서도 없는 사람 — 머리 글만(지금처럼)
     var both = tg.length && rg.length;
-    h += '<div class="ibwrap' + (selK ? ' has-doc' : '') + '" data-ibmode="' + esc(SP.mode) + '" style="--ibper:' + (SP.mode === 'c' ? 140 : 112) + 'px">' +
+    // 견적 갈래(q, 2026-12-07) — 번호 · 견적가(억 단위)가 길어 기간 · 금액 칸을 넓힌다(--ibper · --ibamt)
+    h += '<div class="ibwrap' + (selK ? ' has-doc' : '') + '" data-ibmode="' + esc(SP.mode) + '" style="--ibper:' + (SP.mode === 'q' ? 156 : SP.mode === 'c' ? 140 : 112) + 'px' + (SP.mode === 'q' ? ';--ibamt:156px' : '') + '">' +
       (bar ? ibToolbar(base, st) : '') +
       (tg.length ? ibTable(tg, { cls: 'ibl-turn', box: both ? 'ibl-top' : '', head: true, kind: kindN }) : '') +
       (rg.length ? ibTable(rg, { cls: 'ibl-rest', box: both ? 'ibl-bot' : '', head: !tg.length, kind: kindN }) : '') +
@@ -8526,6 +8632,7 @@
     else if (!kind && v(sn.trips)) { cnt = ['운행', n0(sn.trips) + '건']; cntT = snapTrips(sn); }
     else if (kind === 'expense' && v(sn.n)) cnt = ['영수증', n0(sn.n) + '건'];
     else if (kind === 'card' && v(sn.n)) cnt = ['카드 내역', n0(sn.n) + '건'];
+    else if (kind === 'quote' && v(sn.ver)) cnt = ['판', '판 ' + n0(sn.ver)];      // 견적(2026-12-07) — 상신한 판
     var subT = a.submitted_at ? Date.parse(a.submitted_at) : NaN;
     var dd = function (k, val, t) { return '<div><dt>' + esc(k) + '</dt><dd' + (t ? ' title="' + esc(t) + '"' : '') + '>' + esc(val) + '</dd></div>'; };
     var lis = line.map(function (l) {
@@ -8535,7 +8642,7 @@
     var body = '<div class="ibdmeta">' + dnJoin([dept].concat(dnParts(P.long)).filter(Boolean).map(esc)) + '</div>' +
       // 상태 긴 글 — 반려 사유의 부른 이름은 파란 굵게(옛 카드 딱지 · 자세히와 같은 apprStatusHtml — 2026-12-01 의견 멘션 칩 · 그 밖에는 esc 글 그대로)
       '<div class="ibdst' + (st.cls ? ' ' + esc(st.cls) : '') + '">' + apprStatusHtml(a, st.t) + '</div>' +
-      '<dl class="ibdsum">' + dd('청구 금액', sn.cost == null ? '—' : won(sn.cost)) + dd(cnt[0], cnt[1], cntT) + dd('상신', isFinite(subT) ? md(subT) : '—') + '</dl>' +
+      '<dl class="ibdsum">' + dd(kd && kd.amountLabel ? kd.amountLabel : '청구 금액', ibAmt(a)) + dd(cnt[0], cnt[1], cntT) + dd('상신', isFinite(subT) ? md(subT) : '—') + '</dl>' +
       '<h3 class="ibsub">결재선</h3><ol class="ibline" aria-label="결재선">' + lis + '</ol>';
     var load = !!E.load;
     if (load) {
@@ -8551,7 +8658,8 @@
         (reopen ? '<button class="btn sm" data-appr="reopen" data-id="' + a.id + '"' + kattr + '>정정 열기</button>' : '') +
         (canWithdraw ? '<button class="btn sm" data-appr="withdraw" data-id="' + a.id + '"' + kattr + '>회수</button>' : '');
       body += '<div class="ibdchips">' + E.chip + E.prb + '</div>' + (acts ? '<div class="ibdacts">' + acts + '</div>' : '') +
-        (E.brief ? '<h3 class="ibsub">검증 결과</h3>' + E.brief : '') + opinionsHtml(a) + apvIfPdf(kind, a, ext, { ops: false });
+        // 상자 제목 — 모듈이 briefHead 를 주면 그 글(견적 「결재 전에 볼 것」, 2026-12-09 견적 추가 묶음 Task 9), 아니면 검증 결과
+        (E.brief ? '<h3 class="ibsub">' + esc(kd && kd.briefHead ? kd.briefHead : '검증 결과') + '</h3>' + E.brief : '') + opinionsHtml(a) + apvIfPdf(kind, a, ext, { ops: false });
     }
     var foot = '';
     if (canAct) {
@@ -8897,7 +9005,7 @@
       '.ibl.ibl-top{border-bottom:0;border-radius:var(--r) var(--r) 0 0;margin-bottom:0}',
       '.ibl.ibl-bot{border-radius:0 0 var(--r) var(--r)}',
       '.ibt{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:13px}',
-      '.ibt col.c-per{width:var(--ibper,112px)}.ibt col.c-amt{width:132px}.ibt col.c-prog{width:176px}.ibt col.c-st{width:152px}.ibt col.c-vf{width:155px}',
+      '.ibt col.c-per{width:var(--ibper,112px)}.ibt col.c-amt{width:var(--ibamt,132px)}.ibt col.c-prog{width:176px}.ibt col.c-st{width:152px}.ibt col.c-vf{width:155px}',
       // 머리 줄 40
       '.ibt thead tr th{position:static;z-index:auto;height:40px;box-sizing:border-box;padding:0 10px;border:0;border-bottom:1px solid var(--ink-200);background:var(--sunken);',
       'font-size:13px;line-height:18px;font-weight:600;color:var(--ink-600);letter-spacing:0;text-align:left;vertical-align:middle;white-space:nowrap}',
@@ -9515,7 +9623,7 @@
     var cyk = CYCKEY(), q = INBOX_Q.replace(/\s+/g, '');
     var dayOf = function (a) { var t = Date.parse(a.submitted_at || ''); return isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 10) : ''; };
     var base = others.filter(function (a) {
-      if (!INBOX_ALLCYC && a.cycle !== cyk && (kindOf(a) || 'd') + ':' + a.id !== INBOX_JUST) return false;
+      if (!INBOX_ALLCYC && !noCycKind(a) && a.cycle !== cyk && (kindOf(a) || 'd') + ':' + a.id !== INBOX_JUST) return false;   // 기간 없는 종류(견적)는 기간으로 거르지 않는다(2026-12-07)
       // 상신자 이름 — 법인차 문서는 「제출자 · 법인차」 글이라 두 이름 어느 쪽으로도 걸린다(2026-12-01)
       if (q && String(ownerLabel(a) || '').replace(/\s+/g, '').indexOf(q) < 0) return false;
       var d = dayOf(a);
@@ -9604,7 +9712,7 @@
   /* ── 결재함 갈래 나누기(2026-10-08 · 2026-10-09 세 갈래) ──
      'd' 운행일지 = 운행일지 결재 건(종류 없음) · 확장 종류는 그 모듈이 정한 갈래(개인경비 'x' · 법인카드 'c').
      확장 모듈이 없으면 나누지 않는다. 운전 안 하는 사람은 'd' 갈래가 없다(운행일지 건은 아래 따로 모은다). */
-  var MODE_NAME = { d: '운행일지', x: '개인경비', c: '법인카드' }, MODE_ICO = { d: 'car', x: 'won', c: 'card' };
+  var MODE_NAME = { d: '운행일지', x: '개인경비', c: '법인카드', q: '견적' }, MODE_ICO = { d: 'car', x: 'won', c: 'card', q: 'receipt' };   // 견적 q(2026-12-07)
   function modeOfAppr(a) { var kd = kindDef(kindOf(a)); return kd ? (kd.mode || 'x') : 'd'; }
   function inboxMode() { var m = navModeOf(VIEW); return noDriving() && m === 'd' ? 'x' : m; }
   function inMode(a, mode) { return modeOfAppr(a) === mode; }
@@ -14793,6 +14901,8 @@
   /** def: { sel: function () → 고른 것 { 결재번호: 1 }, busy: function () → 묶는 중인가, unit?: 줄 하나를 세는 말(기본 '명' — 한 사람 한 줄.
    *  법인카드는 한 사람이 문서 여럿이라 줄 = 문서 '건', 2026-11-03 추가 상신) } */
   function finReg(kind, def) { FINK[kind] = def; }
+  /** 묶어 받을 수 있는 종류인가 — 모듈이 pdf(id) 를 줬는가(운행일지 · 개인경비 · 법인카드). 견적은 없다(줄마다 제출본 엑셀, 2026-12-07) — 고르기 칸 · 받기 단추를 그리지 않는다 */
+  function finPick(kind) { var d = FINK[kind]; return !d || typeof d.pdf === 'function'; }
   /** 찾는 이름들 — 띄어 쓰거나 쉼표로 여러 명(그중 하나라도 이름에 들어 있으면 보인다). */
   function finWords(kind) { return String(FINQ[kind] || '').toLowerCase().split(/[\s,]+/).filter(Boolean); }
   function finHit(words, name) {
@@ -14816,13 +14926,19 @@
       ' data-fk="fing:' + esc(kind) + ':' + esc(g.k) + '" aria-label="' + esc(nm) + ' 모두 고르기"></label>';
   }
   /** 표 위 찾기 칸 */
+  /** 찾기 글 — 모듈이 finReg 의 find 로 바꿀 수 있다(견적은 번호 · 이름 · 건명, 2026-12-07). 없으면 지금 글 그대로 */
+  function finFind(kind) {
+    var f = (FINK[kind] || {}).find || {};
+    return { ph: f.ph || '이름으로 찾기', tip: f.tip || '이름 일부만 써도 돼요. 여러 명은 띄어 쓰고, Esc로 지워요.', aria: f.aria || '이름으로 찾기 — 여러 명은 띄어서',
+      hint: f.hint || '이름 일부만 써도 돼요. 여러 명은 띄어 쓰세요.', none: f.none || '찾는 이름이 없어요.' };
+  }
   function finBar(kind) {
-    var q = FINQ[kind] || '';
+    var q = FINQ[kind] || '', F = finFind(kind);
     return '<div class="finbar"><label class="field finq">' + ic('search', 15) +
-      '<input data-finq="' + esc(kind) + '" data-fk="finq:' + esc(kind) + '" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="이름으로 찾기"' +
-      ' value="' + esc(q) + '" title="이름 일부만 써도 돼요. 여러 명은 띄어 쓰고, Esc로 지워요." aria-label="이름으로 찾기 — 여러 명은 띄어서">' +
+      '<input data-finq="' + esc(kind) + '" data-fk="finq:' + esc(kind) + '" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="' + esc(F.ph) + '"' +
+      ' value="' + esc(q) + '" title="' + esc(F.tip) + '" aria-label="' + esc(F.aria) + '">' +
       '<button type="button" class="permx finqx" data-finqx="' + esc(kind) + '" aria-label="검색어 초기화"' + (q ? '' : ' hidden') + '>' + ic('close', 12) + '</button></label>' +
-      '<span class="finqn" data-finqn="' + esc(kind) + '" aria-live="polite"></span></div>';
+      '<span class="finqn" data-finqn="' + esc(kind) + '" data-hint="' + esc(F.hint) + '" aria-live="polite"></span></div>';
   }
   /** 찾는 이름이 없을 때 표 안 한 줄(finSync 가 보인다) */
   function finNone(cols) {
@@ -15025,7 +15141,8 @@
     var a = r.doc, D = a ? finDoc(a, kind) : null, ok = r.st === 'ok', p = xPath(r.x), pr = ok && a ? fbPr(kind, a) : null;
     var st0 = a && a.submitted_at ? Date.parse(a.submitted_at) : NaN, sub = isFinite(st0) ? ymd(st0) + ' ' + hm(st0) : '';   // 상태 둘째 줄 「MM.DD HH:MM 상신」의 전체 시각(title)
     if (a) { FBDOC[kind][a.id] = a; FBNAME[kind][a.id] = r.boxLabel || r.name; }
-    var box = r.sel ? '<label class="mselhit"><input type="checkbox"' + finBox(kind, r.id) + (r.box ? ' data-' + r.box + '="' + esc(r.id) + '"' : '') +
+    // 고르기 칸은 묶어 받을 것이 있는 종류만(모듈이 pdf 를 준 종류 — 견적은 줄마다 제출본 엑셀이라 없음, 2026-12-07)
+    var box = r.sel && finPick(kind) ? '<label class="mselhit"><input type="checkbox"' + finBox(kind, r.id) + (r.box ? ' data-' + r.box + '="' + esc(r.id) + '"' : '') +
       ' aria-label="' + esc((r.boxLabel || r.name) + ' 고르기') + '"></label>' : '';
     var menu = (r.menu || []).slice();
     if (a) menu.splice(menu.length && menu[menu.length - 1][2] ? menu.length - 1 : menu.length, 0, ['data-fbline="' + esc(kind + ':' + a.id) + '"', '결재선 보기']);
@@ -15034,7 +15151,7 @@
       if (hk) menu.splice(menu.length && menu[menu.length - 1][2] ? menu.length - 1 : menu.length, 0, ['data-prhist="' + hk[1] + '"' + (hw ? ' data-prwho="' + hw[1] + '"' : ''), '출력 기록']);
     }
     return '<div class="tgr tr' + (ok ? '' : ' mut') + '"' + (r.sel ? ' data-frow="' + esc(r.id) + '"' : ' data-fnr="' + esc(r.id) + '"') + (a && r.st !== 'pre' ? ' data-fdoc="1"' : '') +
-      ' data-fgk="' + esc(p.div + '|' + p.team) + '" data-fname="' + esc(r.name) + '" data-famt="' + (ok ? Number(r.amt) || 0 : 0) + '">' +
+      ' data-fgk="' + esc(p.div + '|' + p.team) + '" data-fname="' + esc(r.find || r.name) + '" data-famt="' + (ok ? Number(r.amt) || 0 : 0) + '">' +
       '<span class="tck">' + box + '</span>' +
       '<div class="twho"><span class="l1"><b class="nm" title="' + esc(r.name) + '">' + esc(r.name) + '</b></span><span class="l2">' + (r.sub || '') + '</span></div>' +
       '<div class="tpg"' + (D && D.line ? ' title="' + esc(D.line) + '"' : '') + '>' +
@@ -15128,17 +15245,18 @@
     var nSel = okAll.filter(function (r) { return sel[r.id]; }).length, busy = !!FBJOB[kind] || !!(d.busy && d.busy());
     // 「모두 접기」는 모든 팀이 펼쳐졌을 때만 — 하나라도 접혀 있으면 「모두 펼치기」
     var allOpen = gs.every(function (g) { return open[g.k] || oneTeam; });
-    var h = '<div class="fb" data-fin="' + esc(kind) + '">' +
+    var pick = finPick(kind);      // 묶어 받을 것이 없는 종류(견적 — 줄마다 제출본)는 고르기 · 전체 선택 · PDF 받기 · 이 팀 PDF 를 그리지 않는다(2026-12-07)
+    var h = '<div class="fb' + (pick ? '' : ' nopick') + '" data-fin="' + esc(kind) + '">' +
       '<div class="fbtool">' + finBar(kind) +
-      '<div class="fbacts">' +
+      '<div class="fbacts">' + (pick ?
         '<label class="finall fball"><span class="mselhit"><input type="checkbox"' + (m.allId ? ' id="' + esc(m.allId) + '"' : '') + finAllAttr(kind) + (okAll.length ? '' : ' disabled') +
-          (nSel && nSel === okAll.length ? ' checked' : '') + '></span>전체 선택</label>' +
+          (nSel && nSel === okAll.length ? ' checked' : '') + '></span>전체 선택</label>' : '') +
         (IB_C && IB_C.prints ? IB_C.prints.onlyBtn(kind) : '') +
         '<button type="button" class="btn sm ghost" data-fball="' + esc(kind) + '" data-fk="fball:' + esc(kind) + '" aria-pressed="' + (allOpen ? 'true' : 'false') + '">' +
           '<span class="fbswap" data-t="모두 펼치기">' + (allOpen ? '모두 접기' : '모두 펼치기') + '</span></button>' +
-        '<span class="sp"></span>' + (m.csv || '') +
+        '<span class="sp"></span>' + (m.csv || '') + (pick ?
         '<button type="button" class="btn sm' + (nSel ? ' pri' : '') + '" data-finbtn="' + esc(kind) + '" data-fbdl="' + esc(kind) + '"' + (nSel && !busy ? '' : ' disabled') + '>' + ic('dl', 13) +
-          esc(nSel ? '고른 ' + n0(nSel) + U + ' PDF 받기' : 'PDF 받기') + '</button>' + fbStatHtml(kind) +
+          esc(nSel ? '고른 ' + n0(nSel) + U + ' PDF 받기' : 'PDF 받기') + '</button>' + fbStatHtml(kind) : '') +
       '</div></div>';
     if (!rows.length) h += m.empty || '';
     gs.forEach(function (g, gi) {
@@ -15153,18 +15271,19 @@
       var cnt = U === '건' ? n0(docs) + '건' : n0(g.list.length) + '명';
       h += '<section class="tc' + (isOpen ? ' open' : '') + '" data-gk="' + esc(g.k) + '">' +
         '<div class="tgr tch" data-fbtog="' + esc(g.k) + '">' +
-        '<span class="tck">' + (okRows.length ? finGrp(kind, g) : '') + '</span>' +
+        '<span class="tck">' + (okRows.length && pick ? finGrp(kind, g) : '') + '</span>' +
         '<div class="tnm"><b class="tn" title="' + esc(nm) + '">' + esc(nm) + '</b><span class="td">' + (g.p.team && g.p.div ? esc(g.p.div) + ' · ' : '') + '<span class="on">' + cnt + '</span></span></div>' +
         '<div class="tpg">' + fbBar(c) + '</div>' +
         '<div class="tsum"><b>' + esc(won(sum)) + '</b><small>완료 합계</small></div>' +
         '<div class="tpr">' + (prt && prt.n ? '출력 <b>' + n0(prt.p) + '</b> / ' + n0(prt.n) + '<small>' + (prt.known < prt.n ? '출력 기록 확인 중' : prt.n - prt.p ? '미출력 ' + n0(prt.n - prt.p) + U : '모두 출력함') + '</small>'
           : prt ? '<span class="dim">—</span><small>결재 완료 없음</small>' : '') + '</div>' +
-        '<div class="tbt"><button type="button" class="btn sm" data-fbteam="' + esc(kind) + '" data-gk="' + esc(g.k) + '"' + (okRows.length && !busy ? '' : ' disabled') +
-          ' aria-label="' + esc(nm + ' 결재 완료 문서 PDF 각각 받기') + '">' + ic('dl', 13) + '이 팀 PDF</button></div>' +
+        '<div class="tbt">' + (pick ? '<button type="button" class="btn sm" data-fbteam="' + esc(kind) + '" data-gk="' + esc(g.k) + '"' + (okRows.length && !busy ? '' : ' disabled') +
+          ' aria-label="' + esc(nm + ' 결재 완료 문서 PDF 각각 받기') + '">' + ic('dl', 13) + '이 팀 PDF</button>' : '') + '</div>' +
         '<span class="tcv"><button type="button" class="fbchev" data-fbchev data-fk="fbchev:' + esc(kind) + ':' + esc(g.k) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '" aria-controls="' + id + '" aria-label="' + esc(nm + ' 펼치기') + '">' + ic('down', 18) + '</button></span>' +
         '</div><div class="tbody" id="' + id + '">' + g.list.map(function (r) { return fbRow(kind, r); }).join('') + '</div></section>';
     });
-    h += '<div class="finnone" hidden><div class="blank" style="padding:22px 0"><div class="t">찾는 이름이 없어요.</div><div class="d">이름 일부만 써도 돼요. 여러 명은 띄어 쓰세요.</div></div></div>';
+    var FF = finFind(kind);
+    h += '<div class="finnone" hidden><div class="blank" style="padding:22px 0"><div class="t">' + esc(FF.none) + '</div><div class="d">' + esc(FF.hint) + '</div></div></div>';
     fbCss();
     return h + '</div>';
   }
@@ -15188,7 +15307,9 @@
     var a = (FBDOC[kind] || {})[id];
     if (!a) return;
     var line = ibLine(a, boxLabels(a, true), myName());
-    openPanel('결재선', ownerLabel(a) + ' · ' + keyName(a.cycle),
+    // 기간 없는 종류(견적 — 2026-12-07)는 모듈의 문서 이름(번호 · 건명) — keyName(undefined) 가 「undefined」를 내지 않게
+    var kd0 = kindDef(kind), per = kd0 && kd0.noCycle && kd0.docShort ? kd0.docShort(a) : keyName(a.cycle);
+    openPanel('결재선', ownerLabel(a) + (per ? ' · ' + per : ''),
       '<ol class="ibline fbline" aria-label="결재선">' + line.map(function (l) {
         return '<li class="' + l.st + '"><i class="sq ' + l.st + '" aria-hidden="true"></i><span class="ibbox">' + esc(l.box) + '</span>' +
           '<span class="ibnm" title="' + esc(l.name) + '">' + esc(l.name) + '</span><span class="ibnote">' + esc(l.note) + '</span></li>';
@@ -15293,7 +15414,7 @@
       '.fb [data-fbdl]{min-width:156px}',
       // 찾은 수 자리 — 비어 있어도 줄을 차지한다(폰에서 찾기 칸 아래 줄이 생겼다 없어지며 아래 단추들이 밀렸다). 비면 쓰는 법 한 줄
       '.fb .finqn,.fb .finqn:empty{display:block;min-height:20px}',
-      '.fb .finqn:empty::before{content:"이름 일부만 써도 돼요. 여러 명은 띄어 쓰세요.";color:var(--ink-400)}',
+      '.fb .finqn:empty::before{content:attr(data-hint);color:var(--ink-400)}',
       '.fb .fball{display:inline-flex;align-items:center;gap:0;margin:0;font-size:13px;line-height:20px;color:var(--ink-600);font-weight:500;cursor:pointer}',
       '.fb .fball .mselhit{margin:-4px 2px -4px -4px}',
       '.fb .fbswap{display:inline-grid}.fb .fbswap::after{content:attr(data-t);height:0;overflow:hidden;visibility:hidden}',   // 단추 폭 = 긴 글(「모두 펼치기」) — 글이 바뀌어도 옆 단추가 안 밀린다
@@ -15305,6 +15426,8 @@
       '.fb section.tc[hidden]{display:none}',
       '.fb .tgr{display:grid;grid-template-columns:44px minmax(0,1fr) 240px 120px 112px 132px 44px;align-items:center}',
       '.fb .tgr > *{min-width:0}',
+      // 고르기가 없는 종류(견적 — finPick 거짓)는 빈 고르기 칸 44px 를 16px 여백으로(2026-12-07 고침 1). 다른 종류는 그대로
+      '.fb.nopick .tgr{grid-template-columns:16px minmax(0,1fr) 240px 120px 112px 132px 44px}',
       '.fb .tgr > .tck{display:flex;align-items:center;justify-content:center;padding-left:4px}',
       '.fb .tch{min-height:68px;cursor:pointer}',
       '.fb .tch:hover{background:var(--sunken)}',
@@ -15369,6 +15492,7 @@
       // 1024~1279 — 칸을 좁히고 엑셀은 「⋯」 안으로(PDF · 관리자 반려는 줄에)
       '@media screen and (min-width:1024px) and (max-width:1279px){',
       '  .fb .tgr{grid-template-columns:44px minmax(0,1fr) 136px 108px 100px 100px 44px}',
+      '  .fb.nopick .tgr{grid-template-columns:16px minmax(0,1fr) 136px 108px 100px 100px 44px}',
       '  .fb .pbar,.fb .pcap{margin-right:12px}',
       '  .fb .tsum,.fb .tr .tamt{padding-right:12px}',
       '  .fb .tr .tact .fbxl{display:none}',
@@ -15420,6 +15544,12 @@
       '  .fb .tr .kmenu > summary{min-width:44px;min-height:44px}',
       '  .fb .tr .mselhit{min-width:44px;min-height:44px;margin:0}',
       '  .kpop .kitem.kph,.kpop .kitem.kmd{display:block}',
+      // 고르기 · 이 팀 PDF 가 없는 종류 — 머리는 [팀 · 합계 · 펼치기] 한 줄 + 막대 + 글(펼치기 단추만 따로 한 줄이 남지 않게) · 빈 고르기 칸은 12px
+      '  .fb.nopick .tch{grid-template-columns:12px minmax(0,1fr) auto 44px;grid-template-areas:"ck nm sum cv" "bar bar bar bar" "cap cap pr pr"}',
+      '  .fb.nopick .tch > .tbt{display:none}',
+      '  .fb.nopick .tch > .tcv{margin-top:0;align-self:start}',
+      '  .fb.nopick .tch > .tsum{padding-right:8px}',
+      '  .fb.nopick .tr{grid-template-columns:12px minmax(0,1fr) auto 44px}',
       '}'
     ].join('\n');
     document.head.appendChild(s);
@@ -18437,6 +18567,8 @@ window.EduGuard = {
     // 안 돌려주면 포커스가 <body> 로 떨어져 키보드로 쓰던 자리를 잃는다.
     // 창이 열린 사이 화면이 다시 그려져 연 단추가 문서에서 떨어졌으면 같은 id 의 새 단추로(2026-12-02 회원 탈퇴)
     var back = PANEL_FROM && (document.contains(PANEL_FROM) ? PANEL_FROM : (PANEL_FROM.id ? $(PANEL_FROM.id) : null));
+    // 같은 id 의 단추도 없어졌으면(견줄 견적 더하기 — 그 사이 결재 중이 돼 단추가 빠짐) 연 단추가 적어 둔 돌아갈 곳(data-pback)으로
+    if (!back && PANEL_FROM && PANEL_FROM.getAttribute) { var pb = PANEL_FROM.getAttribute('data-pback'); back = pb ? $(pb) : null; }
     if (back) { try { back.focus(); } catch (e) {} }
     PANEL_FROM = null;
     apprFlush();                   // 창이 열린 동안 결재 건이 바뀌었으면 이제 결재함을 다시 그린다(2026-11-02)
@@ -18692,27 +18824,32 @@ window.EduGuard = {
     return ME.uses_driving === false || !!(u && u.uses_driving === false);
   }
   // 운전 안 하는 사람이 들어갈 수 있는 화면 — 결재함 · 내 계정 · 개인경비(2026-10-07)
-  var NODRV_VIEWS = ['inbox', 'account', 'x_month', 'x_verify', 'c_month', 'c_verify'];   // 법인카드도 모든 직원(2026-10-09)
+  var NODRV_VIEWS = ['inbox', 'account', 'x_month', 'x_verify', 'c_month', 'c_verify',   // 법인카드도 모든 직원(2026-10-09)
+    'q_list', 'q_doc', 'q_new', 'q_price', 'q_fin', 'q_customer', 'q_board'];   // 견적도 모든 직원(2026-12-07 — 단가표 · 결재 끝난 견적도 · 2026-12-09 견적 게시판도)
   /** 운전 안 하는 사람의 첫 화면 — 결재할 것이 있으면 결재함, 아니면 개인경비. */
   function ndLanding() {
     if (inbox().length) return 'inbox';
     return VIEWS.x_month ? 'x_month' : 'inbox';
   }
   // 메뉴 갈래(2026-10-08): 'd' 운행일지 · 'x' 개인경비 · 'c' 법인카드(2026-10-09). 함께 쓰는 화면에서는 앞 갈래를 그대로 둔다.
-  var NAV_MODE = (function () { try { var v = sessionStorage.getItem('drv_navmode'); return v === 'x' || v === 'c' ? v : 'd'; } catch (e) { return 'd'; } })();
-  var SHARED_VIEWS = ['inbox', 'account', 'org', 'signup', 'cycset'];   // 직원 현황은 갈래마다 따로(xa_people · ca_people, 2026-10-08)
+  var NAV_MODE = (function () { try { var v = sessionStorage.getItem('drv_navmode'); return v === 'x' || v === 'c' || v === 'q' ? v : 'd'; } catch (e) { return 'd'; } })();
+  var SHARED_VIEWS = ['inbox', 'account', 'org', 'signup', 'cycset',   // 직원 현황은 갈래마다 따로(xa_people · ca_people, 2026-10-08)
+    'q_list', 'q_doc', 'q_new', 'q_price', 'q_fin', 'q_customer', 'q_board'];   // 견적(2026-12-07) — 기간이 없어 기간 규칙을 당기지 않는다(갈래는 navModeOf 가 'q' 로)
   //   옛 권한 관리 perm 은 지운 화면 — 읽는 곳은 모두 VIEW 나 OLD_VIEWS 로 바꾼 뒤의 이름과 견준다(2026-12-09 F8 마무리. NOCYC_VIEWS · 메뉴 data-alt 도)
   /** 갈래마다 머리 이름·아이콘·첫 화면·기간 이름표(2026-10-09). */
   var MODE_SYS = {
     d: { name: '운행일지', ico: '#i-car', home: 'close', homeLabel: '월 마감으로', cyc: '마감 기간' },
     x: { name: '개인경비 지출결의', ico: '#i-won', home: 'x_month', homeLabel: '개인경비 지출결의 첫 화면으로', cyc: '경비 기간' },
-    c: { name: '법인카드 지출결의', ico: '#i-card', home: 'c_month', homeLabel: '법인카드 지출결의 첫 화면으로', cyc: '카드 기간' }
+    c: { name: '법인카드 지출결의', ico: '#i-card', home: 'c_month', homeLabel: '법인카드 지출결의 첫 화면으로', cyc: '카드 기간' },
+    // 견적(2026-12-07 drv-quote.js) — 기간이 없다(기간 단추는 숨김 — NOCYC_VIEWS)
+    q: { name: '견적', ico: '#i-receipt', home: 'q_list', homeLabel: '견적 목록으로', cyc: '기간' }
   };
   /** 그 갈래의 모듈이 실려 있는가 — 첫 화면이 있어야 한다(drv-card.js 가 없으면 'c' 는 없다. 운행일지 'd' 는 늘 있다). */
   function modeOk(m) { return m === 'd' || !!(MODE_SYS[m] && VIEWS[MODE_SYS[m].home]); }
   function navModeOf(v) {
     if (/^xa?_/.test(v)) return 'x';
     if (/^ca?_/.test(v)) return 'c';                 // 법인카드(2026-10-09) — c_month·ca_close …('cars' 는 밑줄이 없어 걸리지 않는다)
+    if (/^q_/.test(v)) return 'q';                   // 견적(2026-12-07) — q_list · q_doc · q_new(함께 쓰는 화면 목록에도 있지만 갈래는 견적)
     // 함께 쓰는 화면은 앞 갈래 그대로 — 단 그 갈래 모듈이 없으면(세션에 남은 'c' 인데 drv-card.js 가 안 실림) 운행일지로.
     if (SHARED_VIEWS.indexOf(v) >= 0) return modeOk(NAV_MODE) ? NAV_MODE : 'd';
     return 'd';
@@ -18721,9 +18858,10 @@ window.EduGuard = {
     var m0 = navModeOf(VIEW);
     NAV_MODE = noDriving() && m0 === 'd' ? 'x' : m0;   // 운전 안 하는 사람은 운행일지 갈래가 없다
     try { sessionStorage.setItem('drv_navmode', NAV_MODE); } catch (e) { }
-    ['d', 'x', 'c'].forEach(function (m) { document.body.classList.toggle('mode-' + m, NAV_MODE === m); });
+    ['d', 'x', 'c', 'q'].forEach(function (m) { document.body.classList.toggle('mode-' + m, NAV_MODE === m); });
     // 법인카드 모듈(drv-card.js)이 없으면 그 메뉴는 숨긴다(누를 곳이 없는 메뉴를 남기지 않게).
     document.body.classList.toggle('no-c', !modeOk('c'));
+    document.body.classList.toggle('no-q', !modeOk('q'));     // 견적 모듈(drv-quote.js)이 없으면 그 메뉴도(2026-12-07)
     var M = MODE_SYS[NAV_MODE] || MODE_SYS.d;
     var nm = $('navSysName'), ni = $('navSysIco');
     if (nm) nm.textContent = M.name;
@@ -18747,7 +18885,7 @@ window.EduGuard = {
   }
   var ND_AUTO = false;           // 자료가 오기 전에 첫 화면을 정했다(다 받은 뒤 결재할 것이 있으면 결재함으로 한 번 옮긴다)
 
-  var NOCYC_VIEWS = ['account', 'org', 'signup', 'eduadm', 'edu', 'cycset', 'tollacc'];   // 통행료 정확도는 달력 달마다(마감 기간과 무관, 2026-11-12)
+  var NOCYC_VIEWS = ['account', 'org', 'signup', 'eduadm', 'edu', 'cycset', 'tollacc', 'q_list', 'q_doc', 'q_new', 'q_price', 'q_fin', 'q_customer', 'q_board'];   // 통행료 정확도는 달력 달마다(마감 기간과 무관, 2026-11-12) · 견적은 기간이 없다(2026-12-07)
   /** 포털(work.html 「시스템 선택」) 카드의 내 상태 한 줄에 쓸 것 — 이 화면이 이미 아는 것만 이 탭(sessionStorage)에 적어 둔다
       (2026-10-19 웹 사용성 1차). 이번 운행일지 기간의 내 단계·결재 상태, 종류별 「결재할 것」 수. 서버를 더 부르지 않는다. */
   function portalHint() {
@@ -18756,6 +18894,7 @@ window.EduGuard = {
       var cur = cycKey(defaultCycle()), old = {};   // 포털 카드 = 처음 보일 기간(마감 뒤 GRACE_DAYS 일은 방금 끝난 기간, work.html deadlines 와 같다)
       try { old = JSON.parse(sessionStorage.getItem('drv_portal_hint') || '{}') || {}; } catch (e) { old = {}; }
       if (old.u !== myName()) old = {};
+      // 견적은 세지 않는다 — 포털(work.html)은 d · x · c 만 읽고, 견적 입구(관제 포털 카드)는 이 값을 쓰지 않는다(2026-12-09 — 안 쓰던 q 칸을 뺌)
       var n = { d: 0, x: 0, c: 0 };
       inbox().forEach(function (a) {
         var k = kindOf(a), s = !k ? 'd' : k === 'expense' ? 'x' : k === 'card' ? 'c' : '';
@@ -18995,14 +19134,14 @@ window.EduGuard = {
     var v = mgrView(h.view);
     MGR_FB = v !== h.view && MGR_VIEWS.indexOf(h.view) >= 0 ? v : '';
     var want = h.a ? (h.b && cmpCycle(h.a, h.b) !== 0 ? cycKey(h.a) + '~' + cycKey(h.b) : cycKey(h.a)) : '';
-    if (h.a && want !== hashOf().split('/')[2]) {
-      var before = hashOf().split('/')[2];
+    if (h.a && want !== cycPart()) {
+      var before = cycPart();
       if (h.b) setPeriod({ range: { from: h.a, to: h.b } }, { silent: true });
       else setPeriod({ cyc: h.a }, { silent: true });
       // 앞날의 주기를 주소에 적어 와도 이번 주기까지만 간다.
       // (함께 쓰는 화면은 기간과 무관하다 — 당기지 않는다, 2026-10-08)
       if (!RANGE && SHARED_VIEWS.indexOf(v) < 0 && cmpCycle(CYC, curCyc(v)) > 0) setPeriod({ cyc: curCyc(v) }, { silent: true });
-      changed = hashOf().split('/')[2] !== before;
+      changed = cycPart() !== before;
     }
     var okView = VIEWS[v] && !(ADMIN_VIEWS.indexOf(v) >= 0 && !(ME && ME.is_admin));
     // ★ 주소에 기간 없이 개인경비 화면만 적혀 왔으면(포털 카드 driving.html#/x_month, 첫 진입) 개인경비의 이번 기간으로.
@@ -19012,6 +19151,8 @@ window.EduGuard = {
       setPeriod({ cyc: defCyc(v) }, { silent: true });
       changed = true;
     }
+    // 기간 없는 화면의 꼬리(견적 #/q_doc/<번호>, 2026-12-07) — 화면을 바꾸기 전에 모듈에 넘긴다(그 화면의 onGo · 그리기가 그 문서를 본다)
+    if (okView && EXT.tails[v]) { try { EXT.tails[v].set(h.tail || ''); } catch (e) { console.error('주소 꼬리(모듈) 오류', e); } }
     if (okView) {
       if (VIEW !== v) {
         if (v !== VIEW && !(TAB_OF[v] && TAB_OF[v] === TAB_OF[VIEW])) ORGF = { div: '', team: '', unit: '' };
@@ -19040,7 +19181,7 @@ window.EduGuard = {
     if (!h) return;
     // 뒤로 가기로 기간이 바뀌는 경우도 같은 보호를 한다(주소만 제자리로 돌려놓는다).
     var target = h.a ? (h.b ? cycKey(h.a) + '~' + cycKey(h.b) : cycKey(h.a)) : '';
-    if (target && target !== hashOf().split('/')[2] && unsavedFills()) {
+    if (target && target !== cycPart() && unsavedFills()) {
       writeHash();
       toast('저장하지 않은 통행료가 ' + n0(unsavedFills()) + '구간 있어요. 먼저 저장해 주세요.', true);
       return;
@@ -19459,6 +19600,11 @@ window.EduGuard = {
     if ((el = e.target.closest('#btnSignupGo'))) { decideSignup(el.dataset.u, el.dataset.ok === '1'); return; }
     if ((el = e.target.closest('[data-permmgr]'))) {
       openPermConfirm('mgr', el.dataset.permmgr, el.dataset.on === '1'); return;
+    }
+    // 견적 권한(2026-12-08 — 권한 관리 「⋯」 단가 관리 · 다른 부서 숫자 보기). 받기 전에는 항목이 꺼져 있다
+    if ((el = e.target.closest('[data-qperm]'))) {
+      if (!el.disabled && QP_KINDS[el.dataset.qk]) openPermConfirm(el.dataset.qk, el.dataset.qperm, el.dataset.on === '1');
+      return;
     }
     if ((el = e.target.closest('#btnPermGo'))) {
       runPerm(el.dataset.kind, el.dataset.target, el.dataset.on === '1'); return;
@@ -21356,6 +21502,8 @@ window.EduGuard = {
       // 대표이사 전자 결재(2026-12-01) — 승인 취소·반려 안내(recallHint(a, html) · 할 수 없으면 '') · 띠 단추 「결재함에서 승인」(ownTurnBtn(a) · 아니면 '') ·
       //   상신 전 결재 카드 안내(apprHintFor(kind) — 맨 위 장이면 사업부장 글). 모듈은 없으면(앞 판 본체) 지금 글
       recallHint: recallHint, ownTurnBtn: ownTurnBtn, apprHintFor: apprHintFor,
+      // 결재함으로 가서 그 문서를 연다(알림 단추 #/inbox/<종류><번호> 와 같은 길 docGo — 2026-12-08 견적 화면 「결재함에서 결재하기」). 결재함에 없으면 docGo 가 알린다.
+      openInboxDoc: function (kind, id) { var n = Number(id); if (!Number.isSafeInteger(n) || n <= 0) return; go('inbox'); docGo({ kind: kind || 'driving', id: n }); },
       // 관리자가 지정한 결재선(2026-10-14) — 조직도 화면(drv-org.js)이 같은 계산으로 보이고 고친다
       APPR_BOXES: APPR_BOXES, effLine: effLine, applyOverride: applyOverride, lineOverride: lineOverride,
       // 대표이사 전자 결재(2026-12-01) — 대표이사 칸 이름 · 상신 창 네 칸 · 조직도의 대표이사({ u, why }) · 맨 위 장 채우기(topFill(line, owner)) ·
@@ -21439,6 +21587,8 @@ window.EduGuard = {
       if (x.onGo) EXT.onGo.push(x.onGo);
       // 개인경비(2026-10-07): 결재 문서 종류 · 기간 규칙 · 같이 받을 자료 · 「보는 범위」를 얹을 관리 화면
       Object.keys(x.kinds || {}).forEach(function (k) { EXT.kinds[k] = x.kinds[k]; });
+      // 기간 없는 화면의 주소 꼬리(견적 q_list · q_doc, 2026-12-07) — hashOf · readHash · applyHash
+      Object.keys(x.tails || {}).forEach(function (k) { EXT.tails[k] = x.tails[k]; });
       if (x.period) EXT.periods.push(x.period);            // 기간 규칙은 모듈마다(개인경비 'x' · 법인카드 'c')
       if (x.load) { EXT.load.push(x.load); EXT.loadMode.push((x.period && x.period.mode) || ''); EXT.loadAdmin.push(x.admin || []); }
       // 「보는 범위」 사람 — 모듈마다 자기 관리 화면에서만 값을 낸다(아니면 null). 앞의 것이 null 이면 다음 것.
