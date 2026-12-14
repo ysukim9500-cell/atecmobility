@@ -187,6 +187,9 @@ html, body{ background:#FFFFFF !important; }
 .launch3 .text-\[16px\]{ font-size:17px !important; color:var(--ink) !important; font-weight:700 !important; }
 .launch3 p{ font-size:13.5px !important; color:var(--gray) !important; }
 .launch3 .mt-4{ color:var(--red) !important; }
+.launch3{ display:flex; flex-direction:column; }      /* 들어가기 줄을 칸 아래 끝에 — 한 줄 카드끼리 높이 맞춤 (display 에 !important 금지: 숨긴 카드의 display:none 을 덮음) */
+.launch3 > p{ margin-bottom:auto; }                   /* 남는 높이는 설명 아래로 — 들어가기 위 간격(mt-4)은 그대로 */
+.launch3 > div:last-child{ align-self:flex-start; }   /* 들어가기 줄 폭은 글만큼(전과 같음) */
 #app-root footer.ci-foot{ background:var(--tint); padding:16px 24px !important; margin:32px -24px 0 !important; max-width:none !important; }
 @media (max-width:767px){
   #app-root header > div{ padding:10px 14px !important; min-height:0; flex-wrap:wrap !important; flex-direction:row !important; gap:0 !important; }
