@@ -180,7 +180,8 @@ html, body{ background:#FFFFFF !important; }
 #launcher-grid{ gap:0 !important; grid-template-columns:repeat(3,minmax(0,1fr)); }
 .launch3{ border:0 !important; border-right:1px solid var(--line) !important; border-bottom:1px solid var(--line) !important; border-radius:0 !important; box-shadow:none !important; background:#fff !important; padding:26px 32px 24px !important; transition:background .12s; }
 .launch3:hover{ background:var(--tint) !important; transform:none !important; box-shadow:none !important; }
-.launch3:nth-child(3n){ border-right:0 !important; }
+@supports selector(:nth-child(1 of a)){ .launch3:nth-child(3n of .launch3:not(.perm-off)){ border-right:0 !important; } }   /* 줄 끝(셋째) 칸 — 권한으로 숨긴 카드(perm-off)는 세지 않음 · 카드의 DOM 차례가 order 값 차례와 같다고 봄(카드를 더하면 order 도 DOM 차례대로) */
+@supports not selector(:nth-child(1 of a)){ .launch3:nth-child(3n){ border-right:0 !important; } }   /* 그 문법을 못 읽는 브라우저만 옛 규칙(숨긴 카드도 셈) */
 .launch3 .ico{ width:40px !important; height:40px !important; border-radius:0 !important; }
 .launch3 .ico svg{ width:22px; height:22px; }
 .launch3 .text-\[16px\]{ font-size:17px !important; color:var(--ink) !important; font-weight:700 !important; }
@@ -563,6 +564,18 @@ html.force-mobile .launch3{ border-right:0 !important; padding:18px 0 16px !impo
         <svg class="arrow" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
     </a>
+
+    <!-- 견적서 자동 생성 시스템 (권한 필요) -->
+    <a href="driving.html#/q_list" id="launch-quote" data-perm="quote" class="launch3" style="display:none;order:7">
+      <div class="ico mb-4" style="background:#111111;">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M15 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V7l-4-4z" stroke="white" stroke-width="1.8" stroke-linejoin="round"/><path d="M15 3v4h4" stroke="white" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 10h8v8H8zM8 14h8M12 10v8" stroke="white" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="text-[16px] font-extrabold" style="color:#5A666F">견적서 자동 생성 시스템</div>
+      <p class="text-[12.5px] mt-2 leading-relaxed" style="color:#5A6771">견적 엑셀을 올리면 클로드가 지난 견적과 견줘 검토하고, 결재가 끝나면 제출본을 내려받습니다.</p>
+      <div class="mt-4 inline-flex items-center gap-1.5 text-[13px] font-bold" style="color:var(--magenta)">들어가기
+        <svg class="arrow" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+    </a>
   </div>
 
   <!-- 관리자 콘솔은 별도 페이지(admin.html)로 분리되었습니다. 상단 '⚙ 관리자' 버튼으로 진입합니다. -->
@@ -847,6 +860,7 @@ const PERM_MODULES=[
   {key:'railkr',   label:'한국철도'},
   {key:'tongjeon', label:'통전망'},
   {key:'knr',    label:'국가철도공단'},
+  {key:'quote',    label:'견적'},
 ];
 const ALL_PERMS=PERM_MODULES.map(m=>m.key);
 /* 사용자의 유효 권한 (관리자=전체 / 레거시 사용자=기존엔 단말기·자재·센터가 항상 보였으므로 기본 부여) */
@@ -863,6 +877,7 @@ function applyPermVisibility(){
   document.querySelectorAll('[data-perm]').forEach(el=>{
     const p = el.getAttribute('data-perm');
     el.style.display = hasPerm(p) ? '' : 'none';
+    el.classList.toggle('perm-off', el.style.display === 'none');   // 숨긴 카드 표시 — 줄 끝 칸 선 규칙이 세지 않게
   });
   // 시스템 카드가 2개만 보이면 가운데 정렬, 3개 모두 보이면 3컬럼
   const grid = document.getElementById('launcher-grid');
