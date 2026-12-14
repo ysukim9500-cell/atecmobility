@@ -972,7 +972,9 @@
     'toll_cost,toll_status,toll_source,toll_revision,toll_hipass,parking_cost,is_manual,' +
     'overspeed_count,rapid_accel_count,rapid_decel_count,max_speed_kmh,' +
     // ★ 이 셋이 빠지면 점수가 실제보다 높게 나온다(앱 SafetyScore 와 갈린다).
-    'school_zone_overspeed_count,sustained_overspeed_count,harsh_corner_count';
+    'school_zone_overspeed_count,sustained_overspeed_count,harsh_corner_count,' +
+    // score_ver: 서버 채점 판(3 이상이면 서버 과속 수가 최종) — 과속 한 건씩 줄의 회색 규칙이 읽는다(앱 4.2.4)
+    'score_ver';
   /** 운행을 전 직원 것으로 받는가 — 관리자가 개인 화면에서 여러 주기를 보면 본인 것만 받는다. 전 직원 1년치는 수만 건이다. */
   function tripsAll() { return !(ME && ME.is_admin && isMulti() && !isAll()); }
   /** 조회 범위 r 의 운행 읽기 주소 — 적재(loadAll)와 조용히 새로 받기(navRefresh)가 같은 것을 받는다. */
@@ -2368,7 +2370,211 @@
 
   var SAFE_PN = null;            // 안전운전 오른쪽 칸이 읽는 것 — viewSafety 가 그릴 때마다 표에 든 운행 id(TRIP_PN 과 같은 꼴)
   var SAFE_OS_NOTE = '과속 기록은 앱을 업데이트한 뒤 운행부터 한 건씩 보여요.';   // 짝 계획(app-424)이 같은 글을 쓴다
-  var SAFE_OS_LIVE = false;      // 「과속 기록」 칸을 보일지 — 앱 4.2.4 가 나갈 때까지 꺼 둔다(2026-12-09 사용자 결정). 짝 계획(app-424) 웹 작업 6~8 이 true 로 바꾼다
+  var SAFE_OS_LIVE = true;       // 「과속 기록」 칸(안전 칸 · 기록 운행 칸)을 보일지 — main 은 앱 4.2.4 가 나갈 때까지 false(2026-12-09 사용자 결정). 앱 4.2.4 갈래(Task 7)에서 켬
+  /* osev-core:begin — 과속 한 건씩(앱 4.2.4, 2026-12-09) 순수 부분. web/test/overspeed-web.test.mjs 가 이 사이를 떼어 돌린다(바깥 이름을 쓰지 않는다) */
+  function osevCore() {
+    var GREY_EXCLUDED = '서버 확인에서 제외', GREY_MAYBE = '서버 확인에서 빠진 폰 기록일 수 있어요';
+    function isTarget(e) { return !!e && (e.kind === 'overspeed' || e.kind === 'section_overspeed'); }   // 서버 overspeed_count 에 드는 종류
+    /** 회색 규칙 — 폰 OverspeedReview.greyNote 와 같은 기준(저장하지 않고 볼 때 셈한다). '' | 'excluded' | 'maybe' */
+    function grey(scoreVer, serverOver, events) {
+      if (!(Number(scoreVer) >= 3)) return '';
+      var cnt = 0, es = Array.isArray(events) ? events : [];
+      for (var i = 0; i < es.length; i++) if (isTarget(es[i])) cnt++;
+      if (!cnt) return '';
+      var so = Number(serverOver); if (!(so > 0)) return 'excluded';
+      return so < cnt ? 'maybe' : '';
+    }
+    /** 출처 딱지 글 — 폰 OverspeedReview.limitLabel 과 같다. 모르는 값은 '제한' */
+    function srcLabel(src) {
+      if (src === 'camera') return '카메라 기준';
+      if (src === 'tollroad' || src === 'grid' || src === 'fixed' || src === 'fix') return '도로 제한속도';
+      return '제한';
+    }
+    function num(v) { return v == null || v === '' || !isFinite(Number(v)) ? null : Number(v); }
+    function hhmm(ms) {   // 한국 시간 · 시각이 없으면(null · 빈 값 · 글) 「—」(Number(null) = 0 이 1970 09:00 이 되지 않게)
+      var v = num(ms);
+      var d = new Date((v == null ? NaN : v) + 9 * 3600e3);
+      if (isNaN(d.getTime())) return '—';
+      return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+    }
+    /** 지속과속 초 — 폰 violationSecText 와 같은 글(60초부터 「N분 M초」). 정수 초는 폰처럼 버린다(안드 toInt · 아이폰 Int()) · −1(폰 값 없음)은 null */
+    function secText(mag) {
+      if (mag == null || mag < 0) return null;
+      var s = Math.floor(mag);
+      return s >= 60 ? Math.floor(s / 60) + '분 ' + (s % 60) + '초' : s + '초';
+    }
+    function objs(data) { return data && Array.isArray(data.events) ? data.events.filter(function (e) { return e && typeof e === 'object'; }) : []; }
+    /** 받은 기록 → 화면 줄(글자는 아직 거르지 않은 날것 — HTML 에 넣을 때 esc) */
+    function rowsOf(data, trip) {
+      var es = objs(data);
+      var g = grey(trip && trip.score_ver, trip && trip.overspeed_count, es);
+      return es.map(function (e) {
+        var sus = e.kind === 'sustained';
+        var sp = num(e.speed_kmh), lim = num(e.limit_kmh), sec = secText(num(e.magnitude)), src = sus ? '' : srcLabel(e.limit_src);
+        var main = sus ? (sec == null ? '지속과속' : '지속과속 ' + sec) : (sp == null ? '—' : sp + 'km/h');
+        var gr = !!g && isTarget(e);
+        // 지속과속은 폰(「제한 초과 상태로 N분 M초」 — TripDetailView · TripDetailScreen)처럼 제한 칸 · 출처 딱지를 두지 않는다(「제한 —」 + 딱지 「제한」이 겹쳐 보였다 · 4.2.4 최종 검토)
+        return { time: hhmm(e.at_ms), main: main, limit: sus ? '' : '제한 ' + (lim == null ? '—' : lim), chip: src,
+          chipCls: sus ? '' : src === '카메라 기준' ? 'cam' : src === '도로 제한속도' ? 'road' : 'plain',
+          grey: gr, note: gr ? (g === 'excluded' ? GREY_EXCLUDED : GREY_MAYBE) : '',
+          lat: num(e.lat), lng: num(e.lng), school: e.kind === 'school_overspeed' };
+      });
+    }
+    /** 칸 상태 — 'list' | 'old'(올린 적 없음) | 'none' | 'server'(서버만 잡음) */
+    function stateOf(data, trip) {
+      var t = trip || {}, cnt = (Number(t.overspeed_count) || 0) + (Number(t.school_zone_overspeed_count) || 0) + (Number(t.sustained_overspeed_count) || 0);
+      if (!data) return cnt > 0 ? 'old' : 'none';
+      if (!objs(data).length) return cnt > 0 ? 'server' : 'none';
+      return 'list';
+    }
+    /** 머리 한 줄(list 일 때) — 「과속 기록 N건」, 회색 줄이 있을 때만(grey 규칙 = 폰 greyNote: score_ver ≥ 3 · 서버 수 < 대상 수, null · 0 이하 포함)
+     *  「 · 서버 확인 M건」(폰 OverspeedReview.scoreNote 와 같음 — 서버 수가 더 많거나 같으면 안 붙인다). 기록이 없으면 '' */
+    function headOf(data, trip) {
+      var es = objs(data), t = trip || {};
+      if (!es.length) return '';
+      var so = Number(t.overspeed_count), srv = so > 0 ? Math.floor(so) : 0;
+      return '과속 기록 ' + es.length + '건' + (grey(t.score_ver, t.overspeed_count, es) ? ' · 서버 확인 ' + srv + '건' : '');
+    }
+    /** 지도 점 — 좌표가 있는 줄만(0,0 · 없음 · 있을 수 없는 좌표는 뺌) · 60개까지. title = 「시각 속도」(날것 — 노드 title 속성으로만 쓴다) */
+    function dotsOf(rows) {
+      var out = [];
+      (Array.isArray(rows) ? rows : []).some(function (r) {
+        var la = r && r.lat, ln = r && r.lng;
+        if (la == null || ln == null || (la === 0 && ln === 0) || Math.abs(la) > 90 || Math.abs(ln) > 180) return false;
+        out.push({ lat: la, lng: ln, grey: !!r.grey, title: r.time + ' ' + r.main });
+        return out.length >= 60;
+      });
+      return out;
+    }
+    /** list 칸 HTML — 머리 한 줄 + 줄 목록. 줄 = 시각(44 고정) · 속도 · 제한 · 딱지 묶음(어린이보호구역 + 출처) · 회색이면 아래 까닭. 화면 글은 모두 esc 를 지난다(기록이 없으면 '') */
+    function htmlOf(data, trip, esc) {
+      var rows = rowsOf(data, trip);
+      if (!rows.length) return '';
+      return '<p class="osh">' + esc(headOf(data, trip)) + '</p><div class="oslist">' + rows.map(function (r) {
+        // 제한 칸 · 딱지 묶음은 글이 있을 때만(지속과속 줄은 둘 다 없다 — 시각 · 속도 칸 자리는 다른 줄과 같다)
+        var chips = (r.school ? '<span class="osc osz">' + esc('어린이보호구역') + '</span>' : '') + (r.chip ? '<span class="osc ' + r.chipCls + '">' + esc(r.chip) + '</span>' : '');
+        return '<div class="osrow' + (r.grey ? ' grey' : '') + '"><span class="ost">' + esc(r.time) + '</span><b class="osm">' + esc(r.main) + '</b>' +
+          (r.limit ? '<span class="osl">' + esc(r.limit) + '</span>' : '') + (chips ? '<span class="oscs">' + chips + '</span>' : '') +
+          (r.grey ? '<span class="osn">' + esc(r.note) + '</span>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    return { grey: grey, srcLabel: srcLabel, rowsOf: rowsOf, stateOf: stateOf, headOf: headOf, dotsOf: dotsOf, htmlOf: htmlOf };
+  }
+  /* osev-core:end */
+  var OSEV = osevCore();
+  var OS_MSG = { load: '과속 기록을 불러오고 있어요', old: SAFE_OS_NOTE, none: '과속 기록이 없어요.', server: '서버 확인에서 잡힌 과속이에요. 폰 기록에는 없어요.', fail: '과속 기록을 못 불러왔어요' };
+  var OS_CACHE = {};             // 운행 id → { at, p } 받은 기록(실패는 두지 않는다)
+  var OS_GOT = {};               // 운행 id → { d } 마지막으로 받은 답(칸을 다시 그릴 때 깜빡임 없이 바로 그린다 — 60초가 지났으면 osFill 이 조용히 다시 받는다)
+  var OS_KEEP_MS = 60000;        // 60초가 지나면 다시 받는다(뒤늦게 올라온 기록 · 다시 올림)
+  /** 운행 한 건의 과속 기록 받기 — 읽기 RPC driving_overspeed_of. 올린 적 없거나 볼 수 없으면 null, 못 받으면 거절(다음에 다시). */
+  function osFetch(id) {
+    var k = String(id), c = OS_CACHE[k];
+    if (c && Date.now() - c.at < OS_KEEP_MS) return c.p;
+    var rec = { at: Date.now(), p: null };
+    rec.p = apiRetry('/rest/v1/rpc/driving_overspeed_of', { method: 'POST', body: JSON.stringify({ p_trip_id: Number(id) }) }).then(function (r) {
+      if (!r.ok) throw new Error('osev ' + r.status);
+      return r.json();
+    }).then(function (d) { d = d && typeof d === 'object' && !Array.isArray(d) ? d : null; OS_GOT[k] = { d: d }; return d; }, function (e) {
+      if (OS_CACHE[k] === rec) delete OS_CACHE[k];
+      throw e;
+    });
+    OS_CACHE[k] = rec;
+    return rec.p;
+  }
+  /** 지금 칸의 그 운행 과속 자리(없으면 null — 칸이 닫혔거나 다른 운행으로 옮김) */
+  function osSlot(id) {
+    var s = document.querySelector('#pnPane .osev[data-os-trip]');
+    return s && s.getAttribute('data-os-trip') === id ? s : null;
+  }
+  function osTrip(id) { return TRIPS.filter(function (x) { return String(x.id) === id; })[0] || null; }
+  /** 과속 자리에 그린다 — 상태(list · old · none · server)를 data-ost 에 · 같은 답이면 다시 그리지 않는다(줄 노드 그대로) */
+  function osDraw(s, id, d) {
+    var t = osTrip(id), st = OSEV.stateOf(d, t), j = JSON.stringify(d) + '|' + (t ? t.score_ver + ',' + t.overspeed_count + ',' + t.school_zone_overspeed_count + ',' + t.sustained_overspeed_count : '');
+    if (s.getAttribute('data-ost') === st && s.__osj === j) return;
+    s.__osj = j;
+    s.setAttribute('data-ost', st);
+    s.innerHTML = st === 'list' ? OSEV.htmlOf(d, t, esc) : '<p class="pnone">' + esc(OS_MSG[st] || '') + '</p>';
+    osDots(id);   // list 면 점을 찍고, 아니면(60초 뒤 다시 받은 답이 none · server 로 바뀜) 찍어 둔 옛 점을 뗀다
+  }
+  /** 칸을 그리거나 다시 끼운 뒤(pnPaint · pnAdopt — kmapFill 과 같은 자리) — 아직 손대지 않은 과속 자리(data-ost 없음)만 채운다.
+   *  받아 둔 답이 있으면 바로 그리고(깜빡임 없음 · 60초가 지났으면 조용히 다시 받아 달라졌을 때만 바꿈), 없으면 「불러오고 있어요」 →
+   *  답이 오면 그 사이 칸이 닫혔거나 다른 운행이면 버린다. 자리는 body 맨 끝이라 줄이 붙어도 위 칸은 움직이지 않는다. */
+  function osFill() {
+    var s = document.querySelector('#pnPane .osev[data-os-trip]');
+    if (!s || s.getAttribute('data-ost')) return;
+    osCss();
+    var id = s.getAttribute('data-os-trip') || '', g = OS_GOT[id];
+    if (g) osDraw(s, id, g.d);
+    else { s.setAttribute('data-ost', 'load'); s.innerHTML = '<p class="pnone">' + esc(OS_MSG.load) + '</p>'; }
+    osFetch(id).then(function (d) {
+      var s2 = osSlot(id);
+      if (s2) osDraw(s2, id, d);
+    }, function () {
+      var s2 = osSlot(id);
+      if (s2 && s2.getAttribute('data-ost') === 'load') { s2.setAttribute('data-ost', 'fail'); s2.innerHTML = '<p class="pnone">' + esc(OS_MSG.fail) + '</p>'; }
+    });
+  }
+  /** 지도 점 — 칸 지도(KMAP_CUR)와 「지도 크게 보기」 지도(KMAP_BIG)가 그 운행이고 붙어 있을 때 · 받은 기록이 list 일 때만. 지도 · 기록 어느 쪽이 먼저 와도
+   *  둘 다 온 뒤 한 번 찍는다(같은 답이면 다시 안 찍음 · 답이 바뀌면 옛 점을 떼고 다시). 작은 동그라미(지름 12 · 흰 테두리 2 · 브랜드 빨강, 회색 줄은 #6B7882) · 60개까지.
+   *  받은 답이 list 가 아니면(60초 뒤 다시 받은 답이 none · server 로 바뀜 · 아직 없음) 그 운행 지도에 찍어 둔 점을 떼고 비운다(4.2.4 최종 검토 — 옛 점이 남았다). */
+  function osDots(id) {
+    var g = OS_GOT[id], t = osTrip(id);
+    if (!window.kakao || !window.kakao.maps || !window.kakao.maps.CustomOverlay) return;   // 지도 장치가 없으면 찍은 점도 없다
+    var list = !!g && OSEV.stateOf(g.d, t) === 'list';
+    var key = list ? JSON.stringify(g.d) + '|' + (t ? t.score_ver + ',' + t.overspeed_count : '') : '', dots = null;
+    [KMAP_CUR, KMAP_BIG].forEach(function (C) {
+      if (!C || C.id !== id || !C.map) return;
+      if (!list) { osUndot(C); return; }
+      if (!C.box || !C.box.isConnected || C.osd === key) return;
+      try {
+        var K = window.kakao.maps;
+        osUndot(C);
+        dots = dots || OSEV.dotsOf(OSEV.rowsOf(g.d, t));
+        // 하나 만들 때마다 C.osv 에 넣는다 — 중간에 오류가 나도 이미 찍은 점을 다음에 뗄 수 있게(고아 점이 남지 않게, 4.2.4 최종 검토). 열쇠는 다 찍은 뒤에만
+        dots.forEach(function (p) {
+          var el = document.createElement('div');
+          el.className = 'osdot' + (p.grey ? ' grey' : '');
+          el.title = p.title;
+          C.osv.push(new K.CustomOverlay({ map: C.map, position: new K.LatLng(p.lat, p.lng), content: el, xAnchor: 0.5, yAnchor: 0.5, zIndex: 3 }));
+        });
+        C.osd = key;
+      } catch (e) { }
+    });
+  }
+  /** 지도 C 에 찍어 둔 과속 점을 모두 떼고 비운다(osv 빈 목록 · osd 열쇠 지움 — 다음에 같은 답이 와도 다시 찍는다) */
+  function osUndot(C) {
+    (C.osv || []).forEach(function (o) { try { o.setMap(null); } catch (e) { } });
+    C.osv = [];
+    C.osd = '';
+  }
+  /** 과속 기록 칸 모양 — <style id="osCss"> 를 한 번(PC 줄 = 시각 44 · 속도 · 제한 · 딱지 오른쪽 끝 · 600 이하 딱지 둘째 줄, 시안 SafetyM ②) */
+  function osCss() {
+    if ($('osCss')) return;
+    var s = document.createElement('style');
+    s.id = 'osCss';
+    s.textContent = [
+      '#pnPane .osev{min-height:21px}',   // 「불러오고 있어요」 한 줄 높이를 먼저 잡아 둔다
+      '#pnPane .osh{margin:0 0 8px;font-size:12px;line-height:18px;color:var(--ink-500);font-variant-numeric:tabular-nums}',   // 칸 제목(h3) 아래 작은 글 — 제목처럼 보이지 않게
+      '#pnPane .oslist{border:1px solid var(--ink-100);border-radius:var(--r-sm);overflow:hidden}',
+      '#pnPane .osrow{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:4px;padding:10px 12px;font-size:14px;line-height:20px;color:var(--ink-800)}',
+      '#pnPane .osrow + .osrow{border-top:1px solid var(--ink-100)}',
+      '#pnPane .ost{flex:none;width:44px;font-size:12px;line-height:18px;color:var(--ink-500);font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '#pnPane .osm{flex:none;font-weight:700;color:var(--ink-900);font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '#pnPane .osl{flex:none;font-size:12px;line-height:18px;color:var(--ink-500);font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '#pnPane .oscs{flex:none;display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:auto;max-width:100%}',
+      '#pnPane .osc{display:inline-flex;align-items:center;height:22px;box-sizing:border-box;padding:0 8px;border:1px solid var(--ink-200);border-radius:999px;background:var(--ink-50);font-size:12px;line-height:1;font-weight:700;color:var(--ink-700);white-space:nowrap}',
+      '#pnPane .osc.cam{border-color:#C9D6F2;background:#EEF3FC;color:#2F5BB7}',
+      '#pnPane .osc.plain{color:var(--ink-500);font-weight:500}',
+      '#pnPane .osc.osz{border-color:#F3C2D3;background:var(--red-50);color:var(--red-700)}',
+      '#pnPane .osrow.grey{background:var(--sunken);color:var(--ink-500)}',
+      '#pnPane .osrow.grey .osm{color:var(--ink-500);font-weight:500}',
+      '#pnPane .osn{flex:1 0 100%;box-sizing:border-box;padding-left:54px;font-size:12px;line-height:18px;color:var(--ink-500);word-break:keep-all}',
+      '@media (max-width:600px){#pnPane .oscs{flex:1 0 100%;box-sizing:border-box;margin-left:0;padding-left:54px}}',
+      '.osdot{width:12px;height:12px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:' + KMAP_RED + ';box-shadow:0 1px 3px rgba(15,23,42,.35)}',
+      '.osdot.grey{background:#6B7882}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
   var SAFE_HERO = '';            // 요약 카드가 마지막으로 나타난 때의 열쇠(화면 · 기간 · 카드 내용) — 같으면 fade 를 붙이지 않는다
   var SAFE_F = 'all';            // 안전운전 거름(2026-12-09) — 'all' · 'low'(90점 미만) · 'over'(과속 있음)
   function viewSafety() {
@@ -2516,7 +2722,8 @@
       (!SAFE_OS_LIVE ? '' : sec('os', '과속 기록', '<div class="osev" data-os-trip="' + esc(k) + '"><p class="pnone">' + (os > 0 ? esc(SAFE_OS_NOTE) : '과속이 없는 운행이에요.') + '</p></div>'));   // 맨 끝 — 뒤에 받은 줄이 붙어도 위 칸이 움직이지 않게
     var foot = '<button type="button" class="btn" id="saBig" data-fk="saBig" data-kmbig="' + esc(k) + '" disabled title="지도를 그린 뒤에 볼 수 있어요">지도 크게 보기</button>' +
       '<button type="button" class="btn pri" id="saGo" data-fk="saGo" data-safego="' + esc(k) + '">이 운행 기록으로</button>';
-    return { title: title, sub: sub, chip: chip, body: body, foot: foot, sig: strSig(title + '|' + sub + '|' + chip + body + foot) };
+    // sig 에 회색 규칙이 쓰는 값(score_ver · overspeed_count)도 — 서버 재채점이 score_ver 만 바꾸면 칸 글이 같아 옛 칸을 다시 끼우고(pnAdopt) 과속 줄 회색이 늦게 바뀌었다(4.2.4 최종 검토)
+    return { title: title, sub: sub, chip: chip, body: body, foot: foot, sig: strSig(title + '|' + sub + '|' + chip + body + foot + '|' + t.score_ver + ',' + t.overspeed_count) };
   }
   /** 「이 운행 기록으로」 — 운행일지 화면으로 가서 그 운행 창(openTrip). 화면 전체 칸(1279 이하)이면 칸을 닫고 간다 —
    *  pnClose 는 history.back() 을 걸어 두는데 곧바로 go() 가 주소를 바꾸면 그 되돌림이 새 주소를 되돌린다, 그래서 우리 칸 기록만 그 자리에서 지운다(pnBack 의 else 갈래와 같음). */
@@ -9012,6 +9219,7 @@
     pnFit();
     pnSync();
     kmapFill();          // 운행 칸 지도 자리(있으면) 채우기
+    osFill();            // 운행 칸 과속 기록 자리(있으면) 채우기
   }
   /** 줄을 열다 — how 'key'(Enter · Space)면 초점을 칸 제목으로(마우스면 줄에 그대로).
    *  화면 전체 칸(1279 이하)이면 방문 기록에 우리 칸을 넣고(pnPush) 초점은 늘 칸 제목으로.
@@ -9064,6 +9272,7 @@
     }
     pnFit();
     kmapFill();          // 운행 칸 지도 — 다시 끼운 칸은 채운 그대로 · 새로 그린 칸만 채운다
+    osFill();            // 과속 기록 — 다시 끼운 칸은 그린 줄 그대로(노드 그대로) · 새로 그린 칸만 채운다
   }
   /** 화면을 떠날 때(go · 주소 바뀜) — 1279 이하(칸이 화면 전체가 되는 폭)면 떠나는 화면의 고른 열쇠를 지운다.
    *  메뉴로 돌아왔을 때 화면 전체 칸이 다시 열려 방문 기록 칸이 또 쌓이지 않게. 1280 이상은 그대로 둔다(돌아오면 옆 칸이 다시 열림). */
@@ -12572,7 +12781,8 @@
   var KMAP_RED = '#D70051';   // 브랜드 빨강(driving-v2.html --red)
   var KMAP_MAX = 800;         // 선에 쓰는 점 상한(넘으면 고르게 솎음)
   var KMAP_P = null;          // SDK 싣기 약속(성공 · 실패 모두 기억)
-  var KMAP_CUR = null;        // 마지막에 만든 지도 { id, box, map, bounds }
+  var KMAP_CUR = null;        // 마지막에 만든 지도 { id, box, map, bounds, osd: 찍은 과속 점 열쇠, osv: 과속 점들 }
+  var KMAP_BIG = null;        // 「지도 크게 보기」 창의 지도 { id, box, map, osd, osv } — 과속 점(osDots)이 같은 점을 찍는다
   var KPATH = {};             // 운행 id → 경로 약속(Array<[lat, lng]>)
   /** path_points 글("lat,lng,…;lat,lng,…" — 3 · 5필드, 옛 2필드도) → [[lat, lng], …]. 서버 recalc-toll parsePathLoose 와 같은 규칙에
    *  0,0 · 있을 수 없는 좌표를 뺀다. 빈 글 · "null" → []. KMAP_MAX 점을 넘으면 처음 · 끝을 남기고 고르게 솎는다. */
@@ -12651,6 +12861,7 @@
     else if (!pts || !ok) kmapMsg(s, 'fail');
     else { try { kmapDraw(s, pts, id); } catch (e) { console.warn('지도 — 그리지 못함:', e && e.message); kmapMsg(s, 'fail'); } }
     kmapBtnSync();
+    osDots(id);          // 과속 기록이 먼저 와 있었으면 지금 점을 찍는다
   }
   /** 안전운전 칸 「지도 크게 보기」(#pnPane [data-kmbig]) — 지도 자리가 그려졌을 때(data-kst=map)만 눌림, 아니면 disabled + 안내 title.
    *  기록 A 운행 칸에는 그 단추가 없어 아무 일 없다. 지도 자리 상태가 바뀌는 곳(kmapDone · kmapFill)이 부른다. */
@@ -12699,6 +12910,8 @@
         new K.Marker({ map: map, position: path[path.length - 1], title: '도착' });
         map.setBounds(bd);
         b.setAttribute('data-kst', 'map');
+        KMAP_BIG = { id: k, box: inner, map: map };
+        osDots(k);       // 칸 지도와 같은 과속 점
         setTimeout(function () { try { map.relayout(); map.setBounds(bd); } catch (e) { } }, 350);   // 창이 펼쳐진 뒤 크기 다시 맞춤
       } catch (e) { console.warn('큰 지도 — 그리지 못함:', e && e.message); kmapMsg(b, 'fail'); }
     }, function () { var b = $('kmBig'); if (b && b.getAttribute('data-km-big') === k && !b.getAttribute('data-kst')) kmapMsg(b, 'fail'); });
@@ -12715,6 +12928,7 @@
       s.setAttribute('data-kst', 'map');
       try { C.map.relayout(); C.map.setBounds(C.bounds); } catch (e) { }
       kmapBtnSync();
+      osDots(id);        // 옮겨 끼운 지도 — 찍은 점은 그대로(같은 답이면 다시 안 찍음)
       return;
     }
     s.setAttribute('data-kst', 'load');
@@ -12787,6 +13001,11 @@
     }).join('');
     body += sec('rcpt', '영수증', ev.length ? '<div class="tprcs">' + tiles + (ev.length > 4 ? '<span class="tpmore">외 ' + n0(ev.length - 4) + '장</span>' : '') + '</div>'
       : '<p class="pnone">연결된 영수증이 없어요.</p>');
+    // 과속 기록(앱 4.2.4 — 안전 칸 safePane 과 같은 자리 · body 맨 끝) — 수기 운행은 자리를 두지 않는다. 안은 칸을 그린 뒤 osFill 이 채운다(sig 에는 자리만 — 뒤늦게 온 줄 때문에 칸을 새로 만들지 않게)
+    if (SAFE_OS_LIVE && !t.is_manual) {
+      var osn = Math.max(0, Number(t.overspeed_count) || 0) + Math.max(0, Number(t.school_zone_overspeed_count) || 0) + Math.max(0, Number(t.sustained_overspeed_count) || 0);
+      body += sec('os', '과속 기록', '<div class="osev" data-os-trip="' + esc(k) + '"><p class="pnone">' + (osn > 0 ? esc(SAFE_OS_NOTE) : '과속이 없는 운행이에요.') + '</p></div>');
+    }
     // 아래 줄 — 고치기(잠김 · 여러 기간이면 openTrip 과 같은 안내) · 이 사람 기록 전체
     var gate = tripEditGate(t), foot = '';
     if (gate.locked) foot += '<span class="tpnote">' + TRIP_LOCKED_MSG + '</span>';
@@ -12799,7 +13018,8 @@
     if (big) foot += '<button type="button" class="btn tpbig" id="tpBig" data-fk="tpBig" data-tpbig="' + esc(k) + '" title="' + bigT + '">' + ic('receipt', 15) + '원본 크게</button>';
     foot += '<button type="button" class="btn" id="tpWho" data-fk="tpWho" data-tpwho="' + esc(u) + '" title="' + esc(nm + ' 님 운행 기록만 보기') + '">' + ic('list', 15) + '이 사람 기록 전체</button>';
     if (big) foot += '<span class="pnmore">' + kmenu('더 보기', [['data-tpbig="' + esc(k) + '"', '원본 크게']]) + '</span>';
-    return { title: title, sub: sub, chip: chip, body: body, foot: foot, sig: strSig(title + '|' + sub + '|' + chip + body + foot) };
+    // sig 에 과속 줄 회색 규칙이 쓰는 값도(safePane 과 같은 까닭 — score_ver 만 바뀌면 칸 글이 같다)
+    return { title: title, sub: sub, chip: chip, body: body, foot: foot, sig: strSig(title + '|' + sub + '|' + chip + body + foot + '|' + t.score_ver + ',' + t.overspeed_count) };
   }
 
   /* ══════════════════ 기록 점검 ══════════════════ */
