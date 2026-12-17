@@ -568,8 +568,9 @@ html.force-mobile .launch3{ border-right:0 !important; padding:18px 0 16px !impo
       </div>
     </a>
 
-    <!-- 견적서 자동 생성 시스템 (권한 필요) -->
-    <a href="driving.html#/q_list" id="launch-quote" data-perm="quote" class="launch3" style="display:none;order:7">
+    <!-- 견적서 자동 생성 시스템 — 잠시 숨김(2026-12-17 · 아직 만드는 중). 관리자에게도 안 보임.
+         다시 보이게 하려면: data-hold 를 data-perm 으로 되돌리고 class 의 perm-off 를 빼고, 아래 PERM_MODULES 와 admin.html 의 quote 줄 주석을 푼다 -->
+    <a href="driving.html#/q_list" id="launch-quote" data-hold="quote" class="launch3 perm-off" style="display:none;order:7">
       <div class="ico mb-4" style="background:#111111;">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M15 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V7l-4-4z" stroke="white" stroke-width="1.8" stroke-linejoin="round"/><path d="M15 3v4h4" stroke="white" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 10h8v8H8zM8 14h8M12 10v8" stroke="white" stroke-width="1.8" stroke-linejoin="round"/></svg>
       </div>
@@ -863,7 +864,7 @@ const PERM_MODULES=[
   {key:'railkr',   label:'한국철도'},
   {key:'tongjeon', label:'통전망'},
   {key:'knr',    label:'국가철도공단'},
-  {key:'quote',    label:'견적'},
+  // {key:'quote',    label:'견적'},   // 잠시 숨김(2026-12-17) — 견적 카드와 같이 되살린다
 ];
 const ALL_PERMS=PERM_MODULES.map(m=>m.key);
 /* 사용자의 유효 권한 (관리자=전체 / 레거시 사용자=기존엔 단말기·자재·센터가 항상 보였으므로 기본 부여) */
