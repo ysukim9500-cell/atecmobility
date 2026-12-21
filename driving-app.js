@@ -5500,13 +5500,16 @@
     // 번호·이름을 한 덩어리(.astep)로 묶고, 다음 단계로 가는 선은 앞 덩어리 끝에 붙인다 —
     // 폰에서 줄이 바뀌어도 번호만 윗줄에 남거나 아랫줄이 선부터 시작하지 않게(2026-10-08)
     //   첫 칸(상신한 사람) — 법인차 문서는 「제출자 · 법인차」(ownerLabel, 2026-12-01)
-    var h = '<div class="aprog"><span class="astep"><span class="anode done">' + ic('check', 12) + '</span>' +
+    //   내 문서(mine — 2026-12-21 움직임 둘째 묶음): 결재 중이면 지금 차례 동그라미에서 고리 · 그 앞 선(flow)에 빛, 반려돼 내가 고쳐야 하면 반려 칸에서 고리.
+    //   고쳐서 다시 올린 뒤의 옛 반려 문서 · 결재자와 관리자가 보는 남의 문서는 mine 이 아니다(가만히)
+    var mine = a.username === myName() && (a.status === 'submitted' || (a.status === 'rejected' && apprCanFix(a)));
+    var h = '<div class="aprog' + (mine ? ' mine' : '') + '"><span class="astep"><span class="anode done">' + ic('check', 12) + '</span>' +
       '<span class="alabel">' + esc(ownerLabel(a)) + '</span>';
     a.steps.forEach(function (s) {
       var st = s.result === 'approved' ? 'done'
         : s.result === 'rejected' ? 'bad'
           : (a.status === 'submitted' && s.seq === a.cur_seq) ? 'now' : 'wait';
-      h += '<span class="aline ' + (st === 'done' ? 'done' : '') + '"></span></span>' +
+      h += '<span class="aline ' + (st === 'done' ? 'done' : st === 'now' && mine ? 'flow' : '') + '"></span></span>' +
         '<span class="astep"><span class="anode ' + st + '">' +
         (st === 'done' ? ic('check', 12) : st === 'bad' ? '!' : s.seq) + '</span>' +
         // 이름 + 직책(상신 창 결재란과 같은 값) · 흐린 글씨로 결재란 칸 이름(「… 칸」) — 칸 이름이 직책처럼 읽히지 않게(2026-10-16 5차)
@@ -8527,7 +8530,7 @@
     var cm = cmtOn(), ckey = (kind || 'd') + ':' + a.id, nOps = cm ? cmtRowsKey(ckey).length : apprOpinions(a).length, tip = '줄을 누르면 의견이 보여요';
     var ops = cm ? '<span class="apvopn" data-cmtn="' + esc(ckey) + '"' + (nOps ? '' : ' hidden') + ' title="' + tip + '">의견 ' + n0(nOps) + '</span>'
       : nOps ? '<span class="apvopn" title="' + tip + '">의견 ' + n0(nOps) + '</span>' : '';
-    var sq = ibBoxes(a, labels, me).map(function (b) { return '<i class="sq ' + b.st + '"></i>'; }).join('');
+    var sq = sqMarks(ibBoxes(a, labels, me));      // 지금 차례 칸은 움직인다 — 남의 차례 숨쉬기 · 내 차례(mine) 고리(2026-12-21 움직임 둘째 묶음)
     var vm = E.pieces.length ? '<span class="ibvm ' + E.lvl + '">' + E.pieces[0].html + (E.pieces.length > 1 ? ' 외 ' + n0(E.pieces.length - 1) : '') + '</span>' : '<span class="ibvm"></span>';
     var cnt = ibCnt(a, kind, kd && kd.sumLine ? kd.sumLine(a) : '');
     return '<tr class="ibrow' + (o.turn ? ' turn' : '') + (o.lead ? ' lead' : '') + (o.on ? ' on' : '') + '" data-akey="' + esc(akey) + '" data-kind="' + esc(kind) + '">' +
@@ -8538,7 +8541,7 @@
       '<td class="ibc-per" title="' + esc(P.long) + '"><span class="ib1 ibper"><span>' + esc(P.t) + '</span></span><span class="ib2 ibpers">' + esc(P.sub) + '</span></td>' +
       '<td class="ibc-amt n"><b class="ib1 ibamt">' + esc(ibAmt(a)) + '</b><span class="ib2 ibcnt"' +
         (!kind && sn.trips != null ? ' title="' + esc(snapTrips(sn)) + '"' : '') + '>' + esc(cnt) + '</span></td>' +
-      '<td class="ibc-prog"><span class="ib1 ibsq" aria-hidden="true">' + sq + '</span><span class="sr">' + esc(ibSr(a, labels, me)) + '</span>' +
+      '<td class="ibc-prog"><span class="ib1 ibsq" aria-hidden="true" data-pk="' + esc(akey) + '">' + sq + '</span><span class="sr">' + esc(ibSr(a, labels, me)) + '</span>' +
         '<span class="ib2 ibwho2">' + esc(ibTurnText(a, me)) + '</span></td>' +
       '<td class="ibc-st"><span class="ib1 st ibst' + (S.cls ? ' ' + S.cls : '') + '"><span>' + esc(S.t) + '</span></span>' +
         '<span class="ib2 ibst2">' + ibPrint(kind || 'driving', a, E) + '</span>' + vm + '</td>' +
@@ -8704,7 +8707,7 @@
     var subT = a.submitted_at ? Date.parse(a.submitted_at) : NaN;
     var dd = function (k, val, t) { return '<div><dt>' + esc(k) + '</dt><dd' + (t ? ' title="' + esc(t) + '"' : '') + '>' + esc(val) + '</dd></div>'; };
     var lis = line.map(function (l) {
-      return '<li class="' + l.st + (l.mine ? ' mine' : '') + '"><i class="sq ' + l.st + '" aria-hidden="true"></i><span class="ibbox">' + esc(l.box) + '</span>' +
+      return '<li class="' + l.st + (l.mine ? ' mine' : '') + '"><i class="sq ' + l.st + (l.st === 'now' && l.mine ? ' mine' : '') + '" aria-hidden="true"></i><span class="ibbox">' + esc(l.box) + '</span>' +
         '<span class="ibnm" title="' + esc(l.name) + '">' + esc(l.name) + '</span><span class="ibnote">' + esc(l.note) + '</span></li>';
     }).join('');
     // 기간 · 상태 한 덩이(.ibdtop — 1280 이상은 한 줄: 기간 왼쪽 · 상태 오른쪽 끝, 길면 상태가 다음 줄로. 1279 이하는 지금처럼 두 줄)
@@ -8712,7 +8715,7 @@
       // 상태 긴 글 — 반려 사유의 부른 이름은 파란 굵게(옛 카드 딱지 · 자세히와 같은 apprStatusHtml — 2026-12-01 의견 멘션 칩 · 그 밖에는 esc 글 그대로)
       '<div class="ibdst' + (st.cls ? ' ' + esc(st.cls) : '') + '">' + apprStatusHtml(a, st.t) + '</div></div>' +
       '<dl class="ibdsum">' + dd(kd && kd.amountLabel ? kd.amountLabel : '청구 금액', ibAmt(a)) + dd(cnt[0], cnt[1], cntT) + dd('상신', isFinite(subT) ? md(subT) : '—') + '</dl>' +
-      '<h3 class="ibsub">결재선</h3><ol class="ibline" aria-label="결재선">' + lis + '</ol>';
+      '<h3 class="ibsub">결재선</h3><ol class="ibline" aria-label="결재선" data-pk="' + esc(akey) + '">' + lis + '</ol>';
     var load = !!E.load, pin = cmtOn();
     if (load) {
       // 받는 동안 — 딱지 · 단추 · 판정 상자 · 의견 · 문서 보기 자리는 높이 고정 뼈대 한 덩이(받으면 한 번에 온다 — 위 조각 · 아래 줄은 안 움직인다)
@@ -8815,6 +8818,7 @@
       var f0 = old.querySelector('.ibdf'), f1 = hold ? null : nw.querySelector('.ibdf'), box = old.querySelector('.ibdbox');
       nw.parentNode.replaceChild(old, nw);
       old.removeAttribute('data-hold');
+      sqStrip(old);                              // 다시 끼운 요소의 한 번짜리 네모 움직임이 처음부터 다시 돌지 않게(2026-12-21 움직임 둘째 묶음 ③)
       if (!hold && (f0 || f1)) {
         var hid = !!f0 && f0.hidden, same = false;
         if (f0 && f1) { f0.hidden = false; same = f0.outerHTML === f1.outerHTML; f0.hidden = hid; }
@@ -9132,7 +9136,7 @@
       '.ibt .ibper > span{font-size:14px;line-height:16px}',
       '.ibt .ibamt{font-weight:700;color:var(--ink-900);font-variant-numeric:tabular-nums}',
       // 결재 진행 네모 — 10px · 사이 3px · 아래 끝이 첫 줄 기준선
-      '.ibt .ibsq{font-size:15px}',
+      '.ibt .ibsq{font-size:15px;overflow:visible}',      // 내 차례 고리 · 승인한 순간 커지는 칸이 첫 줄 띠(20px)에 잘리지 않게 — 네모는 칸(176px)을 넘지 않는다(2026-12-21). 그 움직임이 미칠 자리는 네모마다 묶는다(화면 틀의 「울타리」)
       '.ibt i.sq,#ibDoc i.sq{display:inline-block;width:10px;height:10px;margin-right:3px;box-sizing:border-box;border-radius:2px;vertical-align:baseline;background:var(--ink-100)}',
       '.ibt i.sq.ok,#ibDoc i.sq.ok{background:var(--ok)}.ibt i.sq.now,#ibDoc i.sq.now{background:var(--red)}.ibt i.sq.bad,#ibDoc i.sq.bad{background:var(--red-700,#9F1239)}.ibt i.sq.fix,#ibDoc i.sq.fix{background:var(--warn)}',
       '.ibt i.sq.wait,#ibDoc i.sq.wait{background:var(--surface);border:1.5px solid var(--ink-400)}',
@@ -9352,7 +9356,7 @@
       '.ibt tr.ibrow .ibamt{height:22px;line-height:22px;overflow:visible}',
       '.ibt tr.ibrow .ibcnt{display:none}',
       // 둘째 줄 왼쪽 — 네모(10px · 아래 끝이 기준선) + 차례 글(…)
-      '.ibt tr.ibrow > td.ibc-prog{grid-area:prog;display:flex;align-items:baseline;gap:6px}',
+      '.ibt tr.ibrow > td.ibc-prog{grid-area:prog;display:flex;align-items:baseline;gap:6px;overflow:visible}',      // 내 차례 고리가 칸(20px)에 잘리지 않게 — 차례 글(.ibwho2)은 제 자리에서 줄인다(2026-12-21)
       '.ibt tr.ibrow .ibsq{flex:none;height:20px;font-size:13px;line-height:20px;overflow:visible}',
       '.ibt tr.ibrow .ibwho2{flex:1 1 auto;min-width:0;height:20px;line-height:20px}',
       // 둘째 줄 오른쪽 — 검증 짧은 글(72px 자리 · 오른쪽 맞춤 · 받는 중이면 빈 자리) + 상태(맨 오른쪽)
@@ -10135,8 +10139,29 @@
   }
   function noteBase() { return NOTE.at != null ? NOTE.at : Date.now() - NOTE_BASE_DAYS * 864e5; }
   function noteUnread(e) { return e.ms > noteBase() && NOTE.ids.indexOf(e.k) < 0; }
+  // 새 알림이 온 순간 한 번 — 종이 흔들리고 숫자가 톡(2026-12-21 움직임 둘째 묶음 ⑥). 화면을 열 때 이미 있던 알림 · 늦게 받은 옛 알림 · 읽어서 줄 때 · 다시 그릴 때는
+  //   움직이지 않는다(bellNew). seen = 이 화면에서 한 번이라도 안 읽음으로 본 알림 — 지우지 않는다(읽음 표시가 서버 답과 잠깐 어긋나 되살아나도 다시 흔들지 않게).
+  //   t0 = 자료를 받은 뒤 종을 처음 그린 시각(그 전에 생긴 알림은 새 알림이 아니다)
+  //   ※ 한계 — t0 은 이 PC 의 시계, 알림이 생긴 때는 서버의 시계다. PC 시계가 서버보다 앞서 있으면 그 차이만큼(화면을 연 바로 뒤에 생긴 알림)은 종이 흔들리지 않는다
+  //     (숫자는 그대로 늘고 알림 창에도 보인다). 「받은 알림 중 가장 새 것」을 기준으로 삼으면 이 한계는 없어지지만, 다른 기간을 열 때 늦게 받는 옛 알림에
+  //     종이 잘못 흔들린다 — 잘못 흔들리는 쪽보다 조용한 쪽을 골랐다.
+  var BELL = { t0: 0, seen: null }, BELL_T = 0;
+  function bellFresh(unread) {
+    if (!LOADED) return 0;
+    var fresh = bellNew(BELL.seen, unread, BELL.t0);
+    if (!BELL.t0) BELL.t0 = Date.now();
+    BELL.seen = BELL.seen || {};
+    unread.forEach(function (e) { BELL.seen[e.k] = 1; });
+    return fresh;
+  }
+  function bellGo() {
+    var els = [[$('bellBtn'), 'bellgo'], [$('bellN'), 'nbpop'], [$('uBadge'), 'nbpop']];
+    els.forEach(function (p) { if (p[0]) { p[0].classList.remove(p[1]); void p[0].offsetWidth; p[0].classList.add(p[1]); } });
+    clearTimeout(BELL_T);
+    BELL_T = setTimeout(function () { els.forEach(function (p) { if (p[0]) p[0].classList.remove(p[1]); }); }, 1000);
+  }
   function paintBell() {
-    var n = noteEvents().filter(noteUnread).length;
+    var unread = noteEvents().filter(noteUnread), n = unread.length;
     var t = n > 99 ? '99+' : String(n);
     [['bellN', 'bellBtn'], ['uBadge', 'uBtn']].forEach(function (p) {
       var b = $(p[0]); if (b) { b.hidden = !n; b.textContent = t; }
@@ -10146,6 +10171,7 @@
     var ub = $('uBtn');
     if (ub) ub.setAttribute('aria-label', '내 정보' + (n ? ' · 읽지 않은 알림 ' + n + '건' : ''));
     if (ub) ub.title = '내 정보' + (n ? ' · 읽지 않은 알림 ' + n + '건' : '');      // 좁은 폰에서 이름 위 숫자의 뜻(2026-10-19)
+    if (bellFresh(unread) > 0 && !lessMotion()) bellGo();
     if (NOTE.open) paintNotePop();
   }
   /** 좁은 폰(≤460px)에서는 종을 따로 두지 않는다 — 머리줄이 넘친다. 이름 단추가 알림 창을 연다(창 안에 「내 계정」). */
@@ -10411,6 +10437,14 @@
       if (Date.now() - t0 < 5000) setTimeout(focusNext, 150);
     })();
   }
+  /** 반려 · 회수된 내 문서이고 아직 내가 고쳐서 다시 올릴 것인가 — 그 기간의 가장 최근 건일 때만(다시 올린 뒤의 옛 문서는 아니다).
+   *  한 기간에 문서가 여럿인 종류(법인카드 추가 상신)는 모듈 canFix(문서)가 정한다. 결재 카드의 「고쳐서 다시 상신」 · 진행 줄의 반려 칸 고리(apprTrack)가 같이 쓴다. */
+  function apprCanFix(a) {
+    var kd0 = kindDef(kindOf(a)), canFix = a.username === myName() && (a.status === 'rejected' || a.status === 'withdrawn');
+    if (canFix && kd0 && typeof kd0.canFix === 'function') canFix = !!kd0.canFix(a);
+    else if (canFix) { var latest0 = kd0 ? (kd0.mine ? kd0.mine(a.cycle) : null) : apprOf(myName(), a.cycle); canFix = !latest0 || latest0.id === a.id; }
+    return canFix;
+  }
   function apprCard(a, opt) {
     opt = opt && typeof opt === 'object' ? opt : {};          // .map(apprCard) 은 둘째 값으로 번호를 준다
     var st = apprStatusText(a);
@@ -10418,9 +10452,7 @@
     var canAct = inbox().indexOf(a) >= 0;
     // 반려·회수된 내 건이고 그 기간의 가장 최근 건이면 「고쳐서 다시 상신」(「올리기」는 업로드로 읽혀 바꿈 — 2026-10-15 2차)
     //   한 기간에 문서가 여럿인 종류(법인카드 추가 상신, 2026-11-03 PLAN K5)는 모듈 canFix(문서)가 정한다(내 반려·회수 문서마다 — SPEC §5-6). 갈고리가 없으면 예전 그대로.
-    var kd0 = kindDef(kindOf(a)), canFix = a.username === myName() && (a.status === 'rejected' || a.status === 'withdrawn');
-    if (canFix && kd0 && typeof kd0.canFix === 'function') canFix = !!kd0.canFix(a);
-    else if (canFix) { var latest0 = kd0 ? (kd0.mine ? kd0.mine(a.cycle) : null) : apprOf(myName(), a.cycle); canFix = !latest0 || latest0.id === a.id; }
+    var canFix = apprCanFix(a);
     var canWithdraw = a.username === myName() && a.status === 'submitted' &&
       !(a.steps || []).some(function (x) { return x.result; });
     // 결재 문서 종류(개인경비 등)가 붙어 있으면 한 결재함에서 어느 문서인지 딱지로 가른다.
@@ -15256,7 +15288,7 @@
     var me = myName(), labels = boxLabels(a, true);
     // 결재 중이면 「이름 직책 (칸 칸) 차례」(예전 「현재 결재자」 칸과 같은 글 — 나면 「(나)」)
     var cur = a.status === 'submitted' ? ibCur(a) : null, turn = cur ? stepText(cur) + (cur.approver === me ? ' (나)' : '') + ' 차례' : ibTurnText(a, me);
-    return { sq: ibBoxes(a, labels, me).map(function (b) { return '<i class="sq ' + b.st + '"></i>'; }).join(''), sr: ibSr(a, labels, me),
+    return { sq: sqMarks(ibBoxes(a, labels, me)), sr: ibSr(a, labels, me),
       turn: turn, cnt: ibCnt(a, kind === 'driving' ? '' : kind, ''),
       line: (a.steps || []).map(stepText).join(' → ') };
   }
@@ -15499,7 +15531,7 @@
     var kd0 = kindDef(kind), per = kd0 && kd0.noCycle && kd0.docShort ? kd0.docShort(a) : keyName(a.cycle);
     openPanel('결재선', ownerLabel(a) + (per ? ' · ' + per : ''),
       '<ol class="ibline fbline" aria-label="결재선">' + line.map(function (l) {
-        return '<li class="' + l.st + '"><i class="sq ' + l.st + '" aria-hidden="true"></i><span class="ibbox">' + esc(l.box) + '</span>' +
+        return '<li class="' + l.st + '"><i class="sq ' + l.st + (l.st === 'now' && l.mine ? ' mine' : '') + '" aria-hidden="true"></i><span class="ibbox">' + esc(l.box) + '</span>' +
           '<span class="ibnm" title="' + esc(l.name) + '">' + esc(l.name) + '</span><span class="ibnote">' + esc(l.note) + '</span></li>';
       }).join('') + '</ol>',
       '<span style="flex:1"></span><button class="btn" data-close>닫기</button>');
@@ -15660,7 +15692,8 @@
       '.fb i.sq.ok{background:var(--ok)}.fb i.sq.now{background:var(--red)}.fb i.sq.bad{background:var(--red-700,#9F1239)}.fb i.sq.fix{background:var(--warn)}',
       '.fb i.sq.wait{background:var(--surface);border:1.5px solid var(--ink-400)}.fb i.sq.hand{background:var(--surface);border:1.5px dashed var(--ink-400)}',
       '.fb i.sq.skip{background:repeating-linear-gradient(135deg,var(--ink-200) 0 1.5px,transparent 1.5px 4px);border:1px solid var(--ink-200)}',
-      '.fb .tr .fsq{font-size:15px}',
+      // 네모 줄은 자르지 않는다 — 내 차례 칸에서 퍼지는 고리(둘레 6px · 2026-12-21)가 20px 줄 띠에 위아래 1px 잘렸다. 네모만 있는 칸이라 넘칠 글이 없다
+      '.fb .tr .fsq{font-size:15px;overflow:visible}',
       '.fb .finnone[hidden]{display:none}',
       '.fb .finnone{border:1px solid var(--ink-200);border-radius:var(--r);background:var(--surface)}',
       // 「⋯」 안 단추 — 폭이 좁아 줄에서 뺀 단추만 그 폭에서 보인다(kph 1023 이하 · kmd 1279 이하)
@@ -21570,6 +21603,66 @@ window.EduGuard = {
   }
   function wrapEndsSoon() { if (!wrapEndsQ) wrapEndsQ = requestAnimationFrame(wrapEnds); }
 
+  /* 움직임 둘째 묶음의 판단 식(2026-12-21) — 화면을 건드리지 않는 순수 식만(단위 시험 test/motion-1221.test.mjs 가 이 사이를 떼어 돌린다). */
+  /* motion2:begin */
+  /** 결재 진행 네모 글 — 칸마다 <i class="sq 상태">. 지금 차례이면서 내 차례인 칸에만 mine(고리 — 남의 차례는 숨쉬기). */
+  function sqMarks(boxes) {
+    return (boxes || []).map(function (b) { return '<i class="sq ' + b.st + (b.st === 'now' && b.mine ? ' mine' : '') + '"></i>'; }).join('');
+  }
+  /** 승인한 순간 — 지난번 그린 상태(was)와 지금(now)을 칸마다 견준다. 지금 차례였다가 승인된 칸 'took' · 기다리다 차례가 된 칸 'came'
+   *  (보고 있던 줄에 차례가 온 순간 — 앞 칸이 승인했을 때, 회수했던 문서가 다시 올라와 첫 결재 칸이 지금이 됐을 때).
+   *  처음 그림 · 칸 수가 달라진 문서 · 반려 · 승인 취소 · 회수는 모두 빈 값(움직이지 않는다).
+   *  ★ 칸 수는 옛 결재선 꼴(담당 + 결재선 차례)에서만 달라진다. 결재란 칸마다 그리는 문서(ibBoxes 의 ibPerBox — 지금의 기본)는 칸 수가 늘 같아서
+   *    결재선을 바꿔 다시 올려도 칸마다 견준다: 기다리던 칸이 차례가 되면 'came'(차례가 온 순간이니 맞는 움직임), 빗금이던 칸이 차례가 되면 빈 값(빨강으로 바로 그린다). */
+  function stepDiff(was, now) {
+    var same = !!was && !!now && was.length === now.length;
+    return (now || []).map(function (s, i) {
+      if (!same) return '';
+      return was[i] === 'now' && s === 'ok' ? 'took' : was[i] === 'wait' && s === 'now' ? 'came' : '';
+    });
+  }
+  /** 한 번짜리 표시를 뗄 때 — 승인된 칸만 있으면 놓은 때(at)부터 ms 뒤. 차례가 온 칸('came')이 있으면 빨강이 다 드러난 뒤(lead) 맞는 첫 박자의 처음
+   *  (beat 의 배수가 되는 때)에 뗀다 — 그 칸의 숨쉬기 · 고리는 표시가 붙은 동안 쉬다가 그때부터 처음(또렷한 빨강 · 네모에서 막 퍼지는 고리)부터 돈다.
+   *  시각은 화면 시계(performance.now) — 박자가 도는 문서 시계와 같은 0 에서 센다. */
+  function sqEnd(d, at, ms, lead, beat) {
+    if ((d || []).indexOf('came') < 0 || !(beat > 0)) return at + ms;
+    return Math.ceil((at + lead) / beat) * beat;
+  }
+  /** 뗄 때를 놓쳤을 때 — 화면이 바빠 뗄 때(end)를 slack 넘게 지나쳤으면 지금(t) 다음에 오는 박자의 처음으로 미룬 값을, 아니면 end 그대로.
+   *  박자 중간에 떼면 숨쉬기는 흐린 채로 · 고리는 중간 크기로 불쑥 시작한다. end 는 박자의 처음이므로 박자의 배수만큼 미루면 또 박자의 처음이다. */
+  function sqPut(end, t, slack, beat) {
+    if (!(t - end > slack) || !(beat > 0)) return end;
+    return end + Math.ceil((t - end) / beat) * beat;
+  }
+  /** 방금 칠한 줄이 다시 그려졌을 때의 칠 — 처음 칠한 때(at)부터 흐른 만큼 앞당겨(-ms) 이어 칠한다(처음부터 다시 돌지 않게).
+   *  처음 칠하는 줄(at 없음) · 시계가 뒤로 간 때는 0(처음부터), 칠 길이(dur)가 다 지났으면 null(칠하지 않는다 — 「한 번」). */
+  function justLag(at, now, dur) {
+    if (!at || now <= at) return 0;
+    return now - at >= dur ? null : at - now;
+  }
+  /** 지난번에 본 네모 상태(rec = { s 상태 목록, gone 화면에서 사라진 때 · 계속 있었으면 0 })와 견줘도 되는가 —
+   *  계속 화면에 있었거나, 사라진 지 away(ms) 안에 돌아온 문서만. 오래 안 보이다 돌아온 문서(승인한 문서를 나중에 다시 엶 · 다른 갈래 탭 ·
+   *  거르기 · 찾기에 다녀옴)는 그 사이 바뀌었어도 「처음 그림」이다 — 뒤늦게 움직이지 않는다. */
+  function sqKnown(rec, t, away) { return !!rec && (!rec.gone || t - rec.gone <= away); }
+  /** 네모 상태 기억 고쳐 쓰기 — 지금 화면에 있는 문서(cur: 열쇠 → 상태 목록)는 지금 상태로(gone 0). 화면에 없는 문서는 옛 상태를 그대로 두되
+   *  사라진 때(gone)를 처음 한 번만 적고(잠깐의 빈 목록은 견딘다), away 가 지나면 버린다. 넘겨받은 seen 은 바꾸지 않는다. */
+  function sqRemember(seen, cur, t, away) {
+    var next = {};
+    Object.keys(seen || {}).forEach(function (k) {
+      var gone = seen[k].gone || t;
+      if (t - gone <= away) next[k] = { s: seen[k].s, gone: gone };
+    });
+    Object.keys(cur || {}).forEach(function (k) { next[k] = { s: cur[k], gone: 0 }; });
+    return next;
+  }
+  /** 새 알림 수 — 지난번 그릴 때 안 읽음이던 열쇠(prev)에 없고 기준 시각(t0 — 자료를 처음 받아 그린 때) 뒤에 생긴 것만.
+   *  처음 그림(prev 없음) · 기준 시각 전(t0 없음) · 화면을 열기 전에 생긴 알림(늦게 받아도)은 0. */
+  function bellNew(prev, unread, t0) {
+    if (!prev || !t0) return 0;
+    return (unread || []).filter(function (e) { return !prev[e.k] && e.ms >= t0; }).length;
+  }
+  /* motion2:end */
+
   /* ══════════════════ 움직임 넷(2026-10-28 사용자 「너무 많이는 아니더라도 좀」 — 승인된 넷만) ══════════════════
      ① 금액이 바뀌면 새 숫자가 아래서 살짝 올라오고 옆에 「+3,300원」이 2초 · ② 방금 넣거나 고친 줄은 바탕이 연하게 칠해졌다 1.5초에 걸쳐 빠짐
      ③ 지운 줄은 다시 그리기 전까지 0.25초 흐려짐 · ④ 상신·승인을 마치면 알림 띠의 체크가 0.4초 동안 그려짐(toast 의 opt.done).
@@ -21603,22 +21696,31 @@ window.EduGuard = {
   }
   // ② 방금 넣거나 고친 줄 — 줄 안의 무엇이든 가리키는 선택자를 받아 그 줄(tr)을 칠한다. 다시 그려지기 전·후 어느 쪽에 와도 되게
   //   8초 동안 기억하고, 새로 그려진 줄에 한 번씩만. 표 칸(table-row)은 칸 바탕을, 폰 카드 줄은 안쪽 덧칠을 뺀다.
-  var JUST = { sels: [], until: 0, done: (window.WeakSet ? new WeakSet() : null) };
+  //   그 8초 안에 화면이 또 그려지면(다른 화면에 다녀옴 · 남의 결재로 새로 받음) 줄이 새로 만들어진다 — 처음 칠한 때(at)를 선택자마다 적어 두고
+  //   칠하는 중이면 흐른 만큼 앞당겨 잇고, 칠이 끝났으면 또 칠하지 않는다(justLag — 2026-12-21 「한 번」이 두 번이 되던 것).
+  var JUST = { sels: [], until: 0, done: (window.WeakSet ? new WeakSet() : null), at: {} };
+  var JUST_MS = 1500;      // 칠 길이 — 화면 틀의 justtd · justcard 와 같은 값
   function rowOf(el) { return (el.closest && el.closest('tr')) || el; }
   function markJust(sels) {
     if (lessMotion() || !sels || !sels.length) return;
+    sels.forEach(function (s) { delete JUST.at[s]; });      // 새로 넣거나 또 고친 줄 — 칠을 처음부터
     JUST.sels = JUST.sels.concat(sels); JUST.until = Date.now() + 8000;
     setTimeout(applyJust, 60);
   }
   function applyJust() {
     if (!JUST.sels.length) return;
-    if (Date.now() > JUST.until) { JUST.sels = []; return; }
+    var now = Date.now();
+    if (now > JUST.until) { JUST.sels = []; JUST.at = {}; return; }
     JUST.sels.forEach(function (s) {
       Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
         var r = rowOf(e);
         if (JUST.done && JUST.done.has(r)) return;
         if (JUST.done) JUST.done.add(r);
+        var lag = justLag(JUST.at[s], now, JUST_MS);
+        if (lag === null) return;
+        if (!JUST.at[s]) JUST.at[s] = now;
         var cls = getComputedStyle(r).display === 'table-row' ? 'justrow' : 'justcard';
+        r.style.setProperty('--justd', lag + 'ms');
         r.classList.remove(cls); void r.offsetWidth; r.classList.add(cls);
       });
     });
@@ -21628,9 +21730,115 @@ window.EduGuard = {
     if (lessMotion() || !sels) return;
     sels.forEach(function (s) { Array.prototype.forEach.call(document.querySelectorAll(s), function (e) { rowOf(e).classList.add('gonerow'); }); });
   }
+  /* ══════════════════ 움직임 둘째 묶음(2026-12-21 사용자 「결재 중일때 모션그래픽으로 깜빡거리면」 — 고른 일곱) ══════════════════
+     계속 도는 것은 「지금 누구 차례 · 반려돼 고칠 것」 표시뿐: ① 결재 진행 네모(남의 차례 숨쉬기 · 내 차례 고리 — sqMarks) · ② 내 문서 진행 줄(지금 차례 고리 + 그 앞 선의 빛)
+     · ④ 반려된 내 문서의 반려 칸 고리(apprTrack 의 mine). 나머지는 바뀐 순간 한 번: ③ 승인한 순간 네모 · ⑥ 새 알림 종(paintBell) · ⑫ 법인카드 올린 줄(drv-card 의 markJust).
+     규칙은 첫째 묶음 그대로 — 처음 그릴 때 한 번짜리 없음 · 「동작 줄이기」면 모두 없음(계속 도는 것은 CSS 가 끄고, 한 번짜리는 여기서 붙이지 않는다) · 자리는 움직이지 않는다. */
+  // 같은 박자 — 계속 도는 표시의 시작을 모두 문서 시계 0 으로 맞춘다. 다시 그려 새로 생긴 줄도 먼저 있던 줄과 같이 깜빡인다(줄마다 제각각이면 어지럽다).
+  var BEAT = { sqbreathe: 1, sqring: 1, ringnow: 1, ringbad: 1, lineflow: 1 }, BEAT_MS = 1800;      // 박자 길이 — 화면 틀의 1.8s 와 같은 값
+  function beatSync() {
+    if (!document.getAnimations || lessMotion()) return;
+    document.getAnimations().forEach(function (a) {
+      if (BEAT[a.animationName] === 1 && a.startTime !== 0) { try { a.startTime = 0; } catch (e) { } }
+    });
+  }
+  // ③ 승인한 순간 — 같은 화면(주소 #…)에서 지난번에 본 네모 상태와 견준다(stepDiff). 처음 그릴 때 · 다른 화면에서 왔을 때는 기억만 한다.
+  //   열쇠 = 목록 줄 「r|문서」 · 문서 칸 결재선 줄 「l|문서」(data-pk). 지금 화면에 없는 문서의 기억은 SQ_AWAY 동안만 둔다(잠깐의 빈 목록은 견디되,
+  //   오래 안 보이다 돌아온 문서 — 승인한 문서를 나중에 다시 엶 · 갈래 탭 · 거르기 · 찾기 — 는 그 사이 바뀌었어도 견주지 않는다: sqKnown · sqRemember).
+  //   ★ 붙들었다 놓기(sqhold): 승인 바로 뒤에는 다음 문서를 그리느라 그림 한 장이 0.3~0.5초 걸린다. 그 장 안에서 움직임을 시작하면 화면에 보일 때는 이미 끝나 있다
+  //     (1920 폭에서 처음 본 때 483ms 가 흘러 있었다). 그래서 먼저 옛 색 덧칠로 가만히 붙들어 두고(at 0), 그림이 제 박자(앞 장과 60ms 안)로 돌아온 장에서 놓는다(at = 그때).
+  //     SQ_HOLD 가 지나도 바쁘면 그냥 놓는다.
+  //   ★ 다시 그리기: 승인 뒤에는 목록을 다시 받아 줄이 몇 번 새로 생긴다 — 표시를 기억했다가 새 줄에 붙든 채로(놓기 전) 또는 흐른 시간만큼 앞당겨(--sqd, 놓은 뒤) 다시 붙인다.
+  //     흐른 시간은 「놓은 때」(at)부터 센다. 이 움직임은 색 · 크기만 바꿔서 화면 쪽에서 따로 돈다 — 놓은 바로 뒤 페이지가 무거운 일로 멈춰도 화면에서는 돌고 있다.
+  //     페이지가 「돌기 시작했다」(animationstart)를 아는 때는 그 멈춤이 끝난 뒤라, 그 알림을 기준으로 세면 멈춤 끝에 다시 그릴 때 처음부터 한 번 더 돈다
+  //     (2026-12-21 그렇게 바꿨다가 화면에 실제로 그려진 장면에서 초록이 된 칸이 빨강으로 돌아가는 것을 보고 되돌림 — harness mo2_busy_redraw).
+  //   ★ 다시 끼우기: 결재함이 보던 문서 칸을 그대로 다시 끼우면(ibAdopt) 그 안 요소의 CSS 움직임이 처음부터 다시 돈다 — 끼울 때 한 번짜리 표시를 떼어(sqStrip)
+  //     바로 뒤 sqWatch 가 흐른 시간만큼 앞당겨 다시 붙이게 한다.
+  //   ★ 떼는 때(fx.end — sqEnd): 승인된 칸만 있으면 놓은 뒤 SQ_MS. 차례가 온 칸이 있으면 빨강이 다 드러난 뒤(SQ_LEAD) 첫 박자의 처음 — 그 칸의 숨쉬기 · 고리는
+  //     표시가 붙은 동안 쉬다가(화면 틀) 그때부터 처음부터 돈다. 그래서 떼는 때를 맞춰 걷는다(sqSweep 을 그 시각에 부른다).
+  //     화면이 바빠 그때를 놓쳤으면(SQ_SLACK 넘게 늦음) 박자 중간에 떼지 않고 다음 박자의 처음으로 미룬다(sqPut — 두 번까지. 그래도 놓치면 그냥 뗀다).
+  //   ★ 시계: 표시의 시각(born · at · end)은 화면 시계(performance.now) 하나로 센다. 그림 한 장의 시각(rAF 가 주는 값 · 문서 시계)은 그 장이 시작된 때라,
+  //     PC 가 바빠 그 장의 앞일이 오래 걸리면 실제보다 수백 ms 뒤처진다 — 뗄 박자를 그 값으로 세고 기다림은 실제 시각으로 재면 그만큼 늦게(박자 중간에) 떼게 된다
+  //     (2026-12-21 시험 넷을 한꺼번에 돌릴 때 0.4초 지난 자리에서 뗀 것을 보고 고침 — harness mo2_came_stale). 「본 지 오래됐는가」(sqKnown · sqRemember)만 벽시계로 센다.
+  var SQ_MS = 900, SQ_HOLD = 800, SQ_LEAD = 600, SQ_SLACK = 120, SQ_AWAY = 4000, SQ_SEEN = { hash: '', v: {} }, SQ_FX = {}, SQ_T = 0, SQ_RAF = 0, SQ_PREV = 0;
+  function sqKey(box) { return box ? (box.tagName === 'OL' ? 'l|' : 'r|') + box.getAttribute('data-pk') : ''; }
+  /** 그 표시(fx)를 뗄 때가 됐는가 — 붙든 채면 기다릴 만큼 기다렸는가, 놓았으면 뗄 때(end)가 됐는가. 차례가 온 칸이 있는데 뗄 때를 놓쳤으면 미루고 「아직」. */
+  function sqOver(fx, t) {
+    if (!fx.at) return t - fx.born > SQ_HOLD + SQ_MS;
+    if (t < fx.end) return false;
+    if (fx.d.indexOf('came') >= 0 && (fx.put || 0) < 2) {
+      var end = sqPut(fx.end, t, SQ_SLACK, BEAT_MS);
+      if (end !== fx.end) { fx.end = end; fx.put = (fx.put || 0) + 1; return false; }
+    }
+    return true;
+  }
+  function sqWatch() {
+    var h = location.hash, same = SQ_SEEN.hash === h, seen = same ? SQ_SEEN.v : {}, shown = {}, t = Date.now(), tn = performance.now(), less = lessMotion(), fresh = false;
+    if (!same) SQ_FX = {};
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pk]'), function (box) {
+      var key = sqKey(box), sqs = box.querySelectorAll('i.sq');
+      var cur = Array.prototype.map.call(sqs, function (i) { return i.className.split(' ')[1] || ''; }), sig = cur.join(',');
+      shown[key] = cur;
+      if (!same || less) return;
+      var d = sqKnown(seen[key], t, SQ_AWAY) ? stepDiff(seen[key].s, cur) : [];
+      if (d.some(Boolean)) { SQ_FX[key] = { d: d, sig: sig, born: tn, at: 0 }; fresh = true; }
+      var fx = SQ_FX[key];
+      if (!fx) return;
+      if (fx.sig !== sig || sqOver(fx, tn)) { delete SQ_FX[key]; return; }
+      Array.prototype.forEach.call(sqs, function (i, n) {
+        var c = fx.d[n] === 'took' ? 'sqtook' : fx.d[n] === 'came' ? 'sqcame' : '';
+        if (!c || i.classList.contains(c)) return;
+        if (!fx.at) i.classList.add('sqhold');
+        else if (tn > fx.at) i.style.setProperty('--sqd', Math.round(fx.at - tn) + 'ms');
+        i.classList.add(c);
+      });
+    });
+    SQ_SEEN = { hash: h, v: sqRemember(seen, shown, t, SQ_AWAY) };
+    if (fresh && !SQ_RAF) { SQ_PREV = tn; SQ_RAF = requestAnimationFrame(sqGo); }
+  }
+  /** 놓기 — 그림이 제 박자로 돌아왔으면(앞 장과 60ms 안) 붙든 표시를 놓아 움직임을 시작한다. 아직 바쁘면 다음 장에 다시 본다. */
+  function sqGo(ts) {
+    SQ_RAF = 0;
+    var t = performance.now(), calm = ts - SQ_PREV < 60, wait = false, gone = false;
+    SQ_PREV = ts;
+    Object.keys(SQ_FX).forEach(function (k) {
+      var fx = SQ_FX[k];
+      if (fx.at) return;
+      if (calm || t - fx.born > SQ_HOLD) { fx.at = t; fx.end = sqEnd(fx.d, t, SQ_MS, SQ_LEAD, BEAT_MS); gone = true; } else wait = true;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('i.sq.sqhold'), function (i) {
+      var fx = SQ_FX[sqKey(i.closest('[data-pk]'))];
+      if (!fx || fx.at) i.classList.remove('sqhold');
+    });
+    if (gone) sqSweep();      // 걷을 때를 잡는다(지금은 걷을 것이 없다)
+    if (wait) SQ_RAF = requestAnimationFrame(sqGo);
+  }
+  /** 한 번짜리 표시 걷기 — 뗄 때(fx.end)가 된 이름표를 뗀다. 승인된 칸은 남아 있어도 모양이 같지만(다음에 같은 줄이 또 바뀔 때 다시 붙일 수 있게 뗀다),
+   *  차례가 온 칸은 떼는 그때부터 숨쉬기 · 고리가 돈다 — 그래서 가장 가까운 뗄 때에 맞춰 다시 부른다(붙든 채 기다리는 것만 남았으면 0.2초 뒤). */
+  function sqSweep() {
+    var t = performance.now(), next = 0;
+    Object.keys(SQ_FX).forEach(function (k) {
+      var fx = SQ_FX[k];
+      if (sqOver(fx, t)) { delete SQ_FX[k]; return; }
+      var due = fx.at ? fx.end : t + 200;
+      if (!next || due < next) next = due;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('i.sq.sqtook,i.sq.sqcame'), function (i) {
+      if (SQ_FX[sqKey(i.closest('[data-pk]'))]) return;
+      sqOff(i);
+    });
+    clearTimeout(SQ_T);
+    if (next) SQ_T = setTimeout(sqSweep, Math.max(16, next - t));
+  }
+  function sqOff(i) { i.classList.remove('sqtook', 'sqcame', 'sqhold'); i.style.removeProperty('--sqd'); }
+  /** 그대로 다시 끼운 덩이(결재함 문서 칸)의 한 번짜리 네모 표시를 뗀다 — 떼었다 붙인 요소의 CSS 움직임은 처음부터 다시 돌기 때문에,
+   *  표시를 남겨 두면 초록이 된 칸이 다시 빨강에서 시작한다. 떼어 두면 바로 뒤(같은 그림 한 장 안) sqWatch 가 흐른 시간만큼 앞당겨 다시 붙인다. */
+  function sqStrip(root) {
+    if (root) Array.prototype.forEach.call(root.querySelectorAll('i.sq.sqtook,i.sq.sqcame,i.sq.sqhold'), sqOff);
+  }
   // ★ 이름은 motionPaint — 위(그리기 공통)의 afterPaint 와 같은 이름이면 그쪽(표 높이·고른 개수·미리보기 붙이기)을 덮어쓴다(2026-10-28 전체 시험에서 잡음)
   var MOVEQ = 0;
-  function motionPaint() { MOVEQ = 0; wrapEnds(); applyJust(); amtWatch(); }
+  function motionPaint() { MOVEQ = 0; wrapEnds(); applyJust(); amtWatch(); sqWatch(); beatSync(); }
   function motionPaintSoon() { if (!MOVEQ) MOVEQ = requestAnimationFrame(motionPaint); }
   if (window.MutationObserver) new MutationObserver(function (ms) {
     for (var i = 0; i < ms.length; i++) {
@@ -21638,6 +21846,13 @@ window.EduGuard = {
       for (var j = 0; j < add.length; j++) if (add[j].nodeType === 1 && !(add[j].id === 'toast' || (add[j].closest && add[j].closest('#toast')))) return motionPaintSoon();
     }
   }).observe(document.body, { childList: true, subtree: true });
+  // 다시 그리지 않고도 계속 도는 표시가 다시 돌기 시작하는 길(가려졌다 다시 보임 · 화면 폭이 바뀌어 꾸밈 규칙이 달라짐)에서도 박자를 다시 맞춘다 —
+  //   그 표시만 혼자 어긋나 깜빡이지 않게. 시작 시각을 옮기는 것은 「시작」이 아니라서 이 알림이 다시 오지 않는다(돌고 돌지 않는다).
+  var BEATQ = 0;
+  document.addEventListener('animationstart', function (e) {
+    if (BEAT[e.animationName] !== 1 || BEATQ) return;
+    BEATQ = requestAnimationFrame(function () { BEATQ = 0; beatSync(); });
+  }, true);
   window.addEventListener('resize', wrapEndsSoon);
 
   /* ══════════════════ 확장 모듈 이음매 ══════════════════

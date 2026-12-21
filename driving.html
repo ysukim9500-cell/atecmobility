@@ -19,7 +19,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="a398fd6694">
+<meta charset="utf-8"><meta name="atec-ver" content="2f54b717bf">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -3215,7 +3215,8 @@ td.orgc b{font-size:14px} td.orgc span,td.whoc .wo{font-size:13px;color:var(--in
 .uchip{position:relative}
 .nbadge{position:absolute;top:-7px;right:-8px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;
   background:var(--red);color:#fff;font-size:12px;font-weight:700;line-height:18px;text-align:center;
-  box-shadow:0 0 0 2px #fff;pointer-events:none;font-variant-numeric:tabular-nums}
+  box-shadow:0 0 0 2px #fff;pointer-events:none;font-variant-numeric:tabular-nums;
+  white-space:nowrap}   /* 숫자는 늘 한 줄 — 좁은 폰의 이름 단추 아래 딱지는 종 모양이 붙어, 「99+」(알림 100건부터)가 0.1px 모자라 줄이 바뀌고 딱지 밖 아래로 떨어졌다(2026-12-21) */
 .nbadge[hidden]{display:none}
 #uBadge{display:none}
 #notePop{position:absolute;top:calc(100% + 10px);right:-4px;z-index:60;width:392px;max-width:calc(100vw - 24px);
@@ -3280,9 +3281,11 @@ td.orgc b{font-size:14px} td.orgc span,td.whoc .wo{font-size:13px;color:var(--in
 .cmoney .cbig b[data-amtd]{position:relative}
 .cmoney .cbig b[data-amtd]::after{position:absolute;right:calc(100% + 8px);top:50%;margin:-11px 0 0}
 /* ② 방금 넣거나 고친 줄 — 연한 바탕이 1.5초에 걸쳐 빠진다(표 칸은 칸 바탕 · 폰 카드 줄은 안쪽 덧칠이라 카드 바탕은 그대로) */
-tr.justrow > td{animation:justtd 1.5s ease-out}
-@keyframes justtd{0%,25%{background-color:var(--red-50)}100%{background-color:transparent}}
-.justcard{animation:justcard 1.5s ease-out}
+tr.justrow > td{animation:justtd 1.5s ease-out var(--justd,0s)}   /* --justd — 칠하는 중에 다시 그려진 줄은 흐른 만큼 앞당겨 잇는다(applyJust) */
+/* 끝 모습은 적지 않는다 — 그 칸의 원래 바탕으로 빠진다. 옆으로 굴려도 붙어 있는 칸(법인카드 표 맨 끝 칸 · 좁은 폭의 맨 앞 칸)은 바탕이 흰색이라,
+   「투명」으로 빠지게 하면 칠하는 1.5초 동안 그 칸 밑으로 지나가는 글이 비쳤다(2026-12-21) */
+@keyframes justtd{0%,25%{background-color:var(--red-50)}}
+.justcard{animation:justcard 1.5s ease-out var(--justd,0s)}
 @keyframes justcard{0%,25%{box-shadow:inset 0 0 0 999px rgba(215,0,81,.07)}100%{box-shadow:inset 0 0 0 999px rgba(215,0,81,0)}}
 /* ③ 지운 줄 — 다시 그리기 전까지 0.25초 흐려진다 */
 .gonerow{opacity:.2;transition:opacity .25s ease-out;pointer-events:none}
@@ -3294,6 +3297,87 @@ tr.justrow > td{animation:justtd 1.5s ease-out}
   .amtup,[data-amtd]::after,tr.justrow > td,.justcard,#toast .tk path{animation:none}
   #toast .tk path{stroke-dashoffset:0}
   .gonerow{transition:none}
+}
+/* ── 움직임 둘째 묶음(2026-12-21 사용자 승인 — 「결재 중일때 깜빡거리면」) ──
+   계속 도는 것은 「지금 누구 차례」 · 「반려돼 고칠 것」 표시뿐(결재가 끝나면 멈춘다). 나머지는 바뀐 순간 한 번. 동작 줄이기면 모두 끈다(한 번짜리는 JS 도 안 붙인다).
+   같은 박자 — 계속 도는 표시는 모두 1.8초이고 시작 시각을 문서 시계 0 으로 맞춘다(beatSync): 줄이 여럿이어도 제각각 깜빡이지 않는다. */
+/* ① 결재 진행 네모 — 남의 차례는 숨쉬기 · 내 차례(mine)는 고리. 고리는 옆 네모 위로 고르게 퍼지게 한 겹 위에 둔다.
+   고리 = 네모에 겹친 같은 빨강 덧그림(::before)이 커지며(1 → 2.2배 = 네모 밖 6px) 흐려지는 것. 움직이는 것이 크기 · 흐림뿐이라 그림 일은 그래픽 쪽이 맡고
+   화면 일꾼은 쉰다 — 내 차례 줄이 수십 건이어도 느린 PC 가 버겁지 않다(그림자로 그리면 그림 한 장마다 다시 칠한다: 79건 · 4배 느린 CPU 에서 일꾼 99% · 초당 46장이었다).
+   네모 자신은 움직이지 않고 또렷한 빨강 그대로(덧그림이 같은 색이라 겹친 자리는 그대로 보인다) */
+.ibt i.sq.now,#ibDoc i.sq.now,.fb i.sq.now,#panel ol.fbline i.sq.now{animation:sqbreathe 1.8s ease-in-out infinite}
+.ibt i.sq.now.mine,#ibDoc i.sq.now.mine,.fb i.sq.now.mine,#panel ol.fbline i.sq.now.mine{position:relative;z-index:1;animation:none}
+.ibt i.sq.now.mine::before,#ibDoc i.sq.now.mine::before,.fb i.sq.now.mine::before,#panel ol.fbline i.sq.now.mine::before{content:"";position:absolute;inset:0;border-radius:3px;background:var(--red);opacity:0;pointer-events:none;
+  animation:sqring 1.8s ease-out infinite}
+@keyframes sqbreathe{0%,100%{opacity:1}50%{opacity:.28}}
+@keyframes sqring{0%{transform:scale(1);opacity:.6}70%,100%{transform:scale(2.2);opacity:0}}
+/* 울타리 — 고리(크기를 바꾸는 움직임)가 미칠 자리를 그 네모 둘레 7px 로 묶는다(고리는 6px 까지 퍼진다 — 다 그려지는지는 harness mo2_ring_px 가 화면에서 잰다).
+   묶지 않으면 크롬은 그 움직임이 어디까지 갈지 몰라 고리 뒤에 그리는 것을 모두 따로 떼어 그리고, 떼어 낸 층의 글자는 또렷한 방식(가장자리에 색을 섞는 방식)이 꺼진다 —
+   1800px 이상에서 목록 옆에 나란한 문서 칸의 글자가, 내 차례 줄이 하나라도 있는 동안 통째로 흐려졌다(harness mo2_text). 이 값을 모르는 브라우저는 그대로 둔다 */
+@supports (overflow-clip-margin:7px){
+  .ibt i.sq.now.mine,#ibDoc i.sq.now.mine,.fb i.sq.now.mine,#panel ol.fbline i.sq.now.mine{overflow:clip;overflow-clip-margin:7px}
+}
+/* 쉬기 — 머리줄에서 뜨는 창(알림 · 기간)과 의견 칸의 이름 고르기 창을 연 동안에는 네모의 끝없는 움직임(고리 · 숨쉬기)이 쉰다. 닫으면 같은 박자로 돌아온다(beatSync).
+   움직이는 칸은 따로 떼어 그려지고, 그 칸을 덮는 창도 따로 떼어 그려진다 — 모서리가 둥근 창은 떼어 낸 층에서 글자를 또렷한 방식으로 못 그려 창 글자가 흐려졌다
+   (harness mo2_pop_rest). 옆 창(#panel)은 각진 불투명 바탕이라 괜찮다. :has 를 모르는 브라우저는 그대로 돈다 */
+html:has(:is(#notePop,#cycPop,.cmt-pop):not([hidden])) :is(.ibt,#ibDoc,.fb,#panel ol.fbline) i.sq.now,
+html:has(:is(#notePop,#cycPop,.cmt-pop):not([hidden])) :is(.ibt,#ibDoc,.fb,#panel ol.fbline) i.sq.now.mine::before{animation:none}
+/* ③ 승인한 순간(한 번) — 승인된 칸은 빨강에서 초록으로 바뀌며 살짝 커졌다 돌아오고, 0.15초 뒤 다음 칸이 흰 칸에서 빨강으로.
+   칸의 바탕색은 이미 새 색이고, 그 위에 옛 색 덧칠(::after)이 걷히는 것 — 움직이는 것은 흐림 · 크기뿐이라 승인 바로 뒤 다음 문서를 그리느라 화면이 잠깐 바빠도 끊기지 않는다.
+   --sqd = 다시 그려져 줄이 새로 생겼을 때 이미 흐른 시간만큼 앞당기는 값(sqWatch) — 처음부터 다시 돌지 않는다 */
+.ibt i.sq.sqtook,#ibDoc i.sq.sqtook{position:relative;z-index:1}
+/* 커지는 것은 네모 자신이 아니라 네모에 겹친 덧그림 둘 — 새 색(::before · 네모와 같은 초록)과 옛 색 덧칠(::after · 빨강)이 같이 커졌다 돌아온다. 보이는 모습은 네모가 커지는 것과 같다.
+   네모 자신을 키우면 그 움직임이 미칠 자리를 네모 하나로 묶을 길이 없다(울타리는 안쪽 것만 묶는다): 옆의 내 차례 네모까지 덮여, 크롬이 그 네모부터 뒤에 그리는 것
+   (머리줄의 기간 · 이름 단추까지)을 한 층으로 떼어 그리고 그 0.5초 동안 글자가 흐려졌다 돌아왔다(화면 배율 150% — harness mo2_pop_head).
+   울타리 2.5px = 1.5배로 커진 만큼(다 그려지는지는 harness mo2_pop_px) — 옆 네모(3px 떨어짐)에 닿지 않게 그보다 작게. 이 값을 모르는 브라우저는 그대로 둔다.
+   화면 배율 150% 에서는 가장 커진 한순간 가장자리 한 픽셀이 덜 그려진다(22 → 21 픽셀 — 잰 값). 3px 로 늘리면 그 픽셀은 살지만 옆 네모와 맞닿아 글자가 흐려질 수 있어 2.5px 로 둔다 */
+.ibt i.sq.sqtook::before,#ibDoc i.sq.sqtook::before{content:"";position:absolute;inset:0;border-radius:inherit;background:inherit;animation:sqtook .5s var(--ease) var(--sqd,0s)}
+@keyframes sqtook{0%,100%{transform:scale(1)}45%{transform:scale(1.5)}}
+.ibt i.sq.sqtook::after,#ibDoc i.sq.sqtook::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--red);opacity:0;animation:sqwas .5s ease-out var(--sqd,0s),sqtook .5s var(--ease) var(--sqd,0s)}
+@supports (overflow-clip-margin:2.5px){.ibt i.sq.sqtook,#ibDoc i.sq.sqtook{overflow:clip;overflow-clip-margin:2.5px}}
+@keyframes sqwas{0%{opacity:1}45%,100%{opacity:0}}
+/* 차례가 온 칸 — 표시(sqcame)가 붙어 있는 동안은 숨쉬기 · 고리를 쉰다: 흰 칸에서 빨강으로 또렷한 채로 넘어온다. 표시는 빨강이 다 드러난 뒤 맞는 첫 박자의 처음에
+   걷히고(sqEnd), 그때부터 숨쉬기는 또렷한 빨강에서 · 고리는 네모에서 막 퍼지는 때부터 돈다. 쉬지 않으면 숨쉬기가 가장 흐린 때에 온 빨강은 흐린 채로 나타나고,
+   내 차례 칸은 아직 흰 칸인데 둘레에 고리부터 퍼진다(다른 줄과 박자를 맞춘 움직임이라 온 순간의 박자 자리는 제각각이다) */
+.ibt i.sq.now.sqcame,#ibDoc i.sq.now.sqcame{position:relative;animation:none}
+.ibt i.sq.now.mine.sqcame::before,#ibDoc i.sq.now.mine.sqcame::before{animation:none}
+.ibt i.sq.now.sqcame::after,#ibDoc i.sq.now.sqcame::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--ink-400);opacity:0;
+  animation:sqcame .4s ease-out calc(.15s + var(--sqd,0s)) backwards}
+@keyframes sqcame{0%{opacity:1}100%{opacity:0}}
+/* 붙들기(sqhold) — 승인 바로 뒤 다음 문서를 그리는 무거운 한 장 동안은 옛 색 덧칠로 가만히 두었다가, 그림이 제 박자로 돌아온 장에서 놓는다(sqGo).
+   그 장 안에서 시작하면 화면에 보일 때는 이미 끝나 있다. 붙든 동안 다음 칸은 흰 칸으로 보인다(숨쉬기 · 고리는 위 규칙대로 표시가 걷힐 때까지 쉰다) */
+.ibt i.sq.sqtook.sqhold::before,#ibDoc i.sq.sqtook.sqhold::before{animation:none}
+.ibt i.sq.sqtook.sqhold::after,#ibDoc i.sq.sqtook.sqhold::after,.ibt i.sq.now.sqcame.sqhold::after,#ibDoc i.sq.now.sqcame.sqhold::after{opacity:1;animation:none}
+/* ② 내 문서의 진행 줄(.aprog.mine — 결재 중인 내 문서) — 지금 차례 동그라미에서 고리 · 그 앞 선(flow)은 초록 바탕에 옅은 빛이 흘러 동그라미에 닿을 때 고리가 퍼진다(같은 1.8초).
+   ④ 반려돼 고쳐야 하는 내 문서 — 반려 칸에서 고리(고쳐서 다시 올리면 그 문서는 mine 이 아니다). 결재자 · 관리자가 보는 남의 문서 진행 줄은 가만히.
+   이 고리 · 빛은 그림자 · 바탕을 움직여 그림 한 장마다 다시 칠하지만, 한 화면에 한 줄뿐이라 그대로 둔다 — 잰 값(가만히 둔 마감 화면): 화면 일꾼 3% · 4배 느린 CPU 에서 17%.
+   줄 수만큼 늘어나는 표시는 ① 처럼 크기 · 흐림만 움직일 것 */
+.aprog.mine .anode.now{animation:ringnow 1.8s ease-out infinite}
+.aprog.mine .anode.bad{animation:ringbad 1.8s ease-out infinite}
+@keyframes ringbad{0%{box-shadow:0 0 0 0 rgba(163,0,61,.55)}70%{box-shadow:0 0 0 8px rgba(163,0,61,0)}100%{box-shadow:0 0 0 0 rgba(163,0,61,0)}}
+.aprog.mine .aline.flow{background:var(--ok) linear-gradient(90deg,var(--ok) 0,var(--ok) 30%,#A9E5D0 50%,var(--ok) 70%,var(--ok) 100%) 0 0/52px 2px repeat-x;animation:lineflow 1.8s linear infinite}
+@keyframes lineflow{0%{background-position:-4px 0}100%{background-position:48px 0}}
+/* ⑥ 알림 종 — 새 알림이 온 순간 한 번: 종은 꼭지를 축으로 흔들리고 숫자는 톡. 읽을 때까지 계속 흔들리지 않는다(paintBell 이 새 알림일 때만 bellgo · nbpop 을 붙였다 뗀다) */
+#bellBtn.bellgo svg{transform-origin:50% 10%;animation:bellswing .9s ease-in-out}
+@keyframes bellswing{0%,100%{transform:rotate(0)}18%{transform:rotate(16deg)}40%{transform:rotate(-12deg)}62%{transform:rotate(7deg)}82%{transform:rotate(-4deg)}}
+.nbadge.nbpop{animation:nbpop .45s var(--ease)}
+@keyframes nbpop{0%,100%{transform:scale(1)}45%{transform:scale(1.25)}}   /* 1.25배 — 그보다 크면 종 위 숫자가 화면 맨 위(숫자 위 2.5px)에 잘리고 두 자리 숫자는 흔들리는 종을 덮는다 */
+#uBadge.nbpop{transform-origin:100% 100%}   /* 좁은 폰(이름 동그라미 아래 숫자) — 왼쪽 · 위로만 커진다: 오른쪽 로그아웃 단추 밑 · 머리줄 금 아래로 나가지 않게 */
+/* 종 옆 이름 글자 — 종이 흔들리는 1초 동안 이름 단추 글자가 가늘어졌다 돌아오지 않게 두 가지를 함께 둔다(harness mo2_bell_fit):
+   ⓐ 울타리 — 종이 기울고 숫자가 커지는 움직임이 미칠 자리를 종 단추 둘레 13px 로 묶는다(이름 단추까지 틈 14px 보다 작게 · 숫자는 단추 밖 8px + 커지는 만큼이라 그 안).
+      묶지 않으면 크롬이 그 뒤에 그리는 이름 단추를 따로 떼어 그리고, 떼어 낸 층의 글자는 또렷한 방식(가장자리에 색을 섞는 방식)이 꺼진다.
+   ⓑ 흔들리는 동안 숫자를 제 층으로 — 숫자는 종 위에 겹쳐 있어 어차피 따로 그려지는데, 그냥 두면 그 뒤에 그리는 이름 단추가 숫자와 한 층으로 묶여 같이 흐려진다
+      (숫자가 커지기를 마친 0.45초 뒤부터). 이 값을 모르는 브라우저는 그대로 둔다. */
+@supports (overflow-clip-margin:13px){#bellBtn{overflow:clip;overflow-clip-margin:13px}}
+#bellBtn.bellgo .nbadge{will-change:transform}
+/* 알림 창을 연 채로 새 알림이 오면 종 · 숫자는 움직이지 않는다 — 새 알림은 창 안에 바로 보이고, 흔들리면 바로 아래 창의 글자가 그동안 흐려졌다 돌아온다 */
+#bellBtn[aria-expanded="true"].bellgo svg,#bellBtn[aria-expanded="true"] .nbadge.nbpop,#uBtn[aria-expanded="true"] .nbadge.nbpop{animation:none}
+@media (prefers-reduced-motion:reduce){
+  .ibt i.sq.now,#ibDoc i.sq.now,.fb i.sq.now,#panel ol.fbline i.sq.now,
+  .ibt i.sq.now.mine::before,#ibDoc i.sq.now.mine::before,.fb i.sq.now.mine::before,#panel ol.fbline i.sq.now.mine::before,
+  .ibt i.sq.sqtook::before,#ibDoc i.sq.sqtook::before,.ibt i.sq.sqtook::after,#ibDoc i.sq.sqtook::after,.ibt i.sq.now.sqcame::after,#ibDoc i.sq.now.sqcame::after,
+  .aprog.mine .anode.now,.aprog.mine .anode.bad,.aprog.mine .aline.flow,#bellBtn.bellgo svg,.nbadge.nbpop{animation:none}
+  .aprog.mine .aline.flow{background:var(--ok)}   /* 빛 없이 초록 선만 */
 }
 @media screen and (max-width:900px){
   #notePop{position:fixed;top:calc(var(--head) + 6px);left:12px;right:12px;width:auto;max-width:none;max-height:calc(100dvh - var(--head) - 24px)}
@@ -5077,42 +5161,42 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=a398fd6694"></script>
-<script src="base-merge.js?v=a398fd6694"></script>
+<script src="cycle-rules.js?v=2f54b717bf"></script>
+<script src="base-merge.js?v=2f54b717bf"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=a398fd6694"></script>
+<script src="filer.js?v=2f54b717bf"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03 — window.LoginMail, 순수 계산 · 가린 메일 · 메일 꼴). 없어도 화면은 돈다(서버 검사만) -->
-<script src="login-mail.js?v=a398fd6694"></script>
-<script src="appr-boxes.js?v=a398fd6694"></script>
-<script src="hipass.js?v=a398fd6694"></script>
-<script src="xlsx.js?v=a398fd6694"></script>
-<script src="money-rule.js?v=a398fd6694"></script>
+<script src="login-mail.js?v=2f54b717bf"></script>
+<script src="appr-boxes.js?v=2f54b717bf"></script>
+<script src="hipass.js?v=2f54b717bf"></script>
+<script src="xlsx.js?v=2f54b717bf"></script>
+<script src="money-rule.js?v=2f54b717bf"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=a398fd6694"></script>
+<script src="toll-suggest.js?v=2f54b717bf"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=a398fd6694"></script>
-<script src="drv-verify.js?v=a398fd6694"></script>
-<script src="drv-prints.js?v=a398fd6694"></script>
-<script src="drv-org.js?v=a398fd6694"></script>
-<script src="drv-expense.js?v=a398fd6694"></script>
+<script src="sheetpdf.js?v=2f54b717bf"></script>
+<script src="drv-verify.js?v=2f54b717bf"></script>
+<script src="drv-prints.js?v=2f54b717bf"></script>
+<script src="drv-org.js?v=2f54b717bf"></script>
+<script src="drv-expense.js?v=2f54b717bf"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=a398fd6694"></script>
-<script src="card-erp.js?v=a398fd6694"></script>
-<script src="card-sheet.js?v=a398fd6694"></script>
-<script src="drv-card.js?v=a398fd6694"></script>
+<script src="card-rules.js?v=2f54b717bf"></script>
+<script src="card-erp.js?v=2f54b717bf"></script>
+<script src="card-sheet.js?v=2f54b717bf"></script>
+<script src="drv-card.js?v=2f54b717bf"></script>
 <!-- 견적(2026-12-07) — 순수 계산(quote-view.js)을 먼저, 확장 모듈(drv-quote.js)은 본체 앞에. 엑셀은 서버가 읽는다(웹은 올리기만) -->
-<script src="quote-view.js?v=a398fd6694"></script>
-<script src="drv-quote.js?v=a398fd6694"></script>
+<script src="quote-view.js?v=2f54b717bf"></script>
+<script src="drv-quote.js?v=2f54b717bf"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=a398fd6694"></script>
+<script src="drv-cycles.js?v=2f54b717bf"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=a398fd6694"></script>
+<script src="live.js?v=2f54b717bf"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=a398fd6694"></script>
+<script src="comments.js?v=2f54b717bf"></script>
 <!-- 의견 칸 칩 칸 <atec-cmt>(2026-12-01 의견 멘션 칩 — window.AtecCmtBox). 문서 capture 듣기를 본체보다 먼저 단다. 없거나 쓸 수 없으면 의견 칸이 지금 칸으로 돈다 -->
-<script src="cmt-box.js?v=a398fd6694"></script>
+<script src="cmt-box.js?v=2f54b717bf"></script>
 <!-- 결재 완료 문서 각각 받기 실행기(2026-12-03 시안 B — window.FinDl, 순수 차례 실행기). 없으면 「PDF 받기」가 새로고침 안내만 한다 -->
-<script src="fin-dl.js?v=a398fd6694"></script>
-<script src="driving-app.js?v=a398fd6694"></script>
+<script src="fin-dl.js?v=2f54b717bf"></script>
+<script src="driving-app.js?v=2f54b717bf"></script>
 </body>
 </html>

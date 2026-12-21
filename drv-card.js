@@ -1660,8 +1660,18 @@
       var up = !!($('cDrop') && $('panel').classList.contains('open'));
       // 잠금이 바뀌어 실패했으면 — 받은 목록으로 계획을 다시 세워 미리보기를 고친다(잠긴 줄은 「그대로 둬요」로 빠진다)
       if (s.relock && up && CUP === s && s.res) { s.relock = false; replan(s); paintPreview(); }
+      // 움직임(2026-12-21 둘째 묶음) — 이번에 올린 새 줄 · ERP 칸이 바뀐 줄만 한 번 연하게 칠한다(개인경비 · 운행일지와 같은 줄 칠).
+      //   그대로인 줄 · 파일에 없는 줄 · 손으로 고친 칸은 칠하지 않는다. 다 올리지 못했으면(s.sent 아님) 칠하지 않는다
+      if (s.sent && C.markJust) C.markJust(upJust(s));
       if (!up) C.render();
     });
+  }
+  /** 이번 올리기로 새로 들어온 줄 · 바뀐 줄의 표 줄 — 올린 뒤 다시 받은 내 줄에서 승인번호 · 승인일자(올리기 열쇠)로 찾는다(새 줄의 번호는 서버가 붙인다) */
+  function upJust(s) {
+    var k = {};
+    s.plan.inserts.forEach(function (it) { k[it.appr_no + '|' + it.appr_date] = 1; });
+    s.plan.updates.forEach(function (u) { k[u.item.appr_no + '|' + u.item.appr_date] = 1; });
+    return mineRows(s.cyc).filter(function (it) { return k[it.appr_no + '|' + it.appr_date]; }).map(function (it) { return 'tr[data-crow="' + it.id + '"]'; });
   }
 
   /* ══════════════════ 검증 · 상신 ══════════════════

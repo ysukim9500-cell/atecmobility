@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="a398fd6694">
+<meta charset="utf-8"><meta name="atec-ver" content="2f54b717bf">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=a398fd6694"></script>
-<script src="base-merge.js?v=a398fd6694"></script>
+<script src="cycle-rules.js?v=2f54b717bf"></script>
+<script src="base-merge.js?v=2f54b717bf"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=a398fd6694"></script>
+<script src="login-mail.js?v=2f54b717bf"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=a398fd6694"></script>
-<script src="admin-watch.js?v=a398fd6694"></script>
+<script src="live.js?v=2f54b717bf"></script>
+<script src="admin-watch.js?v=2f54b717bf"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -289,6 +289,14 @@ body.wkhold .pick{visibility:hidden}
 .cp.bad{background:var(--red-50);color:var(--red-700)}
 .cp.warn{background:var(--warn-50);color:var(--warn)}
 .cp.ok{background:#EAF6F1;color:var(--ok)}
+/* 급한 마감 딱지(2026-12-21 사용자 승인) — 「오늘 할 일」의 「오늘 마감」 · 「N일 지남」만 테두리가 퍼진다(갈래 · 기간마다 첫 줄 하나 — pulse 는 paintToday 가 붙인다).
+   여유 있는 날짜 · 「결재 대기」 · 마감 일정 목록의 딱지는 가만히. 테두리는 그림자라 자리를 차지하지 않는다. 동작 줄이기면 끈다.
+   그림자는 그림 한 장마다 다시 칠하지만 이 딱지는 한 화면에 한둘뿐이라 그대로 둔다 — 잰 값(셋 · 가만히 둔 화면): 화면 일꾼 2% · 4배 느린 CPU 에서 17%.
+   줄 수만큼 늘어나는 표시라면 결재함 네모처럼 크기 · 흐림만 움직일 것(driving-v2.html 의 sqring) */
+.cp.pulse{--cpr:215,0,81;animation:cpring 1.8s ease-out infinite}
+.cp.warn.pulse{--cpr:150,98,10}
+@keyframes cpring{0%{box-shadow:0 0 0 0 rgba(var(--cpr),.6)}70%{box-shadow:0 0 0 7px rgba(var(--cpr),0)}100%{box-shadow:0 0 0 0 rgba(var(--cpr),0)}}
+@media (prefers-reduced-motion:reduce){.cp.pulse{animation:none}}
 .srw{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line-2)}
 .srw:last-child{border-bottom:0}
 .srw b{display:block;font-size:14px;font-weight:700}
@@ -2523,6 +2531,9 @@ footer .wrap{font-size:13px}
     return '<span class="cpre">' + m[1].replace(/ /g, '&nbsp;') + '<i aria-hidden="true">' + DOT + '</i></span>' + glue(dotJoin(escH(s.slice(m[0].length))));
   };
   function ddCls(n) { return n < 0 ? 'warn' : n <= 3 ? 'bad' : ''; }
+  /** 급한 마감 딱지인가 — 「오늘 마감」 · 「N일 지남」(2026-12-21 움직임: 테두리가 퍼진다). due = [색 이름, 글] — 색이 없는 딱지(상태를 모르는 줄 · 「결재 대기」 · 「정정」)와
+   *  「D-1~3」(빨강이지만 아직 남음)은 아니다. 색 이름이 warn 이면 지난 것(ddCls), bad 이면서 글이 「오늘 마감」이면 오늘. */
+  function ddHot(due) { return due[0] === 'warn' || (due[0] === 'bad' && due[1] === ddWord(0)); }
   // 그 줄의 기간 열쇠 — deadlines 가 넣어 둔 엔진 열쇠(x.key, 12월 추가 기간이면 '2026-12b')가 먼저(2026-10-20 V3 — 예전 식은 마감일의 달이라
   //   12월분 2차(마감 12.31)가 '2026-12' 가 되어 운행일지 화면이 적어 둔 상태·남은 일과 안 맞았다). 기본 설정에서는 둘이 같다.
   function cycOfDue(x) { if (x && x.key) return x.key; var t = new Date(x.due); return t.getUTCFullYear() + '-' + p2(t.getUTCMonth() + 1); }
@@ -2647,8 +2658,11 @@ footer .wrap{font-size:13px}
       fk = { k: k0, key: key0, nm: ae.getAttribute('data-nm') || '',
         i: li0 ? [].filter.call(list.querySelectorAll('.trw'), function (x) { return x.getAttribute('data-k') === k0 && (x.getAttribute('data-key') || '') === key0; }).indexOf(li0) : 0 };
     }
-    var nmSeen = {};
+    var nmSeen = {}, hotSeen = {};
     list.innerHTML = rows.length ? rows.map(function (r, i) {
+      // 급한 마감 딱지(「오늘 마감」 · 「N일 지남」)는 테두리가 퍼진다(pulse — 2026-12-21). 같은 갈래 · 기간의 줄이 여럿이면(운행일지 남은 일 줄들이 같은 딱지를 단다) 첫 줄 하나만
+      var hk = r.k + '|' + (r.key || ''), pu = ddHot(r.due) && !hotSeen[hk];
+      if (ddHot(r.due)) hotSeen[hk] = true;
       // 「내역 없음」은 그 갈래·기간의 첫 줄에만, 기존 단추 앞(PC·태블릿은 위, 폰은 왼쪽). 이름에 갈래·기간을 넣는다(같은 글 단추가 여럿일 수 있어서)
       var nk = r.nm && r.key ? r.k + '|' + r.key : '', nb = '';
       if (nk && !nmSeen[nk]) {
@@ -2659,7 +2673,7 @@ footer .wrap{font-size:13px}
       var tH = lineHtml(r.t), sH = smallHtml(r), hang = function (h) { return h.indexOf('class="dw"') >= 0 ? ' class="hang"' : ''; };
       return '<li class="trw" data-k="' + r.k + '"' + (r.key ? ' data-key="' + escH(r.key) + '"' : '') + '><span class="tsys"><span class="cp line">' + KN[r.k] + '</span></span>' +
         '<span class="tt"><b' + hang(tH) + '>' + tH + '</b><span' + hang(sH) + '>' + sH + '</span></span>' +
-        '<span class="tdue"><span class="cp ' + r.due[0] + '">' + escH(r.due[1]) + '</span>' + (r.note ? '<small>' + escH(r.note) + '</small>' : '') + '</span>' +
+        '<span class="tdue"><span class="cp ' + r.due[0] + (pu ? ' pulse' : '') + '">' + escH(r.due[1]) + '</span>' + (r.note ? '<small>' + escH(r.note) + '</small>' : '') + '</span>' +
         '<span class="tbtns">' + nb + '<a class="btn' + (i === hot ? ' pri' : '') + '" href="' + r.href + '"' + (r.mode ? ' data-mode="' + r.mode + '"' : '') + '>' + escH(r.b) + '</a></span></li>';
     }).join('') : '<li class="tnone">지금 할 일이 없어요. 마감이 다가오면 여기에 보여요.</li>';
     if (fk && !list.contains(document.activeElement)) listFocus(fk);

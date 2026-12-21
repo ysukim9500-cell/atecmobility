@@ -1012,8 +1012,12 @@
     })() : Promise.resolve();
     var saved = function () {
       XEDIT = null; dropItems(S.CYCKEY); C.closePanel(); C.toast('고쳤어요.');
-      if (C.markJust) C.markJust(['[data-xedit="' + it.id + '"]']);   // 움직임 ② — 고친 줄
-      loadItems(S.CYCKEY, false, true).then(function () { C.render(); });
+      // 움직임 ② — 고친 줄. 목록을 다시 받은 뒤에 칠한다(올리기와 같은 자리): 받기 전에 칠하면 옛 줄이 칠해지고, 서버 답이 칠 길이(1.5초)보다 늦으면
+      //   새로 그린 줄은 「이미 칠이 끝난 줄」이 되어 안 칠해진다(2026-12-21)
+      loadItems(S.CYCKEY, false, true).then(function () {
+        if (C.markJust) C.markJust(['[data-xedit="' + it.id + '"]']);
+        C.render();
+      });
     };
     var failed = function (e) {
       if (btn) { btn.disabled = false; btn.textContent = '저장'; }
