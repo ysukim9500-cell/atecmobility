@@ -1451,8 +1451,8 @@
   /** 내 이 기간이 결재 중·결재 완료라 영수증을 올리거나 고칠 수 없는가(여러 기간 보기는 따로 막는다). */
   function myCycLocked() { return !isMulti() && !!myName() && cycleLocked(myName()); }
   /** 영수증 차례마다 확인할 것 수(탭의 「확인 N」, 2026-10-20 디자인 v2) — 마감 화면 남은 일(closeTasks)과 같은 기준.
-   *  주차·통행료 = 영수증 없음·금액 다름·운행 없는 날·두 번 정산 의심인 날 · 주유 = 영수증이 청구 유류비보다 적음 · 계기판 = 사진 없는 차.
-   *  결재 중·완료 기간은 고칠 수 없으니 세지 않는다. */
+   *  주차·통행료 = 영수증 없음·금액 다름·운행 없는 날·두 번 정산 의심인 날 · 주유 = 영수증이 청구 유류비보다 적음(법인차 계정은 세지 않음 — 서버 R11 과 같다,
+   *  2026-12-21) · 계기판 = 사진 없는 차. 결재 중·완료 기간은 고칠 수 없으니 세지 않는다. */
   function evNeed() {
     var me = myName(), out = {};
     if (!me || isMulti() || myCycLocked()) return out;
@@ -1463,11 +1463,15 @@
       out[c] = M[c].days.filter(function (d) { return d.show && (d.st === 'no_receipt' || d.st === 'mismatch' || d.st === 'no_trip' || d.twice); }).length +
         dupD.filter(function (x) { return x.cat === c; }).length;
     });
-    var biz = ALL_TRIPS.filter(function (t) { return t.username === me && !t.deleted_at && (t.purpose || '') === BUSINESS && t.start_time >= r.lo && t.start_time < r.hi; });
-    var claim = Math.round(biz.reduce(function (a, t) { return a + tripFuel(t); }, 0));
-    var paid = ALL_EVID.filter(function (e) { var d = Number(e.date_millis); return e.username === me && e.category === '주유' && d >= r.lo && d < r.hi; })
-      .reduce(function (a, e) { return a + (Number(e.amount) || 0); }, 0);
-    out['주유'] = claim > paid + 1 ? 1 : 0;
+    // 주유 — 법인차(공용) 계정은 유류비와 주유 영수증을 맞춰 보지 않는다(2026-12-21 사용자 · 서버 R11 도 건너뜀): 「확인 N」 없음 · 올리기 단추도 빨갛지 않음
+    if (isCar(me)) out['주유'] = 0;
+    else {
+      var biz = ALL_TRIPS.filter(function (t) { return t.username === me && !t.deleted_at && (t.purpose || '') === BUSINESS && t.start_time >= r.lo && t.start_time < r.hi; });
+      var claim = Math.round(biz.reduce(function (a, t) { return a + tripFuel(t); }, 0));
+      var paid = ALL_EVID.filter(function (e) { var d = Number(e.date_millis); return e.username === me && e.category === '주유' && d >= r.lo && d < r.hi; })
+        .reduce(function (a, e) { return a + (Number(e.amount) || 0); }, 0);
+      out['주유'] = claim > paid + 1 ? 1 : 0;
+    }
     out['계기판'] = odoPhotoMissing().length;
     return out;
   }
@@ -1614,7 +1618,7 @@
      서버 검증(driving-verify.ts R06·R10·R13·R11·A02·A05)과 같은 기준을 그 자리에서 보여 준다.
        · 주차·통행료: 금액 규칙 v3(money-rule.js) — 하루마다 운행 금액 ↔ 영수증. 정산에는 운행 금액이 들어가고
          (영수증은 대조만), 운행 금액이 없는 날만 영수증 금액이 들어간다. 출처(자동·하이패스·직접)는 가리지 않는다.
-       · 주유: 주유 영수증 합계 ≥ 청구 유류비(업무 거리 × 단가).
+       · 주유: 주유 영수증 합계 ≥ 청구 유류비(업무 거리 × 단가). 법인차(공용) 계정은 맞춰 보지 않는다(2026-12-21 — 서버 R11 도 건너뜀, 아래 주유).
        · 계기판: 계기판 사진 숫자 ≥ 운행일지 최종 km.
      사진에서 읽은 숫자(AI)는 「검증하기」를 한 번 돌려야 생긴다(evidence_ai). 없으면 그렇게 안내한다. */
   var AIR = {}, AIR_ASKED = {}, AIR_DONE = {};
@@ -1880,6 +1884,12 @@
         table) + xlHtml;
     }
     if (cat === '주유') {
+      // 법인차(공용) 계정 — 유류비와 주유 영수증을 맞춰 보지 않는다(2026-12-21 사용자 「법인차는 주유 영수증이 실제 km 보다 높아도 · 적어도 크게 문제 안 되는
+      //   부분」 · 서버 R11 도 건너뜀). 상자 자리는 비우지 않고 같은 틀의 한 줄로 둔다: ① 다른 차례(주차 · 통행료 · 계기판)처럼 올리기 카드 아래 상자가
+      //   있어 차례를 오가도 카드 짜임 · 높이가 크게 바뀌지 않고(비우면 왼쪽 칸이 통째로 빠져 「다음」 줄이 위로 튄다) ② 글이 정해져 있어 주유 영수증을
+      //   올리거나 지워도 이 상자는 그대로다(숫자 · 표 · 색이 바뀌지 않음). 「업무 운행 유류비가 없어요」 상자와 같은 꼴(제목만 · 표 없음)이다.
+      //   폰(390)에서 「않아요」 한 낱말만 둘째 줄로 가지 않게 「맞춰 보지 않아요」는 한 덩이(둘째 줄 「맞춰 보지 않아요」 · 넓은 화면은 한 줄)
+      if (isCar(me)) return box(true, '법인차는 유류비와 주유 영수증을 <span style="white-space:nowrap">맞춰 보지 않아요</span>', '', '');
       var claim = Math.round(biz.reduce(function (a, t) { return a + tripFuel(t); }, 0));
       var paidEv = evs.filter(function (e) { return (Number(e.amount) || 0) > 0; });
       var paid = paidEv.reduce(function (a, e) { return a + (Number(e.amount) || 0); }, 0);
@@ -11291,7 +11301,7 @@
   /* ══════════════════ 이번 달 마감 = 남은 일 목록(2026-10-20 디자인 v2 — P_Close · M_Close) ══════════════════
      「지금 할 일」 큰 글 대신, 이 화면이 이미 계산하는 것(금액 규칙 v3 moneyOf · 기록 점검 auditOf · 계기판 사진 odoPhotoMissing ·
      주유 영수증 · 통행료 미확정 · 사진 없는 영수증)을 한 줄에 한 가지 일로 늘어놓는다. 줄의 단추는 모두 기존 길(그 화면·그 차례·기존 창)뿐 —
-     새 동작은 없다. 서버 검증(R06·R10·R13·R14·R02·R12·R11·R07·R01·R04)과 같은 기준이다.
+     새 동작은 없다. 서버 검증(R06·R10·R13·R14·R02·R12·R11·R07·R01·R04)과 같은 기준이다(R11 은 법인차 계정이면 없다 — 2026-12-21).
        위: 제목 줄(오른쪽 = 지금 단계 단추 하나, 빨강) → 마감 단계 4칸
        가운데: 남은 일(8칸) + 정산 예정 금액(4칸)
        아래: 결재 띠(3단계·상신한 적 있음) → 최근 운행(증빙 딱지)
@@ -11408,11 +11418,13 @@
       b1: { t: '통행료 차례로', a: 'data-evstep="통행료"', i: 'ticket' }, b2: { t: '운행 수정', a: 'data-edit="' + esc(String(unk[0].id)) + '"', i: 'edit' },
       nx: '통행료 미확정' });
     // 주유 영수증(R11) — 청구 유류비(업무 거리 × 단가)보다 적음. 2단계 주유 차례의 맞춰보기와 같은 계산
+    //   법인차(공용) 계정은 맞춰 보지 않는다(2026-12-21 사용자 · 서버 R11 도 건너뜀) — 남은 일 · 끝난 일 모두 주유 줄이 없다(포털 「오늘 할 일」도 이 목록이다)
     var biz = S.trips.filter(function (t) { return (t.purpose || '') === BUSINESS; });
+    var fuelCar = isCar(me);
     var claim = Math.round(biz.reduce(function (a, t) { return a + tripFuel(t); }, 0));
     var fuelEv = S.ev.filter(function (e) { return e.category === '주유' && (Number(e.amount) || 0) > 0; });
     var paid = fuelEv.reduce(function (a, e) { return a + (Number(e.amount) || 0); }, 0);
-    if (claim > paid + 1) list.push({ k: 'fuel', sev: 'warn', t: paid ? '주유 영수증이 청구 유류비보다 적어요' : '주유 영수증이 없어요',
+    if (!fuelCar && claim > paid + 1) list.push({ k: 'fuel', sev: 'warn', t: paid ? '주유 영수증이 청구 유류비보다 적어요' : '주유 영수증이 없어요',
       d: '청구 유류비 ' + won0(claim) + ' · 주유 영수증 ' + won0(paid) + (fuelEv.length ? '(' + n0(fuelEv.length) + '장)' : '') + '. 빠진 주유 영수증을 올려 주세요.',
       b1: { t: '주유 영수증 올리기', a: 'data-evupcat="주유"', i: 'receipt' }, nx: '주유 영수증' });
     // 사진 없는 영수증(R07)
@@ -11429,7 +11441,7 @@
       if (dq.some(function (x) { return x.cat === cat; })) return;          // 같은 금액 영수증 확인이 남은 구분
       done.push({ t: cat + ' 증빙 ' + n0(sh.length) + '일 맞음', d: sh.slice(0, 5).map(function (d) { return dayDow(d.day); }).join(' · ') + (sh.length > 5 ? ' 외 ' + n0(sh.length - 5) + '일' : '') });
     });
-    if (claim > 0 && claim <= paid + 1) done.push({ t: '주유 영수증 ' + n0(fuelEv.length) + '장', d: '주유 영수증 ' + won0(paid) + ' ≥ 청구 유류비 ' + won0(claim) });
+    if (!fuelCar && claim > 0 && claim <= paid + 1) done.push({ t: '주유 영수증 ' + n0(fuelEv.length) + '장', d: '주유 영수증 ' + won0(paid) + ' ≥ 청구 유류비 ' + won0(claim) });
     if (!miss.length && biz.some(function (t) { return t.end_odometer != null; })) done.push({ t: '계기판 사진', d: '업무 운행 차량 모두 올림' });
     return { list: list, done: done, M: M };
   }
