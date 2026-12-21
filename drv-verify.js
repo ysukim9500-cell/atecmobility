@@ -642,6 +642,15 @@
   function fzFlush() { var w = FZWAIT; FZWAIT = []; w.forEach(function (f) { try { f(); } catch (e) { } }); }
   var STALE_SEEN = {};                       // 열쇠 → 상신 시각이 어긋난 것을 한 번 본 적이 있다
   function fzKey(a) { return a.id + '|' + (a.submitted_at || ''); }
+  /**
+   * 결재 문서의 기간 글 「11.21~12.20」 — 고정본(FZ 의 data.range)이나 결재 카드 요약(FZSUM 의 range)에 상신 때 범위(ms, hi 는 안 듦)가 있으면 그것,
+   * 없으면(2026-10-20 전 문서 · 받기 전) 지금 규칙. 본체 결재함 기간 칸 · 결재 문서 창이 쓴다(2026-12-21 — 상신 뒤 기간 설정이 바뀌어도 문서 내용과 같은 날짜).
+   */
+  function docSpan(a) {
+    var k = fzKey(a), f = FZ[k] || FZSUM[k], r = f ? (f.data ? f.data.range : f.range) : null;
+    var ok = r && typeof r.lo === 'number' && typeof r.hi === 'number' && isFinite(r.lo) && isFinite(r.hi) && r.hi > r.lo;
+    return ok ? C.md(r.lo) + '~' + C.md(r.hi - 1) : keySpan(a.cycle);
+  }
   function apprById(id) {
     return C.state().APPR.filter(function (x) { return String(x.id) === String(id); })[0] || null;
   }
@@ -689,8 +698,9 @@
     if (FZASK === sig) return;
     FZASK = sig;
     var view = C.state().VIEW;
+    // range — 상신 때 기간(data.range 만 · docSpan, 2026-12-21)
     C.apiRetry('/rest/v1/driving_frozen?approval_id=in.(' + need.map(function (a) { return a.id; }).join(',') +
-      ')&select=approval_id,verify,frozen_at')
+      ')&select=approval_id,verify,frozen_at,range:data->range')
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (rows) {
         var by = {};
@@ -1436,13 +1446,19 @@
     (S.ALL_TRIPS || []).forEach(function (t) {
       if (t.start_time >= r.lo && t.start_time < r.hi && S.USERS[t.username] && C.orgMatch(t.username)) has[t.username] = (has[t.username] || 0) + 1;
     });
+    // 1월분에 12월분 2차에서 넘긴 km 만 남은 사람(1월 운행 0건 — C.carryUsers, 2026-12-21)도 상신 전에 넣는다: 1월분을 상신해야 기본지급액이 나간다.
+    //   carry = 그 사람들(줄 글 「12월분 2차 km 넘어옴」). 다른 달은 빈 목록 — 예전 그대로
+    var carry = {};
+    (C.carryUsers ? C.carryUsers(cyc) : []).forEach(function (u) {
+      if (S.USERS[u] && C.orgMatch(u) && !(u in has)) { has[u] = 0; carry[u] = 1; }
+    });
     var sent = {}; acct.forEach(function (a) { sent[a.username] = 1; });
     return {
       done: list.filter(function (a) { return a.status === 'approved'; }),
       going: list.filter(function (a) { return a.status === 'submitted'; }),
       back: acct.filter(function (a) { return a.status === 'rejected' || a.status === 'withdrawn'; }),
       notYet: Object.keys(has).filter(function (u) { return !sent[u]; }),
-      has: has
+      has: has, carry: carry
     };
   }
   function viewFinalB() {
@@ -1497,13 +1513,14 @@
       var rej = a.status === 'rejected', vr = ROWS[keyOf(a.username, cyc)], vs = vr && vr.summary;
       rows.push({ id: String(a.id), doc: a, x: a.username, st: rej ? 'rej' : 'wd', name: C.nameOf(a.username), amt: (a.snapshot || {}).cost,
         stTxt: rej ? '반려' : '상신 전(회수됨)', stCls: rej ? 'bad' : 'warn', sub: esc(unitOf(C.orgPath(a.username))), st2: at(a.submitted_at, '상신'),
-        cnt: '이번 기간 운행 ' + n0(has[a.username] || 0) + '건', acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>',
+        cnt: P.carry[a.username] ? '12월분 2차 km 넘어옴' : '이번 기간 운행 ' + n0(has[a.username] || 0) + '건', acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>',
         menuLabel: C.nameOf(a.username) + ' 님 문서' });
     });
     notYet.forEach(function (u) {
       var vr = ROWS[keyOf(u, cyc)], vs = vr && vr.summary;
       rows.push({ id: 'u:' + u, x: u, st: 'pre', name: C.nameOf(u), amt: null, cnt: '', stTxt: '상신 전', stCls: 'warn', sub: esc(unitOf(C.orgPath(u))),
-        prog2: '이번 기간 운행 ' + n0(has[u] || 0) + '건', st2: '',
+        // 넘긴 km 만 있는 사람(1월 운행 0건 — finPeople carry)은 왜 상신 전인지(서버 마감 안내 자료 줄과 같은 말)
+        prog2: P.carry[u] ? '12월분 2차 km 넘어옴' : '이번 기간 운행 ' + n0(has[u] || 0) + '건', st2: '',
         acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>' });
     });
     // 합계 엑셀 — 이 화면 사람 모두(결재 상태 · 「출력 안 한 것만」 · 이름 찾기와 상관없이 보는 범위 안 모두)가 한 줄씩. 사람이 없으면 단추도 없다
@@ -1772,6 +1789,8 @@
   var FS_NOTE = '총액에는 감가상각비(기본지급액)가 들어가요. 문서의 당월 차량운행비 총계에는 들어가지 않아요.';
   // 12월분 2차(합산 켠 해)이거나 합산 표시(dec) 문서가 있으면 덧붙인다(최종 검토 M3)
   var FS_NOTE_DEC = ' 12월분 2차에서 1월분으로 넘긴 분은 감가상각비가 0이에요. 1월분에 더해서 나가요.';
+  // 합산 켠 해의 1월분이거나 넘긴 km 표시(jan) 문서가 있으면 덧붙인다(2026-12-21) — 감가상각비는 넘긴 km 를 더해 셌는데 업무 km 칸은 그 기간 운행만
+  var FS_NOTE_JAN = ' 1월분 감가상각비는 12월분 2차 km를 더해 셌어요(업무 km 칸은 1월분만).';
   // 지금 자료로 센 1월분 줄의 넘긴 km 를 못 셌을 때(최종 검토 M2) — 파일은 그대로 받는다
   var FS_CARRY = '1월분 감가상각비에 12월분 2차에서 넘긴 km가 빠졌을 수 있어요. 잠시 후 다시 받아 주세요.';
   /** 도구 줄 단추(본체 C.fin.sum.btn — 세 화면 같은 모양). 앞 판 본체(docSum · C.fin.sum 없음)면 단추 없음. */
@@ -1795,11 +1814,12 @@
    * 합계 엑셀의 사람 줄(머리 · 합계 줄 빼고) — 지금 보는 기간 · 보는 범위. 결재 완료 · 결재 중 문서의 고정본은 finSum 이 미리 받아 둔다
    * (아직 안 받은 문서가 있으면 NOT_LOADED 를 던진다 — 지금 자료로 몰래 세지 않는다).
    * 줄 = [사업부, 팀, 파트/센터, 이름, 차량번호, 기간, 상태, 업무 km, 주차비, 통행료, 유류비, 감가상각비, 총액, 아이디, 결재 완료 일시, 결재 번호] — 숫자 칸은 숫자.
-   * 돌려주는 배열에 덧붙임: live = 지금 자료로 센 줄의 계정(1월분 넘긴 km 못 셈 알림 — finSum) · dec = 합산 표시(dec) 고정본이 있거나 합산 켠 12월분 2차(안내 줄).
+   * 돌려주는 배열에 덧붙임: live = 지금 자료로 센 줄의 계정(1월분 넘긴 km 못 셈 알림 — finSum) · dec = 합산 표시(dec) 고정본이 있거나 합산 켠 12월분 2차(안내 줄) ·
+   * jan = 넘긴 km 표시(jan · 넘긴 차 있음) 고정본이 있거나 합산 켠 해의 1월분(안내 줄, 2026-12-21).
    */
   function finSumRows() {
     var S = C.state(), cyc = S.CYCKEY, P = finPeople(cyc), per = cycName(cyc) + ' · ' + keySpan(cyc);
-    var items = [], live = [], dec = !!(C.fin.sum.dec && C.fin.sum.dec(cyc));
+    var items = [], live = [], dec = !!(C.fin.sum.dec && C.fin.sum.dec(cyc)), jan = !!(C.fin.sum.jan && C.fin.sum.jan(cyc));
     P.done.forEach(function (a) { items.push({ a: a, st: 'ok', x: ownArg(a), name: ownLabel(a) }); });
     P.going.forEach(function (a) { items.push({ a: a, st: 'going', x: ownArg(a), name: ownLabel(a) }); });
     P.back.forEach(function (a) { items.push({ a: a, st: a.status === 'rejected' ? 'rej' : 'wd', x: a.username, name: C.nameOf(a.username) }); });
@@ -1822,6 +1842,7 @@
           ds = C.withFrozen(fz.data, function () { return C.docSum(u, a); }); trips = fz.data.trips;
           var bm = fz.data && fz.data.base_merge;
           if (bm && bm.role === 'dec' && bm.self !== true) dec = true;
+          if (bm && bm.role === 'jan' && bm.km && typeof bm.km === 'object' && Object.keys(bm.km).length) jan = true;
         } else { ds = C.sumLive(u, a).doc; trips = S.ALL_TRIPS; live.push(u); }
       } else {
         var L = C.sumLive(u, a);
@@ -1832,7 +1853,7 @@
       return [p.div || '', p.team || '', p.unit || '', nm, plates.join(', '), per, FS_ST[it.st], km, park, toll, fuel, base, park + toll + fuel + base,
         u, C.fin.sum.when(a), a ? String(a.id) : ''];
     });
-    rows.live = live; rows.dec = dec;
+    rows.live = live; rows.dec = dec; rows.jan = jan;
     return rows;
   }
   /** 합계 엑셀 받기 — 결재 완료 · 결재 중 고정본을 받고(20건씩 한 번에 · 받아 둔 것은 그대로) · 상신 전 1월분 넘긴 km 를 센 뒤 줄을 만들어 한 파일로. */
@@ -1876,7 +1897,7 @@
       // 지금 자료로 센 줄 가운데 1월분 넘긴 km 를 못 센 사람이 있으면(2차 고정본을 못 받음) 파일은 받고 알림에 덧붙인다(최종 검토 M2)
       var miss = C.carryMissText ? (rows.live || []).some(function (u) { return !!C.carryMissText(u); }) : false;
       C.fin.sum.save({ title: '운행일지', key: cyc, sheet: '운행일지 합계', cols: FS_COLS, rows: rows, total: C.fin.sum.total(rows, FS_COLS.length, FS_SUM, [7]),
-        note: FS_NOTE + (rows.dec ? FS_NOTE_DEC : ''), warn: miss ? FS_CARRY : '' });
+        note: FS_NOTE + (rows.dec ? FS_NOTE_DEC : '') + (rows.jan ? FS_NOTE_JAN : ''), warn: miss ? FS_CARRY : '' });
     }).catch(function (e) {
       if (e && e.stale) frozenFail(e);
       else if (e && e.notLoaded) C.toast('받는 사이 목록이 바뀌어 합계 엑셀을 만들지 않았어요. 다시 눌러 주세요.', true);
@@ -2237,7 +2258,7 @@
     onGo: function (v) { if (v === 'verify') FRESH = {}; },
     admin: ['a_final'],
     apprExtra: apprExtra, wantSummaries: wantSummaries, beforeSubmit: beforeSubmit, statusVerify: statusVerify,
-    sumText: sumText, pdfFrozen: pdfFrozen, xlsxFrozen: xlsxFrozen, previewBytes: previewBytes,
+    sumText: sumText, pdfFrozen: pdfFrozen, xlsxFrozen: xlsxFrozen, previewBytes: previewBytes, docSpan: docSpan,
     // ★ 주기가 바뀌어도 돌고 있는 검증은 그대로 둔다. 여기서 '안 도는 중'으로 풀면 같은 검증이 겹쳐 돈다.
     onCycle: function () { }
   };

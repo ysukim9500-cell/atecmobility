@@ -564,13 +564,23 @@
           return '<li><b>' + esc(SYS[k].name) + '</b> ' + esc(by[k].join(' · ')) + '</li>';
         });
         if (+r.restamped) lines.push('<li>법인카드 ' + n0(r.restamped) + '줄을 새 기간으로 옮김</li>');
-        var actor = String(r.actor || ''), sql = r.via === 'sql' || /^sql:/.test(actor);
-        var who = sql ? 'SQL로 직접' + (/^sql:/.test(actor) ? ' (' + actor.slice(4) + ')' : actor ? ' (' + C.nameOf(actor) + ')' : '') : C.nameOf(actor);
+        var actor = String(r.actor || ''), sql = r.via === 'sql' || /^sql:/.test(actor), nm = rosterName(actor);
+        // 명부에 없는 이름(자료 정리 때 도구가 남긴 아이디 · 'sql:역할')은 쉬운 말로 — 도구 아이디가 그대로 보였다(2026-12-21)
+        var who = !actor ? (sql ? 'SQL로 직접' : '—') : !nm ? '자료 정리 도구' : sql ? 'SQL로 직접 (' + nm + ')' : nm;
         return '<tr><td class="cys-when">' + esc(when(r.at)) + (r.year ? '<span class="cys-sub">' + esc(r.year + '년 연말') + '</span>' : '') + '</td>' +
           '<td class="cys-who">' + esc(who) + '</td>' +
           '<td class="cys-what">' + (lines.length ? '<ul class="cys-chl">' + lines.join('') + '</ul>' : '<span class="cys-sub">바뀐 기간 없음</span>') + '</td>' +
           '<td class="cys-why">' + (r.note ? esc(r.note) : '<span class="cys-sub">—</span>') + '</td></tr>';
       }).join('') + '</tbody></table>';
+  }
+  /** 「누가」 칸 이름 — 명부(계정 · 사람 목록 · 조직도)에 있는 사람만 이름으로, 없으면 null(→ 「자료 정리 도구」).
+   *  조직도는 그만둔 사람(active false)도 본다. 명부를 아직 못 받았으면 예전처럼 이름 조회 그대로(받은 뒤 화면을 다시 그린다) */
+  function rosterName(u) {
+    if (!u || /^sql:/.test(u)) return null;
+    var S = C.state() || {}, U = S.USERS || {}, P = S.PEOPLE || {}, O = S.ORG || [];
+    if (!Object.keys(U).length && !Object.keys(P).length && !O.length) return C.nameOf(u);
+    var p = U[u] || P[u], o = O.filter(function (x) { return x && x.username === u; })[0];
+    return (p && p.name) || (o && o.name) || (p || o ? u : null);
   }
   function paintLog() { var e = $('cysLog'); if (e) e.innerHTML = logHtml(); }
   function jsonOf(x) { if (typeof x === 'string') { try { return JSON.parse(x); } catch (e) { return null; } } return x; }

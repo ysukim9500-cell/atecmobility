@@ -9,7 +9,7 @@
 
   var DEC_NOTE = '기본지급액은 1월분에 합산해요';
   var DEC_SELF_NOTE = '1월 운행 없음 — 기본지급액을 이 문서에서 받아요';
-  var JAN_LIVE_NOTE = '상신하면 12월분 2차 km를 더해 다시 계산해요';
+  var JAN_LIVE_NOTE = '상신하면 12월분 2차 km를 더하고 이미 받은 금액을 빼서 다시 계산해요';
 
   /** 기본지급액 — 사내 양식 수식(sheetpdf.js basePay 와 같다). */
   function basePay(km) {

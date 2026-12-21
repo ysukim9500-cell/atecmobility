@@ -379,7 +379,7 @@
     var s = R.docName ? R.docName(a.cycle, a.card_no, a.seq) : (C.keyShort ? C.keyShort(a.cycle, a.cycle) : str(a.cycle)) + docSuffix(a.card_no, a.seq);
     return withDup(s, a.card_no, dupOf(a.username, a.cycle));
   }
-  function docLong(a) { return withDup(cycName(a.cycle) + ' (' + R.span(a.cycle) + ')' + docSuffix(a.card_no, a.seq), a.card_no, dupOf(a.username, a.cycle)); }
+  function docLong(a) { return withDup(cycName(a.cycle) + ' (' + docSpan(a) + ')' + docSuffix(a.card_no, a.seq), a.card_no, dupOf(a.username, a.cycle)); }
   /** 파일 이름 조각 — 「_카드1234」(+ 「_추가1」). 여러 카드·번호 없음은 조각 없음(지금 이름 그대로, SPEC §2). */
   function filePiece(card_no, seq) {
     if (card_no == null) return '';
@@ -2051,9 +2051,11 @@
     var sx = nm ? docSuffix(nm.card_no, nm.seq) : '';
     // 「사용자」 칸 — 제출자가 든 문서는 모든 줄 제출자 이름(ERP 카드 명의는 싣지 않는다)
     var all = fz ? !!(window.Filer && a && window.Filer.of(a)) : !!fr;
+    // 기간 글 — 고정본이면 상신 때 범위(2026-12-21: 상신 뒤 기간 설정이 바뀌어도 문서 내용과 같은 날짜)
+    var fzr = fz ? rangeOf(fz.range) : null;
     return {
       meta: { name: p.name, cycleName: cycName(cyc) + ' 법인카드' + sx, mark: mark, docNo: docNo },
-      person: p, periodLabel: cycName(cyc) + ' (' + R.span(cyc) + ')' + sx, boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u), items: docItems(rows, p.name, all), verify: verify,
+      person: p, periodLabel: cycName(cyc) + ' (' + (fzr ? rSpan(fzr) : R.span(cyc)) + ')' + sx, boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u), items: docItems(rows, p.name, all), verify: verify,
       sheets: [{ boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u) }]   // fillSigns 가 결재란 서명을 여기에 채운다(같은 객체)
     };
   }
@@ -2109,6 +2111,20 @@
   var FZWAIT = [];                      // 고정본 요약을 기다리는 쪽(결재 창 다시 그리기)
   function fzFlush() { var w = FZWAIT; FZWAIT = []; w.forEach(function (f) { try { f(); } catch (e) { } }); }
   function fzKey(a) { return a.id + '|' + (a.submitted_at || ''); }
+  /** 상신 때 굳힌 기간 범위 { lo, hi }('YYYY-MM-DD', hi 는 끝 다음 날 — 서버 고정본 data.range). 틀린 값 · 없으면 null. */
+  function rangeOf(r) {
+    var ok = function (s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); };
+    return r && ok(r.lo) && ok(r.hi) && r.hi > r.lo ? { lo: r.lo, hi: r.hi } : null;
+  }
+  /** 굳힌 범위 → 「12.01~12.31」(끝 다음 날의 앞날까지). */
+  function rSpan(r) {
+    var e = new Date(Date.UTC(+r.hi.slice(0, 4), +r.hi.slice(5, 7) - 1, +r.hi.slice(8, 10) - 1));
+    return r.lo.slice(5, 7) + '.' + r.lo.slice(8, 10) + '~' + pad(e.getUTCMonth() + 1) + '.' + pad(e.getUTCDate());
+  }
+  /** 그 결재 건이 상신 때 굳힌 범위 — 고정본(FZ 의 data.range)이나 결재 카드 요약(FZSUM 의 range)에서. 아직 못 받았으면 null. */
+  function fzRange(a) { var k = fzKey(a), f = FZ[k] || FZSUM[k]; return f ? rangeOf(f.data ? f.data.range : f.range) : null; }
+  /** 결재 문서의 기간 글 — 상신 때 범위가 있으면 그것(2026-12-21, 개인경비와 같게), 없으면 지금 규칙. */
+  function docSpan(a) { var r = fzRange(a); return r ? rSpan(r) : R.span(a.cycle); }
   function fetchFrozen(a) {
     var k = fzKey(a);
     if (FZ[k] !== undefined) return Promise.resolve(FZ[k]);
@@ -2183,7 +2199,8 @@
     if (FZASK === s) return;
     FZASK = s;
     var view = C.state().VIEW;
-    rest('/rest/v1/card_frozen?approval_id=in.(' + need.map(function (a) { return a.id; }).join(',') + ')&select=approval_id,verify,frozen_at')
+    // range — 상신 때 기간(data.range 만 · docSpan, 2026-12-21)
+    rest('/rest/v1/card_frozen?approval_id=in.(' + need.map(function (a) { return a.id; }).join(',') + ')&select=approval_id,verify,frozen_at,range:data->range')
       .then(function (rows) {
         var by = {}; (rows || []).forEach(function (x) { by[x.approval_id] = x; });
         need.forEach(function (a) { FZSUM[fzKey(a)] = by[a.id] || null; });
@@ -2249,7 +2266,7 @@
     return '<div class="abrief ' + verdict[0] + '"><div class="abv"><span class="abi">' + (verdict[0] === 'ok' ? '✓' : '!') + '</span><b>' + esc(verdict[1]) + '</b></div>' +
       '<div class="abgrid">' +
       '<div class="abf"><span class="k">청구 금액</span><b>' + won(cost) + '</b><span class="sub">' + catHtml(s.by_cat) + '</span></div>' +
-      '<div class="abf"><span class="k">카드 승인</span><b>' + n0(s.n) + '<small>건</small></b><span class="sub">' + esc(R.span(a.cycle)) + '</span></div>' +
+      '<div class="abf"><span class="k">카드 승인</span><b>' + n0(s.n) + '<small>건</small></b><span class="sub">' + esc(docSpan(a)) + '</span></div>' +
       cmp + '</div><div class="abchk">' + checks.map(function (c) { return '<span class="ck ' + c[0] + '">' + (c[0] === 'ok' ? '✓' : '!') + ' ' + esc(c[1]) + '</span>'; }).join('') + '</div>' +
       (items.length ? '<ul class="abitems">' + items.slice(0, 4).map(function (i) {
         return '<li class="' + i.level + '"><b>' + keepDots(esc(i.title || '')) + '</b>' + (i.detail && !asApprover ? ' — ' + esc(String(i.detail).slice(0, 110)) + (String(i.detail).length > 110 ? '…' : '') : '') + '</li>';
@@ -2261,7 +2278,7 @@
     var kv = function (k, v) { return '<div class="kv"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>'; };
     if (s.cost == null) return '';
     // 꼬리(카드 끝자리·추가 N, 2026-11-03) — 있으면 「 · 」 조각으로(폰에서 줄 끝 「·」·끝자리 갈림 없게, 디자인 검사 M1)
-    var per = esc(cycName(a.cycle)) + ' <span class="dim">(' + esc(R.span(a.cycle)) + ')</span>';
+    var per = esc(cycName(a.cycle)) + ' <span class="dim">(' + esc(docSpan(a)) + ')</span>';
     var sx = withDup(docSuffix(a.card_no, a.seq), a.card_no, dupOf(a.username, a.cycle)).replace(/^ · /, '');
     return kv('기간', sx && C.dnJoin ? C.dnJoin([per].concat(sx.split(' · ').map(esc))) : per + (sx ? esc(' · ' + sx) : '')) +
       kv('구분별', catHtml(s.by_cat)) +
@@ -3121,6 +3138,7 @@
     // 결재함·결재 창 이름 — 긴 이름(「2026년 10월분 (10.01~10.31) · 카드 끝 1234」). {cycle} 만 받으면(문서 아님 — 팀즈 알림 창 등) 꼬리 없음(SPEC §5-6)
     cycName: function (a) { return docLong(a) + ' · 법인카드 지출결의'; },
     cycLabel: function (a) { return docLong(a); },
+    docSpan: docSpan,          // 결재함 기간 칸 둘째 줄(본체 ibPer — 카드 꼬리가 없는 문서, 2026-12-21)
     submitHead: function () {
       // 고른 대상(카드) 줄만(2026-11-03 SPEC §5-4) — 제목 「2026년 10월분 법인카드 상신 · 카드 끝 1234」, 아래 줄 = 기간·건수·금액·빈칸
       //   (고침 1 H1) 창이 붙잡은 대상으로 — 그 대상이 그 사이 바뀌었으면 제목은 그대로 두고 경고(상신은 beforeSubmit 이 멈춘다)

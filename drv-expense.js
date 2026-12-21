@@ -29,11 +29,18 @@
   function xRange(y, m) { var P = CR.byKey('expense', cArg(y, m)); return P ? { lo: P.loMs, hi: P.endMs } : { lo: NaN, hi: NaN }; }
   function parseKey(k) { return CR.parse(k) || { y: NaN, m: NaN }; }
   function xRangeKey(k) { return xRange(parseKey(k)); }
-  function xSpan(y, m) {
-    var r = xRange(y, m), s = C.kd(r.lo), e = C.kd(r.hi - 1);
+  function xSpan(y, m) { return msSpan(xRange(y, m)); }
+  function xSpanKey(k) { return xSpan(parseKey(k)); }
+  /** 범위 { lo, hi }(ms, hi 는 안 듦) → 「09.20~10.19」. */
+  function msSpan(r) {
+    var s = C.kd(r.lo), e = C.kd(r.hi - 1);
     return pad(s.getUTCMonth() + 1) + '.' + pad(s.getUTCDate()) + '~' + pad(e.getUTCMonth() + 1) + '.' + pad(e.getUTCDate());
   }
-  function xSpanKey(k) { return xSpan(parseKey(k)); }
+  /** 띠 글 — 그 기간 첫날 ~ 끝날(「10월 20일 ~ 11월 19일」). */
+  function xDays(k) {
+    var r = xRangeKey(k), s = C.kd(r.lo), e = C.kd(r.hi - 1);
+    return (s.getUTCMonth() + 1) + '월 ' + s.getUTCDate() + '일 ~ ' + (e.getUTCMonth() + 1) + '월 ' + e.getUTCDate() + '일';
+  }
   /** 오늘이 속한 개인경비 기간. 20일부터는 다음 달분(연말 설정이 있으면 그 범위). */
   function xCurrent() { var P = CR.current('expense'); return P.x ? { y: P.y, m: P.m, x: P.x } : { y: P.y, m: P.m }; }
   function cycName(k) { var c = CR.parse(k); return c ? CR.name(c) : String(k || '') + '분'; }
@@ -330,12 +337,14 @@
     return C.head(title) + C.skeleton();
   }
 
-  /** 기간 띠(운행일지의 cycleBand 자리) — 지난 기간을 볼 때, 또는 20일이라 기간이 이미 넘어갔을 때. */
+  /** 기간 띠(운행일지의 cycleBand 자리) — 지난 기간을 볼 때, 또는 20일이라 기간이 이미 넘어갔을 때.
+   *  그 기간의 날짜는 엔진 범위로 적는다(2026-12-21 — 연말 설정이면 「20일 ~ 다음 달 19일」이 아니다. 예: 12월분이 11월 20일 ~ 12월 31일). */
   function band() {
     var S = C.state(), cur = xCurrent();
     if (C.cmpCycle(S.CYC, cur) >= 0) return '';
-    return '<div class="cycband"><span>' + ic('cal', 15) + '지난 기간인 <b>' + esc(cycName(S.CYCKEY)) + ' (' + esc(xSpanKey(S.CYCKEY)) +
-      ')</b> 내역을 보고 있어요. 개인경비는 <b>20일 ~ 다음 달 19일</b>이 한 기간이에요.</span>' +
+    return '<div class="cycband"><span>' + ic('cal', 15) + '지난 기간인 <b>' + esc(cycName(S.CYCKEY)) +
+      // 「이 기간은」 · 날짜는 한 덩이(360 에서 「이」만 윗줄 끝에 남았다)
+      '</b> 내역을 보고 있어요. 이 기간은 <b style="white-space:nowrap">' + esc(xDays(S.CYCKEY)) + '</b>이에요.</span>' +
       '<button class="btn sm" data-cyc="' + cur.y + '-' + cur.m + (cur.x || '') + '">이번 기간(' + esc(CR.short(cur)) + ' ' + esc(xSpan(cur)) + ')으로 →</button></div>';
   }
   function tag(key) {
@@ -1348,9 +1357,10 @@
         usage: it.usage || '', note: it.note || '', path: it.photo_path || '' };
     });
   }
-  function periodLabel(cyc) { var r = xRangeKey(cyc); return cycName(cyc) + '  (기간 : ' + C.ymd(r.lo) + ' ~ ' + C.ymd(r.hi - 1) + ')'; }
+  /** fr = 상신 때 굳힌 범위(고정본 문서 — rangeOf). 없으면 지금 규칙. */
+  function periodLabel(cyc, fr) { var r = fr || xRangeKey(cyc); return cycName(cyc) + '  (기간 : ' + C.ymd(r.lo) + ' ~ ' + C.ymd(r.hi - 1) + ')'; }
   /** 엑셀 제목 아래 줄 — 「2026년 10월분 (2026-09-20 ~ 2026-10-19)」. */
-  function periodText(cyc) { var r = xRangeKey(cyc); return cycName(cyc) + ' (' + C.ymd(r.lo) + ' ~ ' + C.ymd(r.hi - 1) + ')'; }
+  function periodText(cyc, fr) { var r = fr || xRangeKey(cyc); return cycName(cyc) + ' (' + C.ymd(r.lo) + ' ~ ' + C.ymd(r.hi - 1) + ')'; }
   /** 상신 전 미리 보기(고정본 아님)의 내 문서면 법인차 계정의 지금 제출자(조직도 줄, 2026-12-01) — 그 밖은 null. */
   function filerOf(u, fz) { return !fz && u === me() && C.filerNow ? C.filerNow('expense') : null; }
   function personOf(u, fz) {
@@ -1366,9 +1376,11 @@
     //   담당 칸 — 상신 전(·반려·회수 뒤) 본인 문서면 지금 내 서명(운행일지 boxesOf 와 같게, 2026-10-14). 법인차 계정은 서명 없이 제출자 이름 · 대표이사 칸은 제출자로
     var filed = !!fz, boxes = C.docBoxes(a, p.name, C.liveSign ? C.liveSign(u) : null, fr || u, filed);   // filed — 고정본이면 반려·회수 뒤에도 상신 때 결재란 그대로(2026-10-16 6차)
     var its = docItems(rows);
+    // 기간 글 — 고정본이면 상신 때 범위(2026-12-21: 상신 뒤 기간 설정이 바뀌어도 문서 내용과 같은 날짜)
+    var fr = fz ? rangeOf(fz.range) : null;
     return {
       meta: { name: p.name, cycleName: cycName(cyc) + ' 개인경비', mark: mark, docNo: docNo },
-      person: p, periodLabel: periodLabel(cyc), periodText: periodText(cyc), boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u), items: its, verify: verify,
+      person: p, periodLabel: periodLabel(cyc, fr), periodText: periodText(cyc, fr), boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u), items: its, verify: verify,
       sheets: [{ boxes: boxes, boxLabels: C.boxLabels(a, filed, fr || u) }]   // fillSigns 가 결재란 서명을 여기에 채운다(같은 객체)
     };
   }
@@ -1408,6 +1420,14 @@
   var FZWAIT = [];                      // 고정본 요약을 기다리는 쪽(결재 창 다시 그리기)
   function fzFlush() { var w = FZWAIT; FZWAIT = []; w.forEach(function (f) { try { f(); } catch (e) { } }); }
   function fzKey(a) { return a.id + '|' + (a.submitted_at || ''); }
+  /** 상신 때 굳힌 기간 범위 { lo, hi }(ms, hi 는 안 듦 — 서버 고정본 data.range). 틀린 값 · 없으면 null. */
+  function rangeOf(r) {
+    return r && typeof r.lo === 'number' && typeof r.hi === 'number' && isFinite(r.lo) && isFinite(r.hi) && r.hi > r.lo ? { lo: r.lo, hi: r.hi } : null;
+  }
+  /** 그 결재 건이 상신 때 굳힌 범위 — 고정본(FZ 의 data.range)이나 결재 카드 요약(FZSUM 의 range)에서. 아직 못 받았으면 null. */
+  function fzRange(a) { var k = fzKey(a), f = FZ[k] || FZSUM[k]; return f ? rangeOf(f.data ? f.data.range : f.range) : null; }
+  /** 결재 문서의 기간 글 「11.20~12.19」 — 상신 때 범위가 있으면 그것(2026-12-21: 상신 뒤 기간 설정이 바뀌어도 문서 내용과 같은 날짜), 없으면 지금 규칙. */
+  function docSpan(a) { var r = fzRange(a); return r ? msSpan(r) : xSpanKey(a.cycle); }
   function fetchFrozen(a) {
     var k = fzKey(a);
     if (FZ[k] !== undefined) return Promise.resolve(FZ[k]);
@@ -1436,7 +1456,7 @@
     // 결재 완료본에는 검증 결과 쪽을 붙이지 않는다(2026-10-14 사용자 — 출력물엔 필요 없다). 결재 중 문서에는 그대로 — 결재자가 본다.
     if (done) d = Object.assign({}, d, { verify: null });
     return pdfOpts(d, { title: done ? '결재 완료 문서 — 개인경비' : a.status === 'submitted' ? '결재 문서 — 개인경비' : '상신했던 문서 — 개인경비',
-      sub: d.person.name + ' · ' + cycName(a.cycle) + ' (' + xSpanKey(a.cycle) + ')',
+      sub: d.person.name + ' · ' + cycName(a.cycle) + ' (' + docSpan(a) + ')',
       file: '개인경비_지출명세_' + C.vx.safeName(d.person.name) + '_' + a.cycle + ({ '': '_결재완료', pending: '_결재중', rejected: '_반려', withdrawn: '_회수' }[d.meta.mark]) + '.pdf',
       expect: (a.snapshot || {}).cost, expectName: '상신 때 집계한 금액' });
   }
@@ -1703,7 +1723,8 @@
     if (FZASK === s) return;
     FZASK = s;
     var view = C.state().VIEW;
-    rest('/rest/v1/expense_frozen?approval_id=in.(' + need.map(function (a) { return a.id; }).join(',') + ')&select=approval_id,verify,frozen_at')
+    // range — 상신 때 기간(data.range 만 · docSpan, 2026-12-21)
+    rest('/rest/v1/expense_frozen?approval_id=in.(' + need.map(function (a) { return a.id; }).join(',') + ')&select=approval_id,verify,frozen_at,range:data->range')
       .then(function (rows) {
         var by = {}; (rows || []).forEach(function (x) { by[x.approval_id] = x; });
         need.forEach(function (a) { FZSUM[fzKey(a)] = by[a.id] || null; });
@@ -1776,7 +1797,7 @@
     return '<div class="abrief ' + verdict[0] + '"><div class="abv"><span class="abi">' + (verdict[0] === 'ok' ? '✓' : '!') + '</span><b>' + esc(verdict[1]) + '</b></div>' +
       '<div class="abgrid">' +
       '<div class="abf"><span class="k">청구 금액</span><b>' + won(cost) + '</b><span class="sub">' + byHtml(s) + '</span></div>' +
-      '<div class="abf"><span class="k">영수증</span><b>' + n0(s.n) + '<small>장</small></b><span class="sub">' + esc(xSpanKey(a.cycle)) + '</span></div>' +
+      '<div class="abf"><span class="k">영수증</span><b>' + n0(s.n) + '<small>장</small></b><span class="sub">' + esc(docSpan(a)) + '</span></div>' +
       cmp +
       '<div class="abf"><span class="k">식비 13,000원 초과</span><b>' + n0(s.meal_over || 0) + '<small>건</small></b><span class="sub">참고(알림만)</span></div>' +
       // 딱지 앞 표시 — ok ✓ · warn·bad ! · 참고(info)는 표시 없이 회색 딱지(.ck 기본 모양)
@@ -1790,7 +1811,7 @@
     var s = a.snapshot || {};
     var kv = function (k, v) { return '<div class="kv"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>'; };
     if (s.cost == null) return '';
-    return kv('기간', esc(cycName(a.cycle)) + ' <span class="dim">(' + esc(xSpanKey(a.cycle)) + ')</span>') +
+    return kv('기간', esc(cycName(a.cycle)) + ' <span class="dim">(' + esc(docSpan(a)) + ')</span>') +
       kv('구분별', byHtml(s)) +
       // 식비 13,000원 초과 수는 참고(경고 색 없음, 2026-11-02 고침 1차) — 비고가 안 된 줄은 검증의 X07 이 확인 필요로 말한다.
       //   이름 칸(86px)은 「식비」만, 「13,000원 초과」는 값 칸에 — 이름 칸이 두 줄로 갈렸다(고침 2차, 화면 검토 U-L7). 한 줄로 「식비 · 13,000원 초과 N건」
@@ -2495,8 +2516,10 @@
     extra: extra,
     previewBytes: previewBytes,
     wantSummaries: wantSums,
-    cycName: function (a) { return cycName(a.cycle) + ' (' + xSpanKey(a.cycle) + ') · 개인경비 지출결의'; },
-    cycLabel: function (a) { return cycName(a.cycle) + ' (' + xSpanKey(a.cycle) + ')'; },
+    // 기간 날짜는 그 문서가 상신 때 굳힌 범위(docSpan — 고정본 요약을 받기 전 · {cycle} 만 받으면 지금 규칙, 2026-12-21)
+    cycName: function (a) { return cycName(a.cycle) + ' (' + docSpan(a) + ') · 개인경비 지출결의'; },
+    cycLabel: function (a) { return cycName(a.cycle) + ' (' + docSpan(a) + ')'; },
+    docSpan: docSpan,
     submitHead: function () {
       var S = C.state(), x = ITEMS[itemKey(false, S.CYCKEY)], rows = ((x && x.rows) || []).filter(function (it) { return it.username === me(); });
       var T = sums(rows), warn = [];

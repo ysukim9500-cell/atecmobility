@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="9bcb203146">
+<meta charset="utf-8"><meta name="atec-ver" content="8e57f4761a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=9bcb203146"></script>
-<script src="base-merge.js?v=9bcb203146"></script>
+<script src="cycle-rules.js?v=8e57f4761a"></script>
+<script src="base-merge.js?v=8e57f4761a"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=9bcb203146"></script>
+<script src="login-mail.js?v=8e57f4761a"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=9bcb203146"></script>
-<script src="admin-watch.js?v=9bcb203146"></script>
+<script src="live.js?v=8e57f4761a"></script>
+<script src="admin-watch.js?v=8e57f4761a"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -2030,7 +2030,8 @@ footer .wrap{font-size:13px}
     // cm 법인카드 이번 기간 달 상태(cardMonth) · lv 법인카드에 살아 있는 문서(결재 중·완료)가 있나 — 「내역 없음」 효력이 되지 않는다
     //   cl 법인카드 기간 열쇠 → 읽은 줄([{ id, approval_id }]) — 조용히 다시 읽기에서 줄을 잠깐 못 읽으면 이 줄로 센다(2026-11-03 합치기)
     var now = Date.now(), R = deadlines(now), prevL = quiet ? LIVE : null;
-    var L = { u: who, done: false, bad: {}, st: {}, ro: {}, inbox: {}, prev: {}, has: {}, pv: {}, nm: {}, none: {}, key: {}, hasMiss: {}, cm: {}, lv: {}, cl: {} };
+    //   cy 운행일지 이번 기간이 넘긴 km 만 있는 1월분(1월 운행 0건 · 12월분 2차에서 넘긴 km 남음 — 2026-12-21, carryQ · carryRow)
+    var L = { u: who, done: false, bad: {}, st: {}, ro: {}, inbox: {}, prev: {}, has: {}, pv: {}, nm: {}, none: {}, key: {}, hasMiss: {}, cm: {}, lv: {}, cl: {}, cy: {} };
     LIVE_AT = now;
     if (quiet) LIVE_Q = L;
     else { LIVE = L; LIVE_Q = null; document.body.removeAttribute('data-live'); }
@@ -2087,7 +2088,14 @@ footer .wrap{font-size:13px}
         }));
       } else {
         // 이번 기간 자료 — 결재 상태와 나란히 읽는다(기다리는 시간이 늘지 않게). 못 읽으면 모름(「내역 없음」 단추·효력 없음)
-        if (P) jobs.push(get(dataQ(k, P)).then(function (r2) { L.has[k] = !!(r2 && r2.length); }, function () { L.hasMiss[k] = 1; }));
+        //   운행일지 1월분이면 12월분 2차에서 넘긴 km 도 자료(2026-12-21 — 서버 remindCounts carry · 운행일지 화면 carryN 과 같은 판정): 그 사람 2차 결재 건을
+        //   함께 읽고(carryQ — 1월분이 아니면 읽지 않는다) 넘긴 km 만 있으면 cy — 「오늘 할 일」이 상신하라고 말하고 「내역 없음」 단추는 없다(has 참)
+        var cq = k === 'd' ? carryQ(x.key, wq) : null;
+        if (P) jobs.push(Promise.all([get(dataQ(k, P)), cq ? get(cq) : null]).then(function (r2) {
+          var trip = !!(r2[0] && r2[0].length), cy = !!cq && carryRow(r2[1]);
+          L.has[k] = trip || cy;
+          if (cy && !trip) L.cy[k] = 1;
+        }, function () { L.hasMiss[k] = 1; }));
         // steps 도 받는다 — 관리자가 정정으로 다시 연 건(상태는 rejected, 칸에 reopened_by)을 「반려됨」이 아니라 「정정 중」으로(2026-10-21 매뉴얼 로봇,
         //   운행일지 화면 apprStatusText·reopenInfo 와 같은 판정)
         jobs.push(get(t + '?select=cycle,status,submitted_at,steps&username=eq.' + wq + '&cycle=in.(' + keys.map(encodeURIComponent).join(',') + ')&order=submitted_at.desc')
@@ -2102,7 +2110,13 @@ footer .wrap{font-size:13px}
             // 상신 전·반려·회수 — 그 기간 자료를 센다. 상신 전은 자료가 있을 때만 남기고(운행일지 화면 prevPending 과 같은 생각),
             //   반려·회수는 자료와 상관없이 남기되 0건이면 「내역 없음」 단추를 붙인다(2026-11-02). 남길지는 표시까지 다 읽은 뒤(liveNone)
             var p = L.pv[k] = { key: pv.key, st: ps, hi: pv.hi, ro: reopened(rowOf(pv.key)) };
-            return get(dataQ(k, pv)).then(function (r2) { p.has = !!(r2 && r2.length); }, function () { p.miss = 1; });
+            //   지난 기간이 1월분이면 넘긴 km 도 자료(이번 기간과 같은 판정 — 2026-12-21) · 넘긴 km 만 있으면 cy
+            var pq = k === 'd' ? carryQ(pv.key, wq) : null;
+            return Promise.all([get(dataQ(k, pv)), pq ? get(pq) : null]).then(function (r2) {
+              var trip = !!(r2[0] && r2[0].length), cy = !!pq && carryRow(r2[1]);
+              p.has = trip || cy;
+              if (cy && !trip) p.cy = 1;
+            }, function () { p.miss = 1; });
           }).catch(function () { L.bad[k] = 1; delete L.st[k]; delete L.ro[k]; delete L.pv[k]; }));
       }
       // 지금 내 차례인 결재 건(결재선의 지금 칸 = 나) — 운행일지 결재함 inbox() 와 같은 판정
@@ -2144,10 +2158,13 @@ footer .wrap{font-size:13px}
           if (!(k in L.inbox)) { if (k in old.inbox) L.inbox[k] = old.inbox[k]; else ok = false; }
           if (ok) { delete L.bad[k]; held.push(k); }
         });
-        Object.keys(L.hasMiss).forEach(function (k) { if (old.key[k] === L.key[k] && old.has[k] !== undefined) { L.has[k] = old.has[k]; held.push(k); } });
+        // 넘긴 km 만 있음(cy)도 자료 있나(has)와 같은 읽기의 것 — 함께 읽어 둔 것으로(2026-12-21)
+        Object.keys(L.hasMiss).forEach(function (k) {
+          if (old.key[k] === L.key[k] && old.has[k] !== undefined) { L.has[k] = old.has[k]; if (old.cy && old.cy[k]) L.cy[k] = old.cy[k]; held.push(k); }
+        });
         Object.keys(L.pv).forEach(function (k) {
           var p = L.pv[k], q = old.pv[k];
-          if (p.miss && q && q.key === p.key && q.has !== undefined) { p.has = q.has; delete p.miss; held.push(k); }
+          if (p.miss && q && q.key === p.key && q.has !== undefined) { p.has = q.has; if (q.cy) p.cy = q.cy; delete p.miss; held.push(k); }
         });
         // 「내역 없음」 표시를 잠깐 못 읽었으면(일시 오류) 읽어 둔 표시 그대로 — 같은 기간 열쇠들을 읽었을 때만(2026-11-02 재검토 R1 — 그 한 번
         //   표시가 없는 것으로 그려 마감 D-day·할 일 줄이 다시 보였다). 읽어 둔 표시가 없으면(첫 읽기도 못 읽음 · 표가 없는 서버) 표시 없음 그대로
@@ -2178,7 +2195,7 @@ footer .wrap{font-size:13px}
     Object.keys(v).sort().forEach(function (k) { o[k] = sigSort(v[k]); });
     return o;
   }
-  function liveSig(L) { return JSON.stringify(sigSort([L.st, L.ro, L.inbox, L.prev, L.has, L.nm, L.nmRead, L.none, L.key, L.cm || null, L.lv || null])); }
+  function liveSig(L) { return JSON.stringify(sigSort([L.st, L.ro, L.inbox, L.prev, L.has, L.nm, L.nmRead, L.none, L.key, L.cm || null, L.lv || null, L.cy || null])); }
   /** 탭으로 돌아오면(visibilitychange · 앞뒤 이동 캐시 pageshow) — 마지막으로 읽은 지 30초가 넘었으면 조용히 다시 읽는다(2026-11-02).
    *  읽는 중·로그인 전·창(로그인·「내역 없음」 확인 등)이 열려 있으면 하지 않는다. 시험은 window.__NAV_REFRESH_MS 로 30초를 줄인다. */
   function liveWake() {
@@ -2303,6 +2320,22 @@ footer .wrap{font-size:13px}
     else { var s = hint[k + 's']; st = s && s.cyc === x.key ? (s.st || '') : null; }
     // LIVE 가 이 갈래를 못 읽었을 때만 — 운행일지 화면이 적어 둔 그 기간의 효력(hint.none = { d, x, c }, 작업 2 약속 · 같은 기간 열쇠일 때)
     return st !== null && st !== 'submitted' && st !== 'approved' && hint.none && hint.none[k] === true ? 'none' : st;
+  }
+  /** 연말 기본지급액(2026-12-21) — 운행일지 1월분(key)이면 그 사람(wq — 주소에 넣을 아이디) 12월분 2차 결재 건(상태 · 요약)을 읽을 주소, 아니면 null.
+   *  그 해 운행일지 2차 기간이 규칙에 있을 때만(운행일지 화면 carryOpen · 서버 carryPending 과 같다) — 다른 달 · 2차 기간이 없는 해는 읽지 않는다(예전 그대로). */
+  function carryQ(key, wq) {
+    var c = CR.parse(String(key || ''));
+    if (!c || c.m !== 1 || c.x) return null;
+    var dk = CR.key({ y: c.y - 1, m: 12, x: 'b' });
+    if (!CR.byKey('driving', dk)) return null;
+    return 'driving_approvals?select=status,snapshot&username=eq.' + wq + '&cycle=eq.' + encodeURIComponent(dk) + '&limit=1';
+  }
+  /** 읽은 2차 결재 건(rows — carryQ 답)에 1월분으로 넘긴 km 가 남았나 — 결재 완료 · 합산 표시(dec) · 「이 문서에서 받기」 아님 · 2차 업무 운행 있음
+   *  (운행일지 화면 carryOpen · 서버 carryOpenOf 와 같은 판정). 참이면 1월 운행이 0건이어도 1월분을 상신해야 그 기본지급액이 나간다. */
+  function carryRow(rows) {
+    var a = Array.isArray(rows) ? rows[0] : null, s = a && a.snapshot && typeof a.snapshot === 'object' ? a.snapshot : null;
+    var bm = s ? s.base_merge : null, n = s ? Number(s.biz_trips) : NaN;
+    return !!a && a.status === 'approved' && !!bm && typeof bm === 'object' && !Array.isArray(bm) && bm.role === 'dec' && bm.self !== true && isFinite(n) && n > 0;
   }
   /** 관리자가 정정으로 다시 연 건인가 — 서버는 정정 열기를 status 'rejected' + 결재선 칸의 reopened_by 로 적는다(운행일지 화면 reopenInfo 와 같다). */
   function reopened(a) {
@@ -2431,6 +2464,8 @@ footer .wrap{font-size:13px}
     };
     // 운행일지 단계(hint 가 없을 때 한 번 물어 둔 것 — 같은 사람·같은 기간)
     var sq = STEPQ && STEPQ.k === m.username + '|' + cyc ? STEPQ.st : null;
+    // 넘긴 km 만 있는 1월분(LIVE.cy — 2026-12-21)은 운행일지 화면(stepNow)처럼 지금 단계 3(검증·상신) — 1 · 2단계에 할 일이 없다. 저장한 단계가 더 뒤면 그대로
+    if (sq != null && sq < 3 && LIVE && LIVE.u === m.username && LIVE.done && LIVE.cy && LIVE.cy.d && LIVE.key.d === cyc) sq = 3;
     put('mineD', dParts(stTxt() || (sq ? STEP_NM[Math.min(sq, 4)] || '' : '')), ib.d);
     put('mineX', kParts('x'), ib.x);
     put('mineC', kParts('c'), ib.c);
@@ -2537,9 +2572,17 @@ footer .wrap{font-size:13px}
       if (k === 'd') {
         // 운행일지 줄이 여럿(남은 일)이어도 「내역 없음」은 첫 줄에 하나만(아래 그리기에서 같은 갈래·기간은 한 번)
         var td = hint && hint.todo && hint.todo.cyc === cycOfDue(x) ? hint.todo : null, at = td ? whenOf(td.at) + ' 기준' : '';
+        // 넘긴 km 만 있는 1월분(2026-12-21) — 들어올 때 읽은 값(LIVE.cy) 먼저, 그 갈래 자료를 못 읽었으면 운행일지 화면이 적어 둔 것(hint.todo.carry).
+        //   「운행 기록 없음」 · 「내역 없음」이 아니라 상신해야 12월분 2차 km 의 기본지급액이 나간다고 · 검증·상신 화면으로
+        var cy = LIVE && LIVE.u === m.username && LIVE.done && LIVE.key.d === x.key && LIVE.has.d !== undefined ? !!(LIVE.cy && LIVE.cy.d) : !!(td && td.carry);
         if (td && td.list && td.list.length) {
           td.list.slice(0, 3).forEach(function (it) { rows.push({ k: 'd', key: x.key, nm: nm, t: it.t, s: it.d, due: due, note: at, b: '처리하기', href: closeAt, quiet: quiet }); });
           if (td.n > 3) rows.push({ k: 'd', key: x.key, nm: nm, t: '그 밖의 남은 일 ' + (td.n - 3) + '건', s: '운행일지 ‘월 마감’에 모두 있어요.', due: due, note: at, b: '들어가기', href: closeAt, quiet: quiet });
+        } else if (cy) {
+          //   결재 상태를 못 읽었으면(quiet — 자료는 읽음) 「아직 상신 전」이라 하지 않는다(개인경비 · 법인카드 줄과 같은 말: 들어가서 확인)
+          rows.push({ k: 'd', key: x.key, nm: false, t: '운행일지 ' + mon + (quiet ? ' 마감' : ' 아직 상신 전'),
+            s: '12월분 2차 km가 넘어와 있어요. ' + (quiet ? '상신했는지 들어가서 확인하세요.' : '상신해야 기본지급액이 나가요.'),
+            due: due, note: until, b: quiet ? '들어가서 확인' : '상신 준비', href: verifyAt, quiet: quiet });
         } else if (td && (td.empty || !(td.step >= 1))) {
           // 새 기간에 아직 운행이 없다 — 「남은 일 없음 — 0단계 차례」가 아니라(2026-10-20 V3 B10)
           rows.push({ k: 'd', key: x.key, nm: nm, t: '운행일지 ' + mon + ' 운행 기록 없음', s: '앱에서 운행을 기록하면 여기에 모여요.', due: due, note: at, b: '들어가기', href: closeAt, quiet: quiet });
@@ -2569,8 +2612,10 @@ footer .wrap{font-size:13px}
       //   법인카드는 문서가 여럿이거나 살아 있는 문서에 열린 줄이 더 있으면 작은 글 앞에 「상신 전 N줄」(p.cm — 2026-11-03 추가 상신), 살아 있는 문서(p.lv)가 있으면 「내역 없음」 단추 없음
       late.push({ k: k, key: p.key, nm: !!LIVE.nmRead && p.has === false && !p.lv && !reo, dday: -past, ro: reo, t: KN[k] + ' ' + CR.short(p.key) + (p.st === 'rejected' ? ' ' + rejWord(p.ro) : p.st === 'withdrawn' ? ' 회수됨' : ' 아직 상신 전'),
         // 지난 기간도 반려면 고쳐서, 회수면 다시 — 그냥 「상신해 주세요」면 그대로 다시 올리라는 말로 읽혔다(2026-10-24 검수)
+        //   넘긴 km 만 있는 지난 1월분(p.cy — 2026-12-21)은 왜 상신해야 하는지
         s: cardLeft(p.cm) + (reo ? '정정 사유를 확인하고 고쳐서 다시 상신하세요.' : p.st === 'rejected' ? '마감이 지났어요. 반려 사유를 확인하고 고쳐서 다시 상신해 주세요.'
-          : p.st === 'withdrawn' ? '마감이 지났어요. 다시 상신해 주세요.' : '마감이 지났어요. 지금 상신해 주세요.'), due: reo ? ['', '정정'] : ['warn', ddWord(-past)],
+          : p.st === 'withdrawn' ? '마감이 지났어요. 다시 상신해 주세요.' : p.cy ? '마감이 지났어요. 상신해야 12월분 2차 km의 기본지급액이 나가요.'
+          : '마감이 지났어요. 지금 상신해 주세요.'), due: reo ? ['', '정정'] : ['warn', ddWord(-past)],
         note: mdOf(hi) + ' 마감', b: reo ? '다시 상신' : '상신하러 가기', href: VERIFY_OF[k] + '/' + p.key });
     });
     rows = late.concat(rows);
