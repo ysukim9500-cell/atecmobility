@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="f182ef4809">
+<meta charset="utf-8"><meta name="atec-ver" content="cf8cbbfd51">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=f182ef4809"></script>
-<script src="base-merge.js?v=f182ef4809"></script>
+<script src="cycle-rules.js?v=cf8cbbfd51"></script>
+<script src="base-merge.js?v=cf8cbbfd51"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=f182ef4809"></script>
+<script src="login-mail.js?v=cf8cbbfd51"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=f182ef4809"></script>
-<script src="admin-watch.js?v=f182ef4809"></script>
+<script src="live.js?v=cf8cbbfd51"></script>
+<script src="admin-watch.js?v=cf8cbbfd51"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -2798,8 +2798,9 @@ footer .wrap{font-size:13px}
 
   /* ── 첫 화면 오른쪽: 마감 일정 ──────────────────────────────────────────────
      ★ 소식 한 줄 — 바꿀 때는 이 글자만 고친다(빈 글자 '' 면 줄을 감춘다).                                      */
-  var NEWS = '법인카드 지출결의가 열렸어요. 결재 차례는 팀즈나 회사 메일로 알려 드려요.';
-  var NEWS_UNTIL = '2026-10-31';   // 이 날(KST)까지만 보인다 — 지나면 줄을 감춘다(2026-10-19 웹 사용성 1차). 새 소식이면 둘 다 고친다.
+  var NEWS = '개인경비 12월분은 12.31까지예요(11.20~12.31). 이미 상신했는데 더 올릴 영수증이 있으면 회수하거나 반려받은 뒤 다시 상신해 주세요.';
+  // 이 기간(KST, 두 끝 포함)에만 보인다 — 밖이면 줄을 감춘다(2026-10-19 웹 사용성 1차 · 2026-12-21 시작 날 더함). 새 소식이면 셋 다 고친다.
+  var NEWS_FROM = '2026-12-21', NEWS_UNTIL = '2027-01-04';
   /* 규칙(모두 KST 날짜로만 센다 — 시각은 보지 않는다):
      · 개인경비 지출결의  기간 20일~19일. 오늘이 19일 이하면 이번 달 19일이 마감, 20일부터는 다음 달 19일.
      · 운행일지           기간 21일~20일. 오늘이 20일 이하면 이번 달 20일이 마감, 21일부터는 다음 달 20일.
@@ -2916,7 +2917,8 @@ footer .wrap{font-size:13px}
         '<span class="due-m">' + due + '</span></span>' +
         '<span class="dside">' + (first ? '<span class="due"><span class="chip1">가장 먼저</span> · ' + due + '</span>' : '<span class="due">' + due + '</span>') + '</span></li>';
     }).join('');
-    var newsOn = !!NEWS && (!NEWS_UNTIL || new Date(R.today).toISOString().slice(0, 10) <= NEWS_UNTIL);
+    var nday = new Date(R.today).toISOString().slice(0, 10);
+    var newsOn = !!NEWS && (!NEWS_FROM || nday >= NEWS_FROM) && (!NEWS_UNTIL || nday <= NEWS_UNTIL);
     $('dlNewsT').textContent = newsOn ? NEWS : ''; $('dlNews').hidden = !newsOn;
   }
   renderDeadlines();

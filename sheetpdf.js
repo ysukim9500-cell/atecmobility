@@ -269,7 +269,8 @@
     });
   };
 
-  /** 한 줄 글자(칸 없이). align 은 x 를 기준으로 한다. 폭이 주어지면 그 안에 들어가게 줄인다. */
+  /** 한 줄 글자(칸 없이). align 은 x 를 기준으로 한다. 폭이 주어지면 그 안에 들어가게 줄인다.
+   *  color = 회색 한 숫자(0 검정 ~ 1 흰색) 또는 [r, g, b](칸 fill 과 같은 꼴). */
   Ctx.prototype.text = function (s, x, yTop, o) {
     o = o || {};
     var size = o.size || 9, bold = !!o.bold, f = this.font(bold);
@@ -279,7 +280,7 @@
     var tx = o.align === 'right' ? x - tw : o.align === 'center' ? x - tw / 2 : x;
     this.page.drawText(s, {
       x: tx, y: this.ph - (yTop + size * 0.85), size: size, font: f,
-      color: o.color != null ? this.gray(o.color) : this.black
+      color: o.color == null ? this.black : Array.isArray(o.color) ? this.lib.rgb(o.color[0], o.color[1], o.color[2]) : this.gray(o.color)
     });
     return tw;
   };
@@ -402,10 +403,11 @@
       { w: sw[5], t: sh.quarterLabel || '', size: 8.5, align: 'right', padX: 2.4 * MM }
     ], { minH: 7 * MM });
     if (bp && bp.note) {
-      // 표 아래 범례와 같은 꼴(칸 없이 한 줄 · 회색 · 왼쪽 MX) — 본문 폭보다 길면 맞을 때까지 줄인다(칸 글자와 같은 0.2pt 씩 · 4.5pt 까지)
+      // 칸 없이 한 줄 · 왼쪽 MX — 기본지급액의 근거라 굵은 파랑으로 눈에 띄게(2026-12-21 사용자 「볼드 · 색」, 예전엔 회색 7.5pt).
+      //   본문 폭보다 길면 맞을 때까지 줄인다(칸 글자와 같은 0.2pt 씩 · 4.5pt 까지)
       c.y += 1.4 * MM;
-      c.text(bp.note, MX, c.y, { size: 7.5, color: 0.3, maxW: CW });
-      c.y += 7.5 * LH;
+      c.text(bp.note, MX, c.y, { size: 8, bold: true, color: [0.08, 0.3, 0.62], maxW: CW });
+      c.y += 8 * LH;
     }
     c.y += 3 * MM;
     return drawSheetBody(c, sh, calc, t);
