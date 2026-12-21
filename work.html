@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="9486faddc5">
+<meta charset="utf-8"><meta name="atec-ver" content="f182ef4809">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=9486faddc5"></script>
-<script src="base-merge.js?v=9486faddc5"></script>
+<script src="cycle-rules.js?v=f182ef4809"></script>
+<script src="base-merge.js?v=f182ef4809"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=9486faddc5"></script>
+<script src="login-mail.js?v=f182ef4809"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=9486faddc5"></script>
-<script src="admin-watch.js?v=9486faddc5"></script>
+<script src="live.js?v=f182ef4809"></script>
+<script src="admin-watch.js?v=f182ef4809"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -2526,31 +2526,34 @@ footer .wrap{font-size:13px}
       var nm = nmOk(x, st);
       // 법인카드 — 문서가 여럿이거나 살아 있는 문서에 열린 줄이 더 있으면 작은 글 앞에 「상신 전 N줄」(2026-11-03 추가 상신 · SPEC §5-8). 줄은 그대로 하나(들어가서 카드를 고른다)
       var cv = k === 'c' ? cardView(x, hint, m) : null, lw = cardLeft(cv);
+      // 줄 단추가 열 주소 — 이 화면의 기간이 운행일지 화면의 처음 기간과 다를 때(x.pin — 2026-12-21: 이 화면은 2차를 바로 보이지만
+      //   운행일지 화면은 마감 뒤 이틀 동안 1차를 먼저 연다)만 기간 키를 붙인다. 평소에는 예전 주소 그대로. 지난 기간 줄(late)은 예전부터 키를 붙인다.
+      var tail = x.pin ? '/' + x.key : '', closeAt = 'driving.html#/close' + tail, verifyAt = VERIFY_OF[k] + tail;
       if (st === 'rejected') {
         var ro = cardMulti(cv) ? cv.ro : reopenOf(k, x, hint, m);
-        rows.push({ k: k, key: x.key, nm: nm && !ro, t: KN[k] + ' ' + mon + ' ' + rejWord(ro), s: lw + (ro ? '정정' : '반려') + ' 사유를 확인하고 고쳐서 다시 상신하세요.', due: due, note: until, b: '다시 상신', href: VERIFY_OF[k] });
+        rows.push({ k: k, key: x.key, nm: nm && !ro, t: KN[k] + ' ' + mon + ' ' + rejWord(ro), s: lw + (ro ? '정정' : '반려') + ' 사유를 확인하고 고쳐서 다시 상신하세요.', due: due, note: until, b: '다시 상신', href: verifyAt });
         return;
       }
       if (k === 'd') {
         // 운행일지 줄이 여럿(남은 일)이어도 「내역 없음」은 첫 줄에 하나만(아래 그리기에서 같은 갈래·기간은 한 번)
         var td = hint && hint.todo && hint.todo.cyc === cycOfDue(x) ? hint.todo : null, at = td ? whenOf(td.at) + ' 기준' : '';
         if (td && td.list && td.list.length) {
-          td.list.slice(0, 3).forEach(function (it) { rows.push({ k: 'd', key: x.key, nm: nm, t: it.t, s: it.d, due: due, note: at, b: '처리하기', href: 'driving.html#/close', quiet: quiet }); });
-          if (td.n > 3) rows.push({ k: 'd', key: x.key, nm: nm, t: '그 밖의 남은 일 ' + (td.n - 3) + '건', s: '운행일지 ‘월 마감’에 모두 있어요.', due: due, note: at, b: '들어가기', href: 'driving.html#/close', quiet: quiet });
+          td.list.slice(0, 3).forEach(function (it) { rows.push({ k: 'd', key: x.key, nm: nm, t: it.t, s: it.d, due: due, note: at, b: '처리하기', href: closeAt, quiet: quiet }); });
+          if (td.n > 3) rows.push({ k: 'd', key: x.key, nm: nm, t: '그 밖의 남은 일 ' + (td.n - 3) + '건', s: '운행일지 ‘월 마감’에 모두 있어요.', due: due, note: at, b: '들어가기', href: closeAt, quiet: quiet });
         } else if (td && (td.empty || !(td.step >= 1))) {
           // 새 기간에 아직 운행이 없다 — 「남은 일 없음 — 0단계 차례」가 아니라(2026-10-20 V3 B10)
-          rows.push({ k: 'd', key: x.key, nm: nm, t: '운행일지 ' + mon + ' 운행 기록 없음', s: '앱에서 운행을 기록하면 여기에 모여요.', due: due, note: at, b: '들어가기', href: 'driving.html#/close', quiet: quiet });
+          rows.push({ k: 'd', key: x.key, nm: nm, t: '운행일지 ' + mon + ' 운행 기록 없음', s: '앱에서 운행을 기록하면 여기에 모여요.', due: due, note: at, b: '들어가기', href: closeAt, quiet: quiet });
         } else if (td) {
           rows.push({ k: 'd', key: x.key, nm: nm, t: '운행일지 ' + mon + ' 남은 일 없음', s: td.step >= 3 ? '검증하고 상신하세요.' : '지금 ' + td.step + '단계예요.',
-            due: due, note: at, b: td.step >= 3 ? '상신 준비' : '들어가기', href: td.step >= 3 ? VERIFY_OF.d : 'driving.html#/close', quiet: quiet });
+            due: due, note: at, b: td.step >= 3 ? '상신 준비' : '들어가기', href: td.step >= 3 ? verifyAt : closeAt, quiet: quiet });
         } else {
           var sp = stepOf(x);
-          rows.push({ k: 'd', key: x.key, nm: nm, t: '운행일지 ' + mon + (sp ? ' · ' + STEP_NM[Math.min(sp, 4)] : ''), s: '남은 일은 들어가서 확인하세요.', due: due, note: until, b: '들어가기', href: 'driving.html#/close', quiet: quiet });
+          rows.push({ k: 'd', key: x.key, nm: nm, t: '운행일지 ' + mon + (sp ? ' · ' + STEP_NM[Math.min(sp, 4)] : ''), s: '남은 일은 들어가서 확인하세요.', due: due, note: until, b: '들어가기', href: closeAt, quiet: quiet });
         }
         return;
       }
       if (x.dday <= 3) rows.push({ k: k, key: x.key, nm: nm, t: KN[k] + ' ' + mon + (quiet ? ' 마감' : ' 아직 상신 전'), s: lw + (quiet ? '상신했는지 들어가서 확인하세요.' : '검증하고 상신하세요.'),
-        due: due, note: until, b: quiet ? '들어가서 확인' : '상신 준비', href: VERIFY_OF[k], quiet: quiet });
+        due: due, note: until, b: quiet ? '들어가서 확인' : '상신 준비', href: verifyAt, quiet: quiet });
     });
     // 마감 뒤 GRACE_DAYS 일이 지나 오늘 기간으로 넘어간 지난 기간 — 아직 상신 전(자료 있음)·반려·회수면 맨 위에 남긴다(2026-10-20 V3 U11 —
     //   예전에는 마감 뒤 5일이 지나면 「오늘 할 일」에서 빠져 상신하지 않은 채 잊혔다). 그 기간 검증·상신 화면으로 바로 간다.
@@ -2822,10 +2825,12 @@ footer .wrap{font-size:13px}
   //   ★ 값은 쓸 때마다 CR.graceDays() 로 읽는다 — 예전엔 여기서 한 번 붙잡아, 서버 규칙(loadCycleRules)을 받은 뒤에도
   //     이 브라우저에 저장해 둔 옛 값(처음이면 기본 5)으로 「…까지 상신」 날짜를 적었다(2026-10-23).
   /** 마감 일정 아래 안내 — 「마감 뒤 N일 동안은 …」(N = 서버 설정, 0 이면 숨김). */
-  function paintGraceNote() {
+  function paintGraceNote(L) {
     var el = document.getElementById('graceNote'); if (!el) return;
     var g = CR.graceDays();
-    el.hidden = !(g > 0);
+    // 12월분 2차를 앞당겨 보이는 날(pin — 2026-12-21)에 줄 가운데 끝난 기간이 없으면 숨긴다(「지난 기간이 먼저 보여요」가 화면과 어긋났다)
+    var early = !!L && L.some(function (x) { return x.pin; }) && !L.some(function (x) { return x.dday < 0; });
+    el.hidden = !(g > 0) || early;
     el.textContent = '마감 뒤 ' + g + '일 동안은 지난 기간이 먼저 보여요.';
   }
   /** D-day 글자 — 3 → 「D-3」/「마감 D-3」, 0 → 「오늘 마감」, -1 → 「1일 지남」/「마감 1일 지남」. */
@@ -2834,14 +2839,20 @@ footer .wrap{font-size:13px}
   var mdOf = function (u) { var t = new Date(u); return p2(t.getUTCMonth() + 1) + '.' + p2(t.getUTCDate()); };
   /** ms(지금 시각) → { today, list:[{k,K,key,due,from,dday}] } — 날짜는 모두 UTC 자정 값(KST 날짜를 담는 그릇).
    *  갈래마다 엔진의 「처음 보일 기간」(defaultPeriod — 마감 뒤 GRACE_DAYS 일 동안은 방금 끝난 기간, 운행일지 화면 defCyc 와 같다, 2026-10-20):
-   *  due = 끝날 · from = 첫날 · key = 기간 키(12월 추가 기간이면 '2026-12b') · dday 가 음수면 지남(-1 = 1일 지남). */
+   *  due = 끝날 · from = 첫날 · key = 기간 키(12월 추가 기간이면 '2026-12b') · dday 가 음수면 지남(-1 = 1일 지남).
+   *  ★ 2026-12-21: 오늘이 12월 추가 기간(「12월분 2차」 — 키 끝 b) 안이면 마감 뒤 며칠이 안 지났어도 그 2차를 바로 보인다
+   *    (사용자 「메인페이지도 바뀐 기간으로」 — 2차 첫 이틀에 끝난 1차만 「결재 중」으로 보였다). 1차를 아직 안 낸 사람에게는
+   *    liveRead 가 1차를 지난 기간(pv)으로 함께 읽어 「오늘 할 일」 맨 위 빨간 줄로 남긴다. 평소 달 · 2차가 끝난 뒤(1월 초)는 예전 그대로.
+   *    운행일지 화면 · 앱 · 관리 화면의 처음 기간은 그대로(defaultPeriod) — 그래서 둘이 다른 날(pin)은 이 화면의 줄 단추가 기간 키를 주소에 붙여 연다. */
   function deadlines(ms) {
     var k = new Date(ms + 9 * 3600e3), y = k.getUTCFullYear(), m = k.getUTCMonth(), d = k.getUTCDate();
     var today = Date.UTC(y, m, d);
     var ut = function (s) { return Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)); };
     var list = DL_KINDS.map(function (K, i) {
-      var P = CR.defaultPeriod(DL_KIND[K.k], ms), due = ut(P.hi), from = ut(P.lo);
-      return { k: K.k, K: K, i: i, key: P.key, due: due, from: from, dday: Math.round((due - today) / DAY) };
+      var kind = DL_KIND[K.k], cur = CR.current(kind, ms), def = CR.defaultPeriod(kind, ms);
+      var P = cur && cur.x === 'b' ? cur : def, due = ut(P.hi), from = ut(P.lo);
+      // pin = 운행일지 화면이 처음 여는 기간(defaultPeriod)과 다르다 — 줄 단추가 그 기간 키를 주소에 붙여 연다(평소에는 false — 주소 그대로)
+      return { k: K.k, K: K, i: i, key: P.key, pin: !!def && P.key !== def.key, due: due, from: from, dday: Math.round((due - today) / DAY) };
     });
     list.sort(function (a, b) { return a.dday - b.dday || a.i - b.i; });
     return { today: today, y: y, m: m, list: list };
@@ -2861,8 +2872,8 @@ footer .wrap{font-size:13px}
   }
   loadCycleRules();
   function renderDeadlines() {
-    paintGraceNote();
     var R = deadlines(Date.now()), T = new Date(R.today), L = R.list;
+    paintGraceNote(L);
     // 마감 뒤 며칠(GRACE_DAYS) 동안의 지난 마감일이 이번 달 1일보다 앞이면 줄 그림을 그 달 1일부터(11.05 에 법인카드 10.31 → 10.01 부터)
     var d0 = new Date(Math.min.apply(null, L.map(function (x) { return x.due; })));
     var start = Math.min(Date.UTC(R.y, R.m, 1), Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1)), end = Math.max.apply(null, L.map(function (x) { return x.due; }));
@@ -2884,9 +2895,11 @@ footer .wrap{font-size:13px}
     h.push('<span class="tx lab" style="left:0">' + mdOf(start) + '</span>');
     groups.forEach(function (g) {
       var p = pct(g[g.length - 1].due);
-      var t = g.map(function (x, j) {
+      // 같은 날 마감은 이름표에 한 번만(2026-12-21 연말 — 세 갈래가 모두 12.31 이면 「31·31·31」로 겹쳤다). 가장 먼저 줄(L[0])이 그 날이면 빨강
+      var days = g.filter(function (x, j) { return !j || x.due !== g[j - 1].due; });
+      var t = days.map(function (x, j) {
         var s = j === 0 ? (cross ? mdOf(x.due) : p2(new Date(x.due).getUTCDate())) : p2(new Date(x.due).getUTCDate());
-        return '<span' + (x === L[0] ? ' class="hot"' : '') + '>' + s + '</span>';
+        return '<span' + (L[0] && L[0].due === x.due ? ' class="hot"' : '') + '>' + s + '</span>';
       }).join('·');
       h.push('<span class="tx lab" style="left:' + p + '%;transform:translateX(' + anchor(p) + ')">' + t + '</span>');
     });
