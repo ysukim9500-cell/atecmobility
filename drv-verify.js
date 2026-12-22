@@ -195,6 +195,10 @@
     //   하이패스 화면(#/hipass — 그 화면의 PDF 올리기)으로 보낸다(R11·R12 처럼 올리는 단추). 통행료 차례는 2026-10-29 부터 올리는 곳 하나(올리기 창이 가려 읽는다)
     R15: ['hipass', '하이패스 PDF 올리기']
   };
+  /** 웹에서 고칠 길이 없는 항목 — 가리키는 운행(refs)이 있어도 「바로 수정」을 달지 않는다(운행 줄 딱지는 refs 로 그대로 붙는다).
+   *  R16(출발지·도착지 주소가 빈 운행, 2026-12-22 — 서버 driving-verify.ts): 웹 운행 수정 창에는 주소 칸이 없어, 「바로 수정」으로 그 창이 열리면 헷갈린다.
+   *  주소는 휴대폰 앱의 운행 수정에서 고른다(서버 글이 그렇게 안내한다). 갈 화면이 없으니 FIX 에도 넣지 않는다 — 단추 없이 글만 보인다. */
+  var NOFIX = { R16: 1 };
   /** R13(운행 없는 주차·통행료 영수증)이 가리키는 영수증의 구분 — 통행료만이면 통행료 차례, 아니면 주차 차례부터. */
   function r13Cat(it) {
     var ids = ((it.refs || {}).evid || []).map(String), cats = {};
@@ -275,7 +279,8 @@
       // 주유 영수증·계기판 사진이 모자란 것은 고칠 기록이 아니라 올릴 것이 없는 것 — 영수증 화면으로 보낸다.
       //   하이패스 원본이 없는 것(R15, 2026-10-23)도 — 운행 고치기 창(바로 고치기)이 아니라 하이패스 화면에서 이용내역 PDF 를 다시 올린다.
       else if (fx && (it.code === 'R11' || it.code === 'R12' || it.code === 'R15')) go = '<button class="btn sm vgo" data-v="' + fx[0] + '">' + fx[1] + ic('chev', 12) + '</button>';
-      else if (links && nRef) {
+      // 웹에서 고칠 길이 없는 항목(NOFIX — 주소가 빈 운행 R16, 2026-12-22)은 가리키는 운행이 있어도 「바로 수정」을 달지 않는다
+      else if (links && nRef && !NOFIX[it.code]) {
         VITEMS.push(it);
         go = '<button class="btn sm vgo vfix" data-vfix="' + (VITEMS.length - 1) + '">바로 수정' + ic('chev', 12) + '</button>';
       } else if (fx) go = '<button class="btn sm vgo" data-v="' + fx[0] + '">' + fx[1] + ic('chev', 12) + '</button>';
