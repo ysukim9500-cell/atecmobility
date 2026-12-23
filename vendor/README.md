@@ -37,3 +37,13 @@ driving.html 은 `vendor/pdf.min.mjs` 를 필요할 때만 `import()` 한다. �
 - 왜 cdnjs 판(0.18.5)이 아닌가: 0.18.5 에는 엑셀 파일을 읽을 때의 프로토타입 오염(CVE-2023-30533)과
   ReDoS(CVE-2024-22363)가 남아 있다. 직원이 올리는 파일을 읽는 데 쓰므로 고친 판을 둔다.
 - 우리 `xlsx.js`(`window.Xlsx`, 소문자 lsx)와 이름이 다르다 — 둘이 함께 있어도 부딪히지 않는다.
+
+## Pretendard 1.3.9 (길형진 · SIL Open Font License 1.1)
+
+- `pretendard-1.3.9/` — 가변 글꼴을 글자 묶음 92조각으로 나눈 판(`woff2-dynamic-subset/`)과 모양 파일 `pretendardvariable-dynamic-subset.css` · 사용 허락 원문 `LICENSE.txt`.
+  브라우저는 화면에 나온 글자가 든 조각만 받는다(처음 열 때 보통 20조각 안팎).
+- 받은 곳: npm `pretendard@1.3.9` 꾸러미의 `dist/web/variable/`(꾸러미 sha1 `b1f86d5a7a729f518974098fcf85f34fff3526b7`) — cdn.jsdelivr.net 에서 파일마다 지문(sha256)을 목록과 대 봄
+- 받은 날: 2026-12-23 · 파일 94개 3,017,903 바이트 · 묶음 지문은 `web/test/font-local.test.mjs` 의 `SUM`
+- 왜 여기에 두나: 그 전에는 화면을 열 때마다 cdn.jsdelivr.net 에서 받았다. 그곳이 느리거나 회사 망에서 막히면 글자 모양과 줄 바뀜이 달라진다. 조각 92개는 그때 쓰던 것과 바이트까지 같다.
+- 오래 담아 두기: 폴더 이름에 판 번호가 있어 내용이 바뀌지 않는다 → 서버(`atec-site` nginx)가 이 폴더만 1년 동안 다시 묻지 않게 보낸다. **판을 올릴 때는 폴더를 새로 만들 것**(같은 폴더의 내용을 바꾸면 옛 조각이 1년 남는다).
+- 매뉴얼 · 교육 자료 만드는 도구(`docs/manual`)는 아직 바깥 주소를 쓴다 — 만들 때만 쓰고 직원 화면에는 나가지 않는다.
