@@ -180,6 +180,8 @@
     var k = itemKey(all, cyc);
     if (!force && ITEMS[k] && (ITEMS[k].rows || ITEMS[k].wait)) return ITEMS[k].wait || Promise.resolve(ITEMS[k].rows);
     var r = xRangeKey(cyc);
+    // 개인경비에 없는 기간(운행일지 「12월분 2차」 '2026-12b' 를 보는 중)은 묻지 않는다 — 주소에 NaN 이 실려 서버가 400 으로 답했다(2026-12-23 웹 점검)
+    if (!isFinite(r.lo)) { ITEMS[k] = { err: '개인경비에는 없는 기간이에요.' }; return Promise.resolve(null); }
     // pages — 받은 글의 쪽 서명(조용히 새로 받기가 견준다, N3). 줄을 고치면 늘 dropItems 로 새로 받으니 서명은 그 줄들과 같이 간다
     var p = sigAll(itemsUrl(cyc, all))
       .then(function (x) { ITEMS[k] = { rows: sortItems(x.rows || []), pages: x.pages }; return ITEMS[k].rows; })
@@ -219,11 +221,12 @@
     var cyc = S.CYCKEY, u = me(), all = isAdmin() && ADMIN_X.indexOf(S.VIEW) >= 0, a0 = LA_SEQ, r = xRangeKey(cyc), sg = opt.signal;
     var km = itemKey(false, cyc), ka = itemKey(true, cyc), xm = ITEMS[km], xa = ITEMS[ka];
     var ap0 = XAPPR, am = XAPPR_SIG && XAPPR_SIG.obj === XAPPR ? XAPPR_SIG.pages : null;
-    var q = function (a, x0) { return x0 && x0.wait ? null : sigAll(itemsUrl(cyc, a, u), sg, x0 && x0.rows ? x0.pages : null); };
+    var no = !isFinite(r.lo);                                          // 개인경비에 없는 기간 — 줄·잠김을 묻지 않는다(loadItems 와 같다)
+    var q = function (a, x0) { return no || (x0 && x0.wait) ? null : sigAll(itemsUrl(cyc, a, u), sg, x0 && x0.rows ? x0.pages : null); };
     return Promise.all([
       opt.noAppr ? null : sigAll(APPR_URL, sg, am),
       q(false, xm), all ? q(true, xa) : null,
-      rest('/rest/v1/rpc/expense_cycle_locked', { method: 'POST', body: JSON.stringify({ p_username: u, p_ms: r.lo }), signal: sg }).catch(function () { return null; })
+      no ? null : rest('/rest/v1/rpc/expense_cycle_locked', { method: 'POST', body: JSON.stringify({ p_username: u, p_ms: r.lo }), signal: sg }).catch(function () { return null; })
     ]).then(function (o) {
       var put = function (k, x0, x) {
         if (!x || x.same || ITEMS[k] !== x0 || (x0 && x0.wait)) return false;   // 같은 글 · 그 사이 다시 받았거나 받는 중(그것이 더 새것)
@@ -470,22 +473,28 @@
 
   /** 날짜 띠(2026-10-20 D2 시안 P_Expense — 예전 큰 달력) — 기간(20일~19일) 날마다 한 칸: 요일 · 날짜 · 영수증 있는 날 점.
    *  누르면 그날 것만(예전 달력과 같은 거르기 data-xday, 다시 누르면 기간 전체). 그날 건수·금액·식비 13,000원 초과는 칸 이름(화면 읽기·마우스)에.
-   *  .xcal 이름은 그대로 둔다(그날 고르기·초점 되돌리기가 .xcal [data-xday] 로 찾는다). */
+   *  .xcal 이름은 그대로 둔다(그날 고르기·초점 되돌리기가 .xcal [data-xday] 로 찾는다).
+   *  2026-12-23: ① 31칸이 넘는 기간(올해 12월분 42칸)은 PC 에서 두 줄(.two — 한 줄 칸 수는 일곱의 배수라 요일이 위아래로 맞는다), 폰 · 태블릿은 한 줄을 옆으로 민다
+   *  ② 띠 자리 — 다시 그려도 밀어 둔 자리 그대로(data-keep), 처음 그릴 때는 고른 날(없으면 오늘)이 가운데(data-mid — 본체 keepRestore). 예전엔 누를 때마다 맨 앞으로 튀었다
+   *  ③ 달이 바뀌는 칸 — PC 는 「11월」 / 「20」 두 줄(.xdpc), 폰 · 태블릿은 예전처럼 요일 / 「11/20」(.xdph). */
   function stripHtml(rows, r) {
     var by = {};
     rows.forEach(function (it) { var d = C.ymd(it.date_millis); by[d] = by[d] || { n: 0, sum: 0, meal: 0 }; by[d].n++; by[d].sum += Number(it.amount) || 0; if (mealOver(it)) by[d].meal++; });
     var today = C.ymd(Date.now()), W = ['일', '월', '화', '수', '목', '금', '토'], cells = '', n = 0;
     for (var ms = r.lo; ms < r.hi; ms += 86400e3) {
-      var d = C.kd(ms), k = C.ymd(ms), x = by[k], dow = d.getUTCDay(), first = d.getUTCDate() === 1 || ms === r.lo;
-      var lab = first ? (d.getUTCMonth() + 1) + '/' + d.getUTCDate() : String(d.getUTCDate());
-      var say = (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일 ' + W[dow] + '요일, ' +
+      var d = C.kd(ms), k = C.ymd(ms), x = by[k], dow = d.getUTCDay(), first = d.getUTCDate() === 1 || ms === r.lo, mon = d.getUTCMonth() + 1;
+      var wd = first ? '<span class="xdpc">' + mon + '월</span><span class="xdph">' + W[dow] + '</span>' : W[dow];
+      var lab = (first ? '<span class="xdph">' + mon + '/</span>' : '') + d.getUTCDate();
+      var say = mon + '월 ' + d.getUTCDate() + '일 ' + W[dow] + '요일, ' +
         (x ? '영수증 ' + n0(x.n) + '장 ' + n0(x.sum) + '원' + (x.meal ? ' · 식비 13,000원 초과 ' + n0(x.meal) + '건' : '') : '영수증 없음');
       cells += '<button type="button" class="xday' + (x ? ' has' : '') + (k === XDAY ? ' on' : '') + (k === today ? ' today' : '') + (dow === 0 ? ' sun' : dow === 6 ? ' sat' : '') +
         '" data-xday="' + k + '" aria-pressed="' + (k === XDAY) + '" aria-label="' + esc(say) + '" title="' + esc(say) + '">' +
-        '<span class="xwd">' + W[dow] + '</span><b class="xdn">' + lab + '</b><i class="xdot" aria-hidden="true"></i></button>';
+        '<span class="xwd">' + wd + '</span><b class="xdn">' + lab + '</b><i class="xdot" aria-hidden="true"></i></button>';
       n++;
     }
-    return '<div class="panel d2pad xstripp"><div class="xstrip"><div class="xcal xdays" role="group" aria-label="날짜 — 누르면 그날 것만" style="--xn:' + n + '">' + cells + '</div></div></div>';
+    var fold = n > 31 ? Math.ceil(n / 14) * 7 : 0;
+    return '<div class="panel d2pad xstripp"><div class="xstrip" data-keep="xstrip" data-mid><div class="xcal xdays' + (fold ? ' two' : '') + '" role="group" aria-label="날짜 — 누르면 그날 것만" style="--xn:' + n +
+      (fold ? ';--xc:' + fold : '') + '">' + cells + '</div></div></div>';
   }
 
   /** 「AI 확인」 칸(2026-10-20 D2 시안 P_Expense) — 지금 있는 AI 결과 그대로(새로 읽거나 계산하지 않는다).
@@ -603,7 +612,8 @@
     XUP.items.forEach(function (it) { if (it.crop && it.crop.url) URL.revokeObjectURL(it.crop.url); });
     if (C.evCropReset) C.evCropReset();      // 오리느라 풀어 둔 마지막 장 그림도 놓는다(2026-10-21)
   }
-  function xNote(m) { var el = $('xNote'); if (el) el.innerHTML = m; }
+  /** 창 아래 안내 줄 — 못 넣은 파일 글(XUP.bad — driving-app.js badFiles)이 있으면 늘 맨 앞에 둔다(운행일지 evNote 와 같다) */
+  function xNote(m) { var el = $('xNote'); if (el) el.innerHTML = [XUP.bad, m].filter(Boolean).join('<br>'); }
   function openUpload(day) {
     var S = C.state();
     if (C.isMulti()) { C.toast('경비는 한 기간씩 올려요. 기간을 하나만 골라 주세요.', true); return; }
@@ -638,14 +648,14 @@
   function addFiles(files) {
     var list = Array.prototype.slice.call(files || []);
     if (!list.length || XUP.busy) return;
-    var big = list.filter(function (f) { return f.size > 30e6; });
-    if (big.length) { xNote('<b style="color:var(--red)">‘' + esc(big[0].name) + '’ 파일이 30MB를 넘어요.</b> 더 작은 사진이나 PDF로 골라 주세요.'); return; }
     readRows();
     XUP.busy = true;
-    var session = XUP, live = function () { return XUP === session; }, fresh = [], chain = Promise.resolve();
+    var session = XUP, live = function () { return XUP === session; }, fresh = [], bad = [], chain = Promise.resolve();
+    session.bad = '';      // 못 넣은 파일 — 하나를 못 읽어도 나머지는 그대로 넣고 AI 도 읽는다(2026-12-23 — 운행일지 evAddFiles 와 같다)
     list.forEach(function (file) {
       chain = chain.then(function () {
         if (!live()) return;
+        if (file.size > 30e6) throw new Error('big');
         xNote('<b>' + esc(file.name) + '</b> 읽는 중…');
         return C.fileToJpegs(file, function (n, total) { if (live()) xNote('<b>' + esc(file.name) + '</b> ' + n + ' / ' + total + '쪽 바꾸는 중…'); })
           .then(function (blobs) {
@@ -656,21 +666,25 @@
               XUP.items.push(blankItem(pi)); fresh.push(pi);
             });
           });
+      }).catch(function (e) {
+        var m = String((e && e.message) || '');
+        bad.push({ name: file.name, why: m });
+        if (m) console.warn('개인경비 파일 읽기:', m);   // 화면에는 원문(영어일 수 있음) 대신 할 일만(2026-10-24 검수)
       });
     });
     chain.then(function () {
       session.busy = false;
       if (!live()) return;
+      var no = C.badFiles(bad, list.length > 1); session.bad = no.html;
+      if (no.text) C.toast(no.text, true);
       xNote(''); paintList();
       if (fresh.length) scanPages(fresh);
     }).catch(function (e) {
       session.busy = false;
       if (!live()) return;
       paintList();
-      var m = String((e && e.message) || '');
-      if (m) console.warn('개인경비 파일 읽기:', m);   // 화면에는 원문(영어일 수 있음) 대신 할 일만(2026-10-24 검수)
-      xNote('<b style="color:var(--red)">' + esc(m === 'pdfjs' ? 'PDF 읽기 도구를 불러오지 못했어요. 새로고침하거나 사진으로 올려 주세요.'
-        : m === 'toomany' ? 'PDF가 30장을 넘어요. 나눠서 올려 주세요.' : m === 'image' ? '이미지를 읽지 못했어요. 다른 파일로 해 보세요.' : '파일을 읽지 못했어요. 다른 파일로 다시 올려 주세요.') + '</b>');
+      xNote('<b style="color:var(--red)">파일을 읽지 못했어요. 다른 파일로 다시 올려 주세요.</b>');
+      console.warn('개인경비 파일 읽기:', e && e.message);
     });
   }
   function blobToDataUrl(blob) {
@@ -871,9 +885,9 @@
       return C.apiRetry('/storage/v1/object/evidence/' + path, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob })
         .then(function (up) { if (!up.ok) return up.text().then(function (t) { throw new Error(t || ('HTTP ' + up.status)); }); });
     };
-    // 줄이 서버에 들어가 있는가 — { id, photo_path } 또는 null. 묻지도 못했으면 reject(그때는 아무것도 지우지 않는다).
+    // 줄이 서버에 들어가 있는가 — 그 줄 또는 null. 묻지도 못했으면 reject(그때는 아무것도 지우지 않는다).
     var existing = function (key) {
-      return rest('/rest/v1/expense_items?username=eq.' + encodeURIComponent(mine) + '&client_key=eq.' + encodeURIComponent(key) + '&select=id,photo_path')
+      return rest('/rest/v1/expense_items?username=eq.' + encodeURIComponent(mine) + '&client_key=eq.' + encodeURIComponent(key) + '&select=id,photo_path,date_millis,category,merchant,amount,usage,note')
         .then(function (a) { return (Array.isArray(a) && a[0]) || null; });
     };
     session.items.reduce(function (chain, it, i) {
@@ -898,26 +912,29 @@
           if (useScan) { path = pg.scanPath; return; }
           return upload(path, (it.crop && it.crop.blob) || pg.blob);
         }).then(function () {
+          var now = { date_millis: it.ms, category: it.cat, merchant: String(it.merchant || '').trim().slice(0, 60), amount: it.amtN,
+            usage: String(it.usage || '').trim().slice(0, 200), note: String(it.note || '').trim().slice(0, 200) };
           return rest('/rest/v1/expense_items', {
             method: 'POST', headers: { Prefer: 'return=representation' },
-            body: JSON.stringify({
-              username: mine, client_key: key, date_millis: it.ms, category: it.cat,
-              merchant: String(it.merchant || '').trim().slice(0, 60), amount: it.amtN,
-              usage: String(it.usage || '').trim().slice(0, 200), note: String(it.note || '').trim().slice(0, 200),
+            body: JSON.stringify(Object.assign({}, now, {
+              username: mine, client_key: key,
               photo_path: path, scan_path: pg.multi ? (pg.scanPath || '') : '',
               ai: it.ai || null, captured_at: Date.now()
-            })
+            }))
           }).catch(function (e) {
             // ★ 실패로 보여도 줄은 들어갔을 수 있다(응답만 잃음 · 앞 시도에서 이미 들어가 409). 사진을 지우기 전에
             //   서버에 그 줄이 있는지 먼저 묻는다(2026-10-08). 예전에는 바로 지워, 들어간 줄의 사진이 비었다.
             //   · 줄이 있다 → 올라간 것으로 친다. 그 줄이 이번 사진을 안 가리키면(앞 시도 사진) 이번 사진만 지운다.
+            //     그 사이 값을 고쳐 다시 눌렀으면 그 줄을 지금 값으로 맞춘다(2026-12-23 — 예전엔 고친 금액이 버려지고 「올렸어요」라고 말했다).
             //   · 줄이 없다 → 사진만 남기지 않게 지우고 실패로.
             //   · 묻지도 못했다 → 아무것도 지우지 않고 실패로(남는 사진 한 장이 빈 증빙보다 낫다).
             //   · 원본 장을 가리킨 줄(useScan)은 어느 경우에도 지우지 않는다 — 같은 장의 다른 줄이 그 원본을 쓴다.
             return existing(key).then(function (row) {
               if (row) {
                 if (row.photo_path !== path && !useScan) C.apiRetry('/storage/v1/object/evidence/' + path, { method: 'DELETE' }).catch(function () { });
-                return;
+                if (!Object.keys(now).some(function (k) { return String(row[k] == null ? '' : row[k]) !== String(now[k]); })) return;
+                return rest('/rest/v1/expense_items?id=eq.' + row.id, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(now) })
+                  .then(function (a) { if (!Array.isArray(a) || !a.length) throw new Error('EXPENSE_LOCKED'); });
               }
               return (useScan ? Promise.resolve() : C.apiRetry('/storage/v1/object/evidence/' + path, { method: 'DELETE' })).catch(function () { })
                 .then(function () { throw e; });
@@ -2005,7 +2022,7 @@
           return '<tr' + (mealNeedsNote(it) ? ' class="xover"' : '') + '><td><span class="lead">' + C.md(it.date_millis) + '</span></td>' + C.orgCell(it.username, true) +
             '<td>' + esc(C.nameOf(it.username)) + '</td><td><span class="kind">' + esc(it.category) + '</span></td>' +
             '<td class="el" title="' + esc(it.merchant || '') + '">' + esc(it.merchant || '—') + '</td><td class="n total"><span class="xamt">' + n0(it.amount) + '</span>' + (mealOver(it) ? '<div class="xmealw">' + mealTag(it) + '</div>' : '') + '</td>' +
-            '<td class="el xuse" title="' + esc(it.usage || '') + '">' + esc(it.usage || '') + '</td><td class="el dim xnote">' + esc(it.note || '') + '</td><td class="xph" style="white-space:nowrap">' + photoLink(it) + '</td></tr>';
+            '<td class="el xuse" title="' + esc(it.usage || '') + '">' + esc(it.usage || '') + '</td><td class="el dim xnote" title="' + esc(it.note || '') + '">' + esc(it.note || '') + '</td><td class="xph" style="white-space:nowrap">' + photoLink(it) + '</td></tr>';
         }).join('');
       }).join('') + '</tbody><tfoot><tr><td colspan="5">보이는 ' + n0(rows.length) + '건 합계</td><td class="n total">' + n0(total) + '</td><td colspan="3"></td></tr></tfoot></table></div></div>'
       : '<div class="panel"><div class="blank"><div class="t">조건에 맞는 경비가 없어요.</div><div style="margin-top:12px"><button class="btn sm" data-xclear>조건 초기화</button></div></div></div>');
@@ -2513,6 +2530,8 @@
   var S0 = {
     tag: '개인경비', mode: 'x',
     rows: function () { return XAPPR || []; },
+    // 결재 목록을 한 번도 받지 못했다(받은 표식이 없는 빈 목록 — loadAppr 의 catch) — 결재함이 「없어요」 대신 「불러오지 못했어요」로 말한다(2026-12-23)
+    lost: function () { return XAPPR !== null && !XAPPR_SIG; },
     mine: function (cyc) { return myX(cyc); },
     reload: function () { var S = C.state(); dropItems(S.CYCKEY); return Promise.all([loadAppr(), loadItems(S.CYCKEY, false, true)]); },
     sumLine: function (a) { var s = a.snapshot || {}; return s.cost != null ? n0(s.n) + '건 · ' + won(s.cost) : ''; },

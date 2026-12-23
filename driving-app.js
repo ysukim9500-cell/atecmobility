@@ -189,25 +189,69 @@
     if (w) p.then(writeDone, writeDone);
     return p;
   }
-  /** 401 이면 토큰을 한 번 갱신하고 다시 시도한다.
+  /* 출입증(로그인 토큰) 갱신은 한 번에 하나(2026-12-23 웹 점검) — 예전엔 401 을 받은 요청마다 따로 갱신해 창으로 한 번 돌아올 때 16~22번이 한꺼번에 나갔고,
+     왜 안 됐는지 보지 않아 서버가 잠깐 바쁘거나(429 · 5xx) 연결이 끊긴 것까지 「로그인이 만료됐어요」로 로그아웃시켰다(적던 것이 사라짐).
+       · 같이 401 을 받은 요청은 같은 갱신을 기다린다. 저장된 출입증이 그 사이 바뀌었으면(다른 요청이 갱신 · 새로 로그인) 갱신하지 않고 그것을 쓴다('ok').
+         실패도 같이 쓴다 — 보낸 뒤에 갱신이 이미 실패했으면(TOK_MISS 가 달라짐) 또 부르지 않는다. 그 뒤에 새로 보낸 요청은 다시 해 본다.
+       · 로그인이 끝난 것('gone')은 갱신 토큰이 없거나 서버가 400 · 401 로 거절했을 때뿐(포털 work.html boot 와 같은 규칙) — 그 밖은 'later', 세션은 그대로 둔다.
+       · 15초 안에 답이 없으면 그만 기다린다(뒤에 오는 요청이 모두 묶이지 않게). 늦게 온 답은 갱신 토큰이 그대로일 때만 넣는다(로그아웃한 뒤 되살리지 않게). */
+  var TOK_BUSY = null, TOK_MISS = 0, TOK_LAST = '';
+  /** 이 창에서 비밀번호를 바꾸는 중이면 그 약속(savePassword) — 바꾸는 순간 서버가 이 창의 로그인도 끊으므로, 그 사이 401 을 받은 다른 요청은 갱신(400)하지 않고
+   *  새 비밀번호로 받는 출입증을 기다렸다 그것으로 다시 간다. 바꾸는 요청 자신(opt.pw)은 기다리지 않는다. */
+  var PW_SWAP = null;
+  function renewToken(used, miss) {
+    var swapped = function () { var a = ss(K_AT); return !!a && a !== used; };
+    if (swapped()) return Promise.resolve('ok');
+    if (TOK_BUSY) return TOK_BUSY;
+    if (miss !== TOK_MISS) return Promise.resolve(TOK_LAST);
+    var rt = ss(K_RT);
+    if (!rt) return Promise.resolve('gone');
+    var p = TOK_BUSY = new Promise(function (done, fail) {
+      setTimeout(function () { done('later'); }, 15000);
+      fetch(SB + '/auth/v1/token?grant_type=refresh_token', {
+        method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: rt })
+      }).then(function (r) {
+        if (!r.ok) return r.status === 400 || r.status === 401 ? 'gone' : 'later';
+        return r.json().then(function (j) {
+          if (!j || !j.access_token) return 'later';
+          if (ss(K_RT) !== rt) return 'gone';
+          ss(K_AT, j.access_token); ss(K_RT, j.refresh_token || rt);
+          return 'ok';
+        });
+      }).then(done, fail);
+    }).catch(function () { return 'later'; }).then(function (s) {
+      if (TOK_BUSY === p) TOK_BUSY = null;
+      if (s === 'ok' || swapped()) return 'ok';
+      TOK_MISS++; TOK_LAST = s;
+      return s;
+    });
+    return p;
+  }
+  /** 출입증이 만료됐다는 답인가 — 401. 사진 저장소(/storage/)만은 만료돼도 400 에 글로 답한다(「jwt expired」 · 「"exp" claim …」 — 두 앱 isAuthFailure 와 같은 규칙).
+   *  예전엔 오래 켜 둔 창에서 영수증을 올리면 그 400 을 「권한이 없거나 결재가 올라간 기간」으로 말했다. 잠긴 기간 · 이미 있는 파일 같은 다른 거절은 판정이라 그대로 둔다. */
+  function tokenOut(path, r) {
+    if (r.status === 401 || r.status < 400 || r.status >= 500 || String(path).indexOf('/storage/') !== 0) return Promise.resolve(r.status === 401);
+    return r.clone().text().then(function (t) { return /jwt|"exp\\?" claim|invalid compact jws|invalid signature/i.test(t); }, function () { return false; });
+  }
+  /** 401 이면(tokenOut) 토큰을 한 번 갱신하고(renewToken) 다시 시도한다. 갱신을 잠깐 못 받았으면('later') 401 이 아니라 503 「잠시 후 다시」로 돌려준다 —
+   *  이 요청은 서버가 하지 않았고, 로그인은 살아 있다(부르는 쪽은 401 만 로그인 끝으로 보고 로그아웃한다).
    *  ★ 403 은 다시 보내지 않는다(2026-09-29 검증로봇). 만료된 토큰은 PostgREST·함수 게이트웨이
    *    모두 401 을 주고, 403 은 "권한 없음·비밀번호 불일치" 같은 **판정 결과**다. 403 에도 재전송하면
    *    비밀번호를 한 번 틀린 것이 서버에서 두 번 실행돼 실패 횟수가 2씩 올라가고(앱 로그인과
    *    공유하는 카운터), 웹에서 5번 틀리면 앱까지 10분 잠겼다. */
   function apiRetry(path, opt) {
+    var at = ss(K_AT), miss = TOK_MISS;
     return api(path, opt).then(function (r) {
-      if (r.status !== 401) return r;
-      var rt = ss(K_RT);
-      if (!rt) return r;
-      return fetch(SB + '/auth/v1/token?grant_type=refresh_token', {
-        method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: rt })
-      }).then(function (rr) { return rr.ok ? rr.json() : null; })
-        .then(function (j) {
-          if (!j || !j.access_token) return r;
-          ss(K_AT, j.access_token); ss(K_RT, j.refresh_token || rt);
-          return api(path, opt);
-        }).catch(function () { return r; });
+      return tokenOut(path, r).then(function (out) {
+        if (!out) return r;
+        return Promise.resolve(opt && opt.pw ? null : PW_SWAP).then(function () { return renewToken(at, miss); }).then(function (s) {
+          if (s === 'ok') return api(path, opt);
+          if (s === 'gone' && r.status === 401) return r;
+          return new Response(JSON.stringify(s === 'gone' ? { error: '로그인이 만료됐어요. 다시 로그인해 주세요.' } : { error: '서버에 연결하지 못했어요. 잠시 후 다시 해 주세요.', code: 'UNAVAILABLE' }),
+            { status: s === 'gone' ? 401 : 503, headers: { 'Content-Type': 'application/json' } });
+        });
+      });
     });
   }
   /** 1000행씩 끊어 전부 가져온다. PostgREST 기본 상한이 1000이라 반드시 페이지를 돈다. */
@@ -402,6 +446,8 @@
     if (v < f(b[2])) return { y: y, q: 3 };
     return { y: y, q: 4 };   // 4분기 = 시작일~12/31. 다음해로 안 넘긴다.
   }
+  /** 분기가 바뀌는 날(정산 「산정 기준」 글) — quarterOf 와 같은 셈: 1분기는 늘 1월 1일부터, 4분기는 12월 31일까지라 넷째 값(12.21)은 쓰지 않는다. */
+  function quarterDays() { return [[1, 1]].concat(QBOUNDS.slice(0, 3)).map(function (b) { return pad(b[0]) + '.' + pad(b[1]); }); }
   var OTHER_SIDO = ['부산', '대구', '광주', '대전', '울산', '세종', '강원', '충청', '충북', '충남',
     '전라', '전북', '전남', '경상', '경북', '경남', '제주'];
   function region(addr, lat, lng) {
@@ -626,6 +672,7 @@
     if (!m0) return;
     // 메일 로그인 문지기(2026-12-03 §2-7 (6)) — 자료를 받기 전에. 메일을 아직 등록하지 않았으면 포털 메일 등록 창으로 보내고 멈춘다.
     if (mailGate(m0)) { $('login').style.display = 'none'; return; }
+    typedBack(m0.username || m0.app_username);      // 로그인이 만료돼 나갔던 사람이 적던 의견(2026-12-23)
     $('login').style.display = 'none';
     $('app').style.display = 'block';
     buildCycleSelect();
@@ -1716,9 +1763,10 @@
         var show = pick.slice(0, 3).map(function (t) {
           var a = d.amt[t.id] || 0, f = d.fill[t.id] || 0;
           return '<button type="button" class="mtrip" data-edit="' + t.id + '" title="이 운행 수정"><span class="mt">' + esc(hm(t.start_time)) + '</span>' +
-            '<span class="mp">' + esc(t.visit_place || placeShort(t.end_address) || '방문처 없음') + '</span>' +
-            (a ? ' <span class="dim">· ' + word + ' ' + n0(a) + '</span>' : f ? ' <span class="dim">· 영수증 ' + n0(f) + (DUPD[d.day] ? ' 넣을 차례(확인 전)' : ' 넣음') + '</span>'
-              : isUnkHere(t) ? ' <span class="dim mtunk">· 통행료 모름</span>' : '') + '</button>';
+            // 이름과 금액은 조각으로(dnJoin) — 좁으면 그 사이에서만 줄이 바뀌고 「·」가 줄 앞뒤에 남지 않는다(2026-12-23)
+            dnJoin(['<span class="mp">' + esc(t.visit_place || placeShort(t.end_address) || '방문처 없음') + '</span>',
+              a ? '<span class="dim">' + word + ' ' + n0(a) + '</span>' : f ? '<span class="dim">영수증 ' + n0(f) + (DUPD[d.day] ? ' 넣을 차례(확인 전)' : ' 넣음') + '</span>'
+                : isUnkHere(t) ? '<span class="dim mtunk">통행료 모름</span>' : '']) + '</button>';
         }).join('');
         return show + (pick.length > 3 ? '<div class="dim">외 ' + (pick.length - 3) + '건</div>' : '');
       };
@@ -3832,6 +3880,21 @@
     }).catch(function () { if (b) b.disabled = false; toast('서명을 저장하지 못했어요.', true); });
   }
 
+  /** 비밀번호가 바뀌면 서버가 그 사람의 로그인을 모두 끊는다 — 바꾼 이 창 것까지(DB app_users_zz_revoke_on_password). 예전엔 「바꿨어요」 뒤 이 창의 저장 · 상신이
+   *  모두 「로그인이 만료됐어요」였다(2026-12-23 웹 점검). 방금 넣은 새 비밀번호로 조용히 다시 로그인해 출입증을 갈아 끼운다. 못 하면(거절 · 끊김 · 15초 넘김) 거절한다.
+   *  이름은 loginName — 메일을 등록한 계정은 아이디로 들어갈 수 없다(MAIL_ONLY). 비밀번호는 이 요청에만 쓴다(저장소 · 기록에 남기지 않는다). */
+  function relogin(pw) {
+    var late = false;
+    return new Promise(function (ok, no) {
+      setTimeout(function () { late = true; no(new Error('late')); }, 15000);
+      fetch(SB + '/functions/v1/driving-auth', {
+        method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: loginName(), password: pw })
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        if (late || !j || !j.ok || !j.access_token || !j.profile || j.profile.username !== myName()) throw new Error('relogin');
+        ss(K_AT, j.access_token); ss(K_RT, j.refresh_token);
+      }).then(ok, no);
+    });
+  }
   function savePassword() {
     var cur = ($('pwCur') || {}).value || '';
     var a = ($('pwNew') || {}).value || '', b2 = ($('pwNew2') || {}).value || '';
@@ -3840,20 +3903,28 @@
     if (a !== b2) { toast('새 비밀번호 확인이 달라요.', true); return; }
     if (a === cur) { toast('지금 쓰는 것과 다른 비밀번호를 넣어 주세요.', true); return; }
     var btn = $('btnPwSave'); btn.disabled = true; btn.textContent = '바꾸는 중…';
+    var end; PW_SWAP = new Promise(function (ok) { end = ok; });
     apiRetry('/functions/v1/driving-account', {
-      method: 'POST', body: JSON.stringify({ action: 'change_password', current: cur, next: a })
+      method: 'POST', pw: 1, body: JSON.stringify({ action: 'change_password', current: cur, next: a })
     }).then(function (r) { return r.json().then(function (x) { return { ok: r.ok, j: x }; }); })
       .then(function (res) {
-        btn.disabled = false; btn.textContent = '비밀번호 바꾸기';
         if (!res.ok || !res.j || !res.j.ok) {
+          btn.disabled = false; btn.textContent = '비밀번호 바꾸기';
           toast((res.j && res.j.error) || '바꾸지 못했어요.', true); return;
         }
         ['pwCur', 'pwNew', 'pwNew2'].forEach(function (id) { if ($(id)) $(id).value = ''; });
-        toast(res.j.message || '비밀번호를 바꿨어요.');
+        return relogin(a).then(function () {
+          btn.disabled = false; btn.textContent = '비밀번호 바꾸기';
+          toast(res.j.message || '비밀번호를 바꿨어요.');
+        }, function () {
+          // 이 창의 로그인은 이미 끊겼다 — 로그인 칸으로 보낸다(그 칸에도 같은 글이 보이게 시각만 남긴다 — work.html PWNEW)
+          toast('비밀번호를 바꿨어요. 새 비밀번호로 다시 로그인해 주세요.');
+          ss('drv_pwnew', String(Date.now())); setTimeout(signOut, 900);
+        });
       }).catch(function () {
         btn.disabled = false; btn.textContent = '비밀번호 바꾸기';
         toast('바꾸지 못했어요.', true);
-      });
+      }).then(function () { PW_SWAP = null; end(); });
   }
 
   /* ══════════════════ 권한 관리 (마스터 계정만) ══════════════════ */
@@ -4419,10 +4490,12 @@
   function kmenuCloseAll(except) {
     Array.prototype.forEach.call(document.querySelectorAll('details.kmenu[open]'), function (d) { if (d !== except) d.open = false; });
   }
+  /** 화면 맨 아래 홈 표시 · 뒤로/홈 단추 줄의 높이(px) — 없는 폰 · PC 는 0. 메뉴가 그 줄 밑으로 열리지 않게 빼고 셈한다(2026-12-23). */
+  function sabPx() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sab')) || 0; }
   function kmenuPlace(d) {
     var s = d.querySelector('summary'), p = d.querySelector('.kpop'); if (!s || !p) return;
     p.style.minWidth = '';         // 견적 권한 명단을 받는 동안 잡아 둔 폭(qpermPaint)을 놓고 지금 글로 잰다
-    var r = s.getBoundingClientRect(), W = document.documentElement.clientWidth, H = window.innerHeight;
+    var r = s.getBoundingClientRect(), W = document.documentElement.clientWidth, H = window.innerHeight - sabPx();
     p.style.left = '0px'; p.style.top = '0px';
     var pw = p.offsetWidth, ph = p.offsetHeight;
     var left = Math.max(8, Math.min(r.right - pw, W - pw - 8));
@@ -4434,7 +4507,7 @@
   function kmenuRoom(d) {
     var s = d.querySelector('summary'), p = d.querySelector('.kpop'); if (!s || !p) return;
     p.style.left = '0px'; p.style.top = '0px';          // kmenuPlace 와 같은 자리에서 잰다(제자리면 폭이 좁아 높이가 달랐다)
-    var r = s.getBoundingClientRect(), H = window.innerHeight, need = r.bottom + 4 + p.offsetHeight - (H - 8) + 1;
+    var r = s.getBoundingClientRect(), H = window.innerHeight, need = r.bottom + 4 + p.offsetHeight - (H - 8 - sabPx()) + 1;
     if (need <= 0) return;
     var se = document.scrollingElement || document.documentElement, can = se.scrollHeight - H - (window.pageYOffset || se.scrollTop);
     // 단추가 머리 줄 밑으로 숨지 않을 만큼만(머리 줄 아래 8px 위로는 올리지 않는다)
@@ -5915,6 +5988,7 @@
       if (res.st === 404) delete CMT_KEY[key];                                  // 같은 열쇠의 줄이 지워졌거나 다른 문서 것 — 다음에는 새 열쇠로
       cmtLock('[data-cmtsend="' + key + '"]', false);
       toast(res.err || '처리하지 못했어요.', true);
+      if (res.st === 401) setTimeout(signOut, 900);                             // 로그인이 끊겼다 — 적던 의견은 맡아 둔다(typedKeep, 2026-12-23)
     });
   }
   /** 내 줄 고치기 — 그 줄의 글 자리가 같은 꼴의 칸 + [저장][취소](한 번에 한 줄 · 연 조각에만). */
@@ -7293,6 +7367,8 @@
     var e = j.error == null ? '' : String(j.error), m = j.message == null ? '' : String(j.message);
     var t = /^[A-Z][A-Z0-9_]+$/.test(e) && m ? m : (e || m);
     // 서버가 영어 기본 글만 주면(「Internal Server Error」 등) 우리말로 — 상신 500 이 영어로 떴다(2026-10-20 V3 U7). 상태 번호는 괄호에.
+    //   로그인이 끊긴 것(출입증을 다시 받아도 401)은 할 일을 말한다 — 앞문(게이트웨이)은 {"msg":"Invalid JWT"} 만 주어 빈 글이 돼 「처리하지 못했어요.」로 떴다(2026-12-23)
+    if (status === 401 && !/[가-힣]/.test(t)) return '로그인이 만료됐어요. 다시 로그인해 주세요.';
     if (t && !/[가-힣]/.test(t)) t = '서버에서 처리하지 못했어요' + (status ? '(오류 ' + status + ')' : '') + '. 잠시 후 다시 해 주세요.';
     return t;
   }
@@ -7300,12 +7376,13 @@
    *  (그 사이 상신자가 회수하고 금액을 바꿔 다시 상신했다 — 결재함을 다시 열어 새 문서를 보고 결재하게.) */
   /** STALE 로 창이 닫힐 때 적던 반려·정정 사유(종류:번호:동작 → 글) — 같은 문서의 같은 창을 다시 열면 채운다(2026-10-20 V3 B8 — 창이 닫히며 사유가 사라졌다). 처리되면 지운다. */
   //   APPR_KEEP_PK — 그 사유에서 @ 로 고른 사람(같은 열쇠, 2026-11-26 Task 7 — 다시 채운 「@이름」이 아무도 부르지 않게 되지 않도록)
-  var APPR_KEEP = {}, APPR_KEEP_PK = {};
+  //   APPR_KEEP_IN — 다시 로그인해 되살린 글(typedBack, 2026-12-23) — 안내 글만 다르다(문서가 바뀐 것이 아니다)
+  var APPR_KEEP = {}, APPR_KEEP_PK = {}, APPR_KEEP_IN = {};
   function apprStale(payload, j) {
     // 적던 사유를 맡아 둔다 — 같은 문서의 같은 창을 다시 열면 채운다(V3 B8). 바뀌기 전 금액도 기억한다(새로 읽은 뒤 무엇이 바뀌었는지 알린다 — V3 U6)
     var kk = (payload && payload.kind || 'd') + ':' + (payload && payload.id);
     var why = String(($('apprWhy') || {}).value || '').trim();
-    if (why && payload && payload.action) { APPR_KEEP[kk + ':' + payload.action] = why; APPR_KEEP_PK[kk + ':' + payload.action] = whyPk(); }
+    if (why && payload && payload.action) { APPR_KEEP[kk + ':' + payload.action] = why; APPR_KEEP_PK[kk + ':' + payload.action] = whyPk(); delete APPR_KEEP_IN[kk + ':' + payload.action]; }
     var a0 = payload && payload.id ? apprFind(+payload.id, (payload && payload.kind) || '') : null, c0 = a0 && a0.snapshot ? a0.snapshot.cost : null;
     closePanel();
     TRIP_CACHE = {};
@@ -7374,6 +7451,8 @@
           if (ej.error === 'RATE_CHANGED' && payload && payload.action === 'approve' && !payload.ack_rate_change &&
             apprRateAsk(payload, okMsg, ej)) return 'ask';
           toast(apiErrText(ej, res.st) || '처리하지 못했어요.', true);
+          // 로그인이 끊겼다(2026-12-23) — 다른 화면의 만료와 같은 길: 알림 뒤 다시 로그인 → 보던 화면. 적던 의견은 signOut 이 맡아 둔다(typedKeep)
+          if (res.st === 401) { setTimeout(signOut, 900); return false; }
           // 그 사이 다른 처리가 있었다(409 「결재 중인 건이 아니에요」·403 「지금은 … 님 차례예요」 등) — 결재 건을 바로 새로 받아 창·결재함을 맞춘다(2026-11-02).
           //   칸에 초점이 남아 있어도 기다리지 않는다(now — 단추를 누른 것은 적기를 끝낸 것, 2026-11-26 묶음 D Task 1)
           if (payload && payload.id && (res.st === 409 || res.st === 403)) apprCheckOpen(payload.action, +payload.id, payload.kind || '', 0, true);
@@ -7438,7 +7517,8 @@
   // APPR_GEN — 운행일지 결재 건(APPR)을 새로 넣을 때마다 +1(loadAll·callAppr·apprStale·apprRefresh). apprRefresh 는 출발 때 값과 다르면
   //   (그 사이 더 새 목록이 들어왔으면) 늦게 끝난 자기 결과로 덮지 않는다 — 승인한 문서가 「내 차례」로 되살아나던 것(2026-11-02 검증 로봇 M3).
   var APPR_AT = 0, APPR_BUSY = null, APPR_DIRTY = false, APPR_GEN = 0;
-  function apprSig() { return allAppr().map(function (a) { return apvKey(kindOf(a), a); }).sort().join('|'); }
+  //   결재 목록을 못 받은 갈래(ibLost)도 넣는다 — 다시 받은 목록이 비어 있어도(결재할 문서가 없는 사람) 「불러오지 못했어요」가 걷히게(2026-12-23)
+  function apprSig() { return allAppr().map(function (a) { return apvKey(kindOf(a), a); }).sort().join('|') + '#' + ibLost().join(''); }
   /** 지금 결재함을 다시 그리면 안 되는가 — 옆 창이 열렸거나 「⋯」 메뉴가 펼쳐졌거나 칸에 쓰는 중(한글 조합 포함). */
   function apprHold() {
     if ($('panel').classList.contains('open') || IME || document.querySelector('#inner details.kmenu[open]')) return true;
@@ -8183,7 +8263,7 @@
         ((act === 'approve' || act === 'reject') && cmtChip('why')
           ? window.AtecCmtBox.box({ cls: 'inp cmt-why', id: 'apprWhy', max: 500, ph: whyPh, labelledby: 'apprWhyLab' }, APPR_KEEP[whyK] || '', APPR_KEEP_PK[whyK] || [])
           : '<textarea class="inp" id="apprWhy" rows="3" maxlength="500" placeholder="' + whyPh + '">' + esc(APPR_KEEP[whyK] || '') + '</textarea>') +
-        (APPR_KEEP[whyK] ? '<div class="fhint" data-whykept>적던 사유를 다시 채웠어요. 바뀐 문서를 확인한 뒤 보내 주세요.</div>' : '') +
+        (APPR_KEEP[whyK] ? '<div class="fhint" data-whykept>' + (APPR_KEEP_IN[whyK] ? '적던 글을 다시 채웠어요. 확인한 뒤 보내 주세요.' : '적던 사유를 다시 채웠어요. 바뀐 문서를 확인한 뒤 보내 주세요.') + '</div>' : '') +
         '</div></div>' +
         '<div class="anote">' + (act === 'recall_reject'
           ? '<b>승인을 취소하고 상신자에게 반려해요.</b> 결재란의 내 이름과 날짜가 지워지고 문서는 반려 상태가 돼요. ' +
@@ -8420,13 +8500,27 @@
   function ibSwLines(SP) {
     if (IB_SW.mode !== SP.mode) IB_SW = { mode: SP.mode, keep: {} };
     SP.other.forEach(function (o) { IB_SW.keep[o.mode] = 1; });
+    var lost = ibLost();
+    lost.forEach(function (m) { IB_SW.keep[m] = 1; });          // 건수를 모른다 — 「없음」으로 숨기지 않는다(2026-12-23)
     return ['d', 'x', 'c', 'q'].filter(function (m) { return m !== SP.mode && IB_SW.keep[m] && MODE_NAME[m]; }).map(function (m) {
       var o = SP.other.filter(function (x) { return x.mode === m; })[0] || { mode: m, turn: 0 }, oName = MODE_NAME[m];
       return '<button type="button" class="ibswitch' + (o.turn ? ' hot' : '') + '" data-inboxmode="' + m + '">' +
-        ic(MODE_ICO[m], 15) + '<span>' + (o.turn
+        ic(MODE_ICO[m], 15) + '<span>' + (lost.indexOf(m) >= 0 ? oName + ' 결재 문서를 불러오지 못했어요' : o.turn
           ? oName + ' 결재 <b>' + n0(o.turn) + '건</b>은 ' + oName + ' 결재함에서'
           : oName + ' 결재 문서는 ' + oName + ' 결재함에서') + '</span>' + ic('chev', 14) + '</button>';
     }).join('');
+  }
+  /** 결재 목록을 한 번도 받지 못한 갈래 — 빈 목록이 아니라 모름이다(모듈의 lost — 개인경비 · 법인카드). 한 번 받은 뒤의 실패는 받아 둔 목록을 그대로 쓴다(2026-12-23). */
+  function ibLost() {
+    return Object.keys(EXT.kinds).filter(function (k) { var kd = EXT.kinds[k]; return typeof kd.lost === 'function' && kd.lost(); })
+      .map(function (k) { return EXT.kinds[k].mode || 'x'; });
+  }
+  /** 지금 갈래의 결재 목록을 못 받았을 때 — 「없어요」 대신 까닭과 「다시 불러오기」(적재 실패 화면 · 법인카드 apprErrBand 와 같은 꼴). */
+  function ibLostBand(mode) {
+    return '<section class="sect"><div class="panel" id="ibLost" style="padding:34px 24px;text-align:center">' +
+      '<div style="font-weight:700;margin-bottom:6px">' + MODE_NAME[mode] + ' 결재 문서를 불러오지 못했어요.</div>' +
+      '<div class="dim" style="margin-bottom:16px;text-wrap:balance">결재할 문서가 있을 수 있어요. 잠시 후 다시 불러와 주세요.</div>' +
+      '<button class="btn pri" data-iblost>다시 불러오기</button></div></section>';
   }
   /** 상신일 펼침이 열려 있나(1280~1799 덮기 · 문서 칸이 열린 동안 — [상신일] 작은 단추로 연다). 다시 그려도 그대로 · 문서 칸을 열고 닫으면 닫힌다(ibPaintSel). */
   var IB_DPOP = false;
@@ -8623,8 +8717,9 @@
     var waitOut = function (l) { return APPR_AWAIT ? l.filter(function (a) { return !apprLoading(a); }) : l; };
     INBOX_ORDER = [];
     [mine, SP.ndMine].forEach(function (l) { turnOrder(waitOut(l)).forEach(function (k) { if (INBOX_ORDER.indexOf(k) < 0) INBOX_ORDER.push(k); }); });
-    var h = head(SP.split ? MODE_NAME[SP.mode] + ' 결재함' : '결재함', nTurn ? '내 차례 ' + nTurn + '건' : '내 차례인 건이 없어요');
-    h += ibSwLines(SP);
+    var lost = ibLost().indexOf(SP.mode) >= 0;        // 이 갈래 결재 목록을 모른다 — 「없어요」 글 · 빈 표 · 거르기 줄을 보이지 않는다(2026-12-23)
+    var h = head(SP.split ? MODE_NAME[SP.mode] + ' 결재함' : '결재함', nTurn ? '내 차례 ' + nTurn + '건' : lost ? '' : '내 차례인 건이 없어요');
+    h += ibSwLines(SP) + (lost ? ibLostBand(SP.mode) : '');
     var kindN = SP.mode === 'c' ? 'card' : SP.mode === 'x' ? 'expense' : SP.mode === 'q' ? 'quote' : '';
     var akey = function (a) { return (kindOf(a) || 'd') + ':' + a.id; };
     var selK = INBOX_SEL && ibFind(INBOX_SEL) ? INBOX_SEL : '';          // 고른 문서(문서 칸) — 그 줄 .on
@@ -8641,9 +8736,9 @@
       return g;
     };
     var tg = [], rg = [];
-    if (mine.length || isApproverMe()) tg.push(turnGroup(mine, 'turn', '내 차례'));
+    if (!lost && (mine.length || isApproverMe())) tg.push(turnGroup(mine, 'turn', '내 차례'));
     if (SP.ndMine.length) tg.push(turnGroup(SP.ndMine, 'ndturn', '운행일지 결재 — 내 차례', '운행일지를 쓰지 않아도, 결재선에 든 운행일지는 여기서 결재해요.'));
-    var bar = others.length > 0 || isApproverMe();
+    var bar = !lost && (others.length > 0 || isApproverMe());
     if (bar) {
       rg.push({ key: 'rest', title: '그 밖의 건', cnt: n0(shown.length) + '건', sub: '',
         rows: shown.slice(0, CAP).map(function (a) { return ibRow(a, { on: selK === akey(a) }); }).join(''),
@@ -9215,7 +9310,7 @@
       '#ibDoc .ibdsk .sk{display:block;flex:none;height:14px}',
       '#ibDoc .abrief{margin-top:0}',
       // 문서 칸 안 판정 숫자는 두 칸씩(지금 #panel .abgrid 와 같게 — 네 칸이면 좁은 칸에서 글자가 겹친다)
-      '#ibDoc .abgrid{grid-template-columns:repeat(2,minmax(0,1fr))}#ibDoc .abf:nth-child(3){border-left:0}#ibDoc .abf:nth-child(n+3){border-top:1px solid var(--ink-100)}#ibDoc .abf b{white-space:normal}',
+      '#ibDoc .abgrid{grid-template-columns:repeat(2,minmax(0,1fr))}#ibDoc .abf:nth-child(3){border-left:0}#ibDoc .abf:nth-child(n+3){border-top:1px solid var(--ink-100)}#ibDoc .abf:nth-child(3):last-child{grid-column:1 / -1}#ibDoc .abf b{white-space:normal}',
       '#ibDoc .apvpages{max-width:100%}',
       // 아래 줄(내 차례만) — 안내(한 줄 …) + [반려][승인]
       '#ibDoc .ibdf{flex:none;display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--ink-100)}',
@@ -9392,6 +9487,7 @@
       '#ibDoc .ibback:active{background:var(--sunken)}',
       '#ibDoc .ibx{display:none}',
       '#ibDoc .ibdb{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom;padding:14px var(--ibpr) 24px var(--ibpl)}',
+      '#ibDoc .ibdbox:not(.ibf) > .ibdb{padding-bottom:calc(24px + env(safe-area-inset-bottom))}',   // 아래 줄이 없는 문서 — 맨 끝 줄이 화면 맨 아래 홈 줄에 가리지 않게
       // 아래 줄 — 안내 글 한 줄(단추 윗줄) + [반려 1 : 승인 3] 48px
       '#ibDoc .ibdf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);gap:6px 8px;padding:10px var(--ibpr) calc(12px + env(safe-area-inset-bottom)) var(--ibpl);touch-action:pinch-zoom}',
       '#ibDoc .ibdf .ibnext{grid-column:1 / -1;height:18px}',
@@ -9503,8 +9599,16 @@
     pnPaint();
     if (nk && nk !== pk) pnFx();
     var sheet = !!PN_SEL[H.v] && pnSheet();
-    if (sheet) pnPush(PN_SEL[H.v]);
+    if (sheet) pnPush(PN_SEL[H.v]); else pnReveal();
     if (how === 'key' || sheet) { var t = $('pnT'); if (t) { try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } } }
+  }
+  /** 줄을 눌러 연 옆 칸이 낮게(320 미만) 열리면 쪽을 칸이 붙는 줄까지 내린다(2026-12-23 디자인 점검) — 거름 줄이 긴 화면을 노트북(창 안쪽 높이 625 · 587)에서 맨 위에 둔 채
+   *  누르면 내용이 30px 만 보였다. 누른 줄은 칸과 같은 목록 안이라 화면에 남는다. 이미 넉넉하거나 적는 중(찾기 칸에 초점)이면 그대로. 결재함 문서 칸은 이 길을 쓰지 않는다. */
+  function pnReveal() {
+    var box = document.querySelector('#pnPane .pnbox'), ae = document.activeElement;
+    if (!box || getComputedStyle(box).position !== 'sticky' || box.offsetHeight >= 320 || (ae && ae.matches('input,textarea,select'))) return;
+    var hd = document.querySelector('#app header.top'), d = box.parentNode.getBoundingClientRect().top - (hd ? hd.getBoundingClientRect().bottom : 0) - 12;
+    if (d > 1) window.scrollBy({ top: d, behavior: lessMotion() ? 'auto' : 'smooth' });
   }
   /** 칸 내용이 다른 줄로 바뀜(2026-12-09 움직임 ④) — 1280 이상 옆 칸에서 사용자가 다른 줄을 고를 때만 칸 제목 · 내용이 0.2초 살짝 들어온다(4px 아래 · 투명 → 보임).
    *  다시 그리기(10초 새로 받기 — pnAdopt)는 이 길을 타지 않는다 · 화면 전체 칸(1279 이하)은 칸째 바로 열린다 · 「동작 줄이기」면 없음. */
@@ -9740,7 +9844,7 @@
       '.pnwrap,.pnwrap > #pnPane,#pnPane .pnin{z-index:auto;transform:none}',
       '.pnwrap > #pnPane{margin-top:-16px}',
       '#pnPane .pnbox{position:fixed;inset:0;top:var(--verbar-h,0px);z-index:55;border:0;border-radius:0;box-shadow:none}',
-      '#pnPane .pnh{height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));gap:4px}',
+      '#pnPane .pnh{height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));gap:4px}',
       '#pnPane .pnback{flex:none;display:inline-flex;align-items:center;justify-content:center;height:40px;min-width:40px;margin:0;padding:0 8px;border:0;border-radius:8px;background:none;',
       'font:inherit;font-size:15px;line-height:20px;font-weight:600;color:var(--ink-800);white-space:nowrap;cursor:pointer}',
       '#pnPane .pnback:active,#pnPane .pnback:hover{background:var(--sunken)}',
@@ -9751,7 +9855,7 @@
       '}',
       // 901~1279(태블릿 가로 · 작은 PC) — 화면 전체 칸이라도 글 줄은 가운데 720 안(1024 에서 반려 글이 1000px 한 줄로 늘어졌다). 머리 「← 목록」은 그 안쪽 여백 8 만큼 왼쪽
       '@media (min-width:901px) and (max-width:1279px){',
-      '#pnPane .pnh{padding-left:max(8px, env(safe-area-inset-left), calc((100% - 720px) / 2 - 8px));padding-right:max(8px, env(safe-area-inset-right), calc((100% - 720px) / 2 - 8px))}',
+      '#pnPane .pnh{padding-left:max(8px, env(safe-area-inset-left), calc((100% - 720px) / 2 - 8px));padding-right:max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2))}',
       '#pnPane .pnb{padding-left:max(16px, env(safe-area-inset-left), calc((100% - 720px) / 2));padding-right:max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2))}',
       '#pnPane .pnf{padding-left:max(16px, env(safe-area-inset-left), calc((100% - 720px) / 2));padding-right:max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2))}',
       '}',
@@ -10016,7 +10120,8 @@
   /** 알림 글의 사람 — 「홍길동 센터장 님」. 칸 이름은 끝에 따로(noteBox). 예전 「실장 홍길동 님」은 칸 이름이 직책처럼 읽혔다(2026-10-16 5차). */
   function noteWho(s) { return stepWho(s) + ' 님'; }
   function noteBox(s) { return s.box ? ' (' + s.box + ' 칸)' : ''; }
-  /** 알림 목록(최근 순). 키는 사건마다 고유하다 — 다시 상신하면 단계 시각이 바뀌어 새 알림이 된다. */
+  var NOTE_SHOW = 60;      // 창 목록에 그리는 건수 — 세는 것은 자르지 않는다(2026-12-23: 결재할 문서가 132건이어도 종은 60건이라 했다)
+  /** 알림 목록(최근 순, 모두 — 창은 NOTE_SHOW 건까지 그린다). 키는 사건마다 고유하다 — 다시 상신하면 단계 시각이 바뀌어 새 알림이 된다. */
   function noteEvents() {
     var me = myName(), out = [], lo = Date.now() - NOTE_DAYS * 864e5;
     if (!me || !LOADED) return out;
@@ -10101,7 +10206,7 @@
     if (usesDriving(me)) NOTICES.forEach(function (n) {
       if (n.ms >= lo) out.push({ k: n.k, ms: n.ms, sys: 'd', tag: '공지', doc: n.doc, txt: n.title, why: '', turn: false, notice: n });
     });
-    return out.sort(function (x, y) { return y.ms - x.ms; }).slice(0, 60);
+    return out.sort(function (x, y) { return y.ms - x.ms; });
   }
   /* ── 공지(2026-10-15 2차 「통행료·주차비 영수증 필수」 — 사용자 승인 문구 그대로) ──
      종 알림에 한 줄(읽음은 다른 알림과 같은 방식) + 2단계 주차·통행료 차례와 이번 달 마감 위에 닫을 수 있는 띠.
@@ -10164,7 +10269,7 @@
     var unread = noteEvents().filter(noteUnread), n = unread.length;
     var t = n > 99 ? '99+' : String(n);
     [['bellN', 'bellBtn'], ['uBadge', 'uBtn']].forEach(function (p) {
-      var b = $(p[0]); if (b) { b.hidden = !n; b.textContent = t; }
+      var b = $(p[0]); if (b) { b.hidden = !n; b.textContent = t; b.classList.toggle('n3', n > 99); }
     });
     var bb = $('bellBtn');
     if (bb) bb.setAttribute('aria-label', n ? '알림 · 읽지 않은 ' + n + '건' : '알림');
@@ -10184,7 +10289,7 @@
         '<button type="button" class="nlink" data-noteacct>' + ic('users', 14) + '내 계정</button>' +
         (un ? '<button type="button" class="nall" data-noteall>모두 읽음</button>' : '') + '</div>' +
       (ev.length
-        ? '<div class="nlist">' + ev.map(function (e) {
+        ? '<div class="nlist">' + ev.slice(0, NOTE_SHOW).map(function (e) {
             var u = noteUnread(e);
             return '<button type="button" class="ni' + (u ? ' un' : '') + (e.turn ? ' turn' : '') + (e.cmt ? ' cmt' : '') + '" data-note="' + esc(e.k) + '">' +
               '<span class="nd" aria-hidden="true"></span>' +
@@ -10192,7 +10297,7 @@
                 '<span class="ndoc">' + esc(e.doc) + '</span><time>' + noteTime(e.ms) + '</time></span>' +
               '<span class="nx">' + esc(e.txt) + (u ? '<span class="sr"> (안 읽음)</span>' : '') + '</span>' +
               (e.why ? '<span class="nw">' + (e.men && e.men.length && CM ? cmtRich(e.why, cmtMenNames(e.why, e.men, e.ck)) : esc(e.why)) + '</span>' : '') + '</span></button>';
-          }).join('') + '</div>'
+          }).join('') + (ev.length > NOTE_SHOW ? '<div class="nend">최근 알림 ' + NOTE_SHOW + '건까지만 보여요. 결재할 문서는 결재함에 모두 있어요.</div>' : '') + '</div>'
         : '<div class="nempty">' + ic('check', 20) + '<b>새 알림이 없어요</b><span>결재가 진행되거나 내 차례가 되면 여기에 보여요.</span></div>');
   }
   function openNotePop(on) {
@@ -11411,17 +11516,16 @@
     // 반려된 기간이면 반려 사유가 맨 위(공지·계기판 안내보다 먼저, 2026-10-16 3차) — 「내역 없음」 효력이면 「다시 상신하세요」 없이(2026-11-02)
     if (!isAll()) h += rejBandHtml(noneOnD(CYCKEY()));
     if (!isAll()) h += noticeBand();
-    // 21일이 지나 들어오면 새 주기가 먼저 뜬다. 지난달분을 아직 안 올렸으면 그것부터 알려 준다.
-    var pp = prevPending();
-    if (pp) {
-      h += '<div class="hpnote warn">' + ic('alert', 16) + '<span><b>' + esc(cycleName(pp.cyc)) + '(' +
+    // 21일이 지나 들어오면 새 주기가 먼저 뜬다. 지난달분을 아직 안 올렸으면 그것부터 알려 준다(12월분 2차와 1차면 둘 — 먼저 끝난 것이 위, 2026-12-23).
+    prevPending().forEach(function (pp, i, L) {
+      h += '<div class="hpnote warn' + (L.length > 1 ? ' two' : '') + '">' + ic('alert', 16) + '<span><b>' + esc(cycleName(pp.cyc)) + '(' +
         esc(cycleSpan(pp.cyc)) + ')</b>' + (pp.cyc.x ? '를 ' : '을 ') +
         (pp.a && pp.a.status === 'rejected' && reopenInfo(pp.a) ? '관리자가 정정으로 다시 열었어요. 고친 뒤 다시 상신해 주세요.'   // 정정 열기는 반려가 아니다(2026-10-15)
           : pp.a && pp.a.status === 'rejected' ? '반려받은 뒤 아직 다시 상신하지 않았어요.'
           : pp.a && pp.a.status === 'withdrawn' ? '회수한 뒤 아직 다시 상신하지 않았어요.' : '아직 상신하지 않았어요.') +
         '</span><button class="btn sm" data-cyc="' + cycKey(pp.cyc) + '">' + CR.short(pp.cyc) + ' 마감하기</button>' +
         '<button class="iconbtn" data-prevx="' + esc(pp.key) + '" aria-label="이 안내 닫기" title="이 안내 닫기">' + ic('close', 14) + '</button></div>';
-    }
+    });
 
     // ★ 계기판 사진 안내(2026-10-07)는 「남은 일」 한 줄이 됐다(2026-10-20 디자인 v2 — closeTasks 의 odo, 같은 기준 odoPhotoMissing).
 
@@ -11610,7 +11714,7 @@
     // 사진 없는 영수증(R07)
     var noPh = S.ev.filter(function (e) { return Number(e.amount) > 0 && !e.photo_path; });
     if (noPh.length) list.push({ k: 'nophoto', sev: 'warn', t: '사진 없는 영수증 ' + n0(noPh.length) + '장',
-      d: '사진이 없으면 결재 문서에 빈칸으로 나가요. 앱에서 사진을 첨부하거나, 지우고 다시 올려 주세요.',
+      d: '사진이 없으면 결재 문서에 ‘사진 없음’으로 나가요. 앱에서 사진을 첨부하거나, 지우고 다시 올려 주세요.',
       b1: { t: '영수증 보기', a: 'data-v="evid"', i: 'eye' }, nx: '사진 없는 영수증' });
     audits.filter(function (f) { return f.sev !== 'bad'; }).forEach(function (f) { list.push(auditTask(f)); });
     // 끝난 일 — 확인한 것만(남은 일이 있는 구분은 넣지 않는다)
@@ -11791,34 +11895,34 @@
   }
 
   /**
-   * 직전 주기에 내 운행이 있는데 아직 상신(또는 재상신)하지 않았으면 { cyc, a, key }, 아니면 null.
+   * 지난 주기에 내 운행이 있는데 아직 상신(또는 재상신)하지 않은 것 — [{ cyc, a, key }], 먼저 끝난 것부터(없으면 빈 목록).
    * 이번 주기의 개인 마감 현황에서만 본다. 운행이 있는지는 한 번만 가볍게 물어본다(한 줄만 받는다).
+   * 평소에는 직전 주기 하나뿐이다. 12월 추가 기간(2차)이 끼면 1차까지 둘 — 포털 「오늘 할 일」과 같은 규칙(CR.pastOf, 2026-12-23: 안 낸 12월분이 1/1 부터 안 보였다).
    */
   var PREV_HAS = {};
   function prevPending() {
-    var cur = currentCycle();
-    if (isAll() || isMulti() || cmpCycle(CYC, cur) !== 0) return null;
-    var pv = addCycle(cur, -1), key = cycKey(pv), a = myAppr(key);
-    if (a && (a.status === 'submitted' || a.status === 'approved')) return null;
-    var k = myName() + '|' + key;
-    try { if (localStorage.getItem('drv.prevx') === k) return null; } catch (e) { }
+    if (isAll() || isMulti()) return [];
+    var shut = prevShut(), L = CR.pastOf(perOf(CYC), Date.now()).map(function (P) {
+      var c = toC(P), key = cycKey(c), a = myAppr(key), k = myName() + '|' + key;
+      return (a && (a.status === 'submitted' || a.status === 'approved')) || shut.indexOf(k) >= 0 ? null : { cyc: c, a: a, key: k };
+    }).filter(Boolean).reverse();
     // 지난 기간이 넘긴 km 만 있는 1월분이어도(1월 운행 0건 — carryN, 2026-12-21) 알려 준다: 상신해야 12월분 2차 km 의 기본지급액이 나간다.
     //   1월분이 아니면 carryN 이 0 — 예전 그대로(운행이 있는지 물어본다)
-    if (carryN(myName(), key)) return { cyc: pv, a: a, key: k };
-    if (PREV_HAS[k] === undefined) {
-      PREV_HAS[k] = null;
-      var r = cycleRange(pv);
-      apiRetry('/rest/v1/trips?select=id&deleted_at=is.null&username=eq.' + encodeURIComponent(myName()) +
+    var has = function (p) { return carryN(myName(), cycKey(p.cyc)) ? true : PREV_HAS[p.key]; };
+    var ask = L.filter(function (p) { return has(p) === undefined; });
+    ask.forEach(function (p) { PREV_HAS[p.key] = null; });
+    if (ask.length) Promise.all(ask.map(function (p) {
+      var r = cycleRange(p.cyc);
+      return apiRetry('/rest/v1/trips?select=id&deleted_at=is.null&username=eq.' + encodeURIComponent(myName()) +
         '&start_time=gte.' + r.lo + '&start_time=lt.' + r.hi + '&limit=1')
         .then(function (x) { return x.ok ? x.json() : Promise.reject(new Error('HTTP ' + x.status)); })
-        .then(function (rows) {
-          PREV_HAS[k] = !!(rows && rows.length);
-          if (PREV_HAS[k] && VIEW === 'close' && LOADED) render();
-        })
-        .catch(function () { delete PREV_HAS[k]; });      // 다음에 이 화면을 그릴 때 다시 물어본다
-    }
-    return PREV_HAS[k] ? { cyc: pv, a: a, key: k } : null;
+        .then(function (rows) { return (PREV_HAS[p.key] = !!(rows && rows.length)); })
+        .catch(function () { delete PREV_HAS[p.key]; return false; });      // 다음에 이 화면을 그릴 때 다시 물어본다
+    })).then(function (got) { if (got.some(Boolean) && VIEW === 'close' && LOADED) render(); });      // 둘을 물었으면 다 온 뒤 한 번만(띠가 하나씩 끼어 화면이 두 번 밀리지 않게)
+    return L.filter(has);
   }
+  /** 이 브라우저에서 닫은 지난 기간 안내 — '아이디|기간' 을 쉼표로 이은 것(예전에는 하나만 적었다 — 그 값도 그대로 읽힌다). 둘일 때 하나를 닫으면 먼저 닫은 것이 되살아나지 않게. */
+  function prevShut() { try { return String(localStorage.getItem('drv.prevx') || '').split(',').filter(Boolean); } catch (e) { return []; } }
 
   /** 마감 현황의 결재 띠. 상태에 따라 버튼이 달라진다.
    *  none = 그 기간 「내역 없음」 효력 — 회수·반려 건이어도 「다시 상신하세요」(정정 중 상태 글의 꼬리 포함)는 뺀다(2026-11-02 검토 M1). */
@@ -12211,10 +12315,9 @@
       var whoOf = function (u) { var o = orgPath(u); return [orgName(o), o.unit].filter(Boolean).join(' · '); };
       var groups = {};
       skip.forEach(function (x) { (groups[x.r] = groups[x.r] || []).push(nameOf(x.u)); });
-      var hourly = Number(res.j.hourly) || 0;      // 서버가 쓰는 시간당 상한(결재 알림과 함께) — 화면이 숫자를 지어내지 않는다
+      var hourly = Number(res.j.hourly) || 0;      // 서버가 쓰는 마감 안내 시간당 상한(2026-12-23 부터 결재 알림과 따로 센다) — 화면이 숫자를 지어내지 않는다
       var body = '<div class="anote" style="margin-top:0">팀즈와 앱 알림을 <b>한 사람씩</b> 보내고(팀즈로 못 받는 분은 회사 메일로), 한 사람에게는 <b>하루 한 번</b>만 가요. ' +
-        (hourly ? '결재 알림과 합쳐 한 시간에 ' + n0(hourly) + '건까지라' : '결재 알림과 합쳐 시간당 보낼 수 있는 수가 정해져 있어') +
-        ', 한꺼번에 많이 보내면 결재 알림이 늦어질 수 있어요.</div>' +
+        (hourly ? '한 시간에 ' + n0(hourly) + '건까지 보낼 수 있어요.' : '한 시간에 보낼 수 있는 수가 정해져 있어요.') + '</div>' +
         (flow ? '' : '<div class="awarn">' + ic('alert', 15) + '<span>팀즈 알림이 설정되지 않아 지금은 보낼 수 없어요. 관리자에게 문의해 주세요.</span></div>') +
         '<div class="d2rmh">받는 사람 <b>' + n0(ready.length) + '명</b></div>' +
         (ready.length ? '<ul class="d2rmlist">' + ready.map(function (x) {
@@ -12725,7 +12828,8 @@
       '<span class="dim">–</span>' +   // 두 날짜 칸 사이 구분 기호는 그대로(4단계 「~」는 글로 적은 기간만 — 「~」가 넓어 폰에서 날짜 칸이 150px 밑으로 줄었다)
       '<input type="date" id="dfTo" aria-label="끝 날짜" value="' + esc(DATEF.to) + '" min="' + lo + '" max="' + hi + '">' +
       quick +
-      (dateFilterOn() ? '<button class="qd x" data-dq="," aria-label="날짜 조건 초기화" title="날짜 조건 초기화">' + ic('close', 12) + '</button>' : '') +
+      // 글(.xt)은 폰에서만 보인다 — 지난 기간에는 이번주 · 지난주가 없어 아랫줄에 너비 24 의 × 하나만 남았다(2026-12-23)
+      (dateFilterOn() ? '<button class="qd x" data-dq="," aria-label="날짜 조건 초기화" title="날짜 조건 초기화"><span class="xt">날짜 조건 초기화</span>' + ic('close', 12) + '</button>' : '') +
       '</div>';
   }
   /** 사람 고르기(관리 화면). 지금 고른 사람은 목록에 없어도 남긴다. */
@@ -12992,11 +13096,11 @@
     h += '<label class="field">' + ic('search', 14) +
       '<input id="qBox" aria-label="운행 찾기" placeholder="방문처·주소·이름" title="단축키 /" value="' + esc(FILT.q) + '"></label>';
     if (tfold) h += '</div>';
-    h += '<div class="sp" style="flex:1"></div>';
+    h += '<div class="sp" style="flex:1"></div><span class="barbtns">';   // 두 단추는 한 묶음 — 자리가 모자라면 함께 다음 줄로(2026-12-23)
     if (!isMulti()) h += '<button class="btn sm" id="btnAddTrip">＋ 운행 추가</button>';
     // 예전 이름은 「엑셀」이었는데 받는 것은 CSV 목록이다. 양식 엑셀(운행기록부)은 정산 화면에 있다.
     h += '<button class="btn sm" id="btnCsv" title="지금 보이는 목록을 CSV로 다운로드해요. 양식 엑셀은 ‘정산·엑셀’ 화면에 있어요.">' +
-      ic('dl', 13) + '목록 CSV</button>';
+      ic('dl', 13) + '목록 CSV</button></span>';
     h += '</div>';
 
     // 2026-10-15 2차: 「전체 N」은 표와 같은 조건(목적·검색어 포함)으로 센다 — 예전에는 목적을 빼고 세어 「전체 6」인데 표는 4건이었다.
@@ -13418,14 +13522,15 @@
       '<button class="btn pri sm" id="btnEvUp">' + ic('receipt', 13) + '영수증 올리기</button>';
 
     if (!all.length) {
-      return h + (locked
+      // 차례 카드 아래면 간격 묶음(.sect)에 넣는다 — 위 카드에 0px 로 붙어 있었다(2026-12-23)
+      return h + (stepMode ? '<section class="sect">' : '') + (locked
         ? blank('등록된 영수증이 없어요.', cycleName(CYC) + '에는 ' + lockWhy(mine) + ' 더 올릴 수 없어요.', 'receipt')
         : '<div class="panel"><div class="blank"><div class="ico">' + ic('receipt', 21) + '</div>' +
           '<div class="t">등록된 영수증이 없어요.</div>' +
           '<div class="d">앱이나 ' + (stepMode ? '‘영수증 올리기’로' : '이 화면에서') + ' 올린 사진과 스캔 PDF가 여기에 모여요.<br>' +
           'A4에 여러 장 붙여 스캔한 파일도 올릴 수 있어요.</div>' +
           (upBtn ? '<div style="margin-top:16px"><button class="btn pri" id="btnEvUp">' + ic('receipt', 14) +
-          '영수증 올리기</button></div>' : '') + '</div></div>');
+          '영수증 올리기</button></div>' : '') + '</div></div>') + (stepMode ? '</section>' : '');
     }
 
     // ── 합계: 정산에 들어가는 것(주차·통행료)과 참고(주유)를 나눈다 ──
@@ -13649,8 +13754,8 @@
       var lateErr = function () { var x = new Error('AI 응답이 늦어요'); x.aiLate = true; return x; };   // 아래에서 Gemini 로(부르는 쪽에 가지 않는다)
       return apiRetry('/functions/v1/' + fn, req).then(function (r) {
         clearTimeout(tm);
-        // 끊긴 뒤에 답이 오는 길은 하나 — 토큰이 만료돼 apiRetry 가 새로 받아 다시 보낸 요청이 끊기면, apiRetry 가 끊김을 삼키고 처음 401 을 돌려준다
-        //   (11/3 검토 참고 2). 그것도 시간이 지난 것으로 보고 Gemini 로(새 토큰은 이미 받아 두었다 — Gemini 요청도 apiRetry 라 보통 길처럼 다시 받는다).
+        // 끊긴 뒤에 답이 오는 길은 하나 — 토큰이 만료됐는데 갱신을 못 받아 apiRetry 가 401 · 503 을 돌려줄 때(갱신은 끊지 않는다, 11/3 검토 참고 2 · 2026-12-23).
+        //   그것도 시간이 지난 것으로 보고 Gemini 로(Gemini 요청도 apiRetry 라 보통 길처럼 다시 받는다).
         if (late) throw lateErr();
         return r;
       }, function (e) {
@@ -13945,10 +14050,12 @@
     return Object.keys(seen).sort(function (a, b) { return seen[b] - seen[a] || a.localeCompare(b); });
   }
 
-  function evNote(msg) { var el = $('evNote'); if (el) el.innerHTML = msg; }
+  /** 창 아래 안내 줄 — 못 넣은 파일 글(EVUP.bad — badFiles)이 있으면 늘 맨 앞에 둔다(뒤에 오는 AI · 올리는 중 글에 덮이지 않게) */
+  function evNote(msg) { var el = $('evNote'); if (el) el.innerHTML = [EVUP.bad, msg].filter(Boolean).join('<br>'); }
 
   /** pdf.js(4.10.38, ESM)를 쓸 때만 불러온다. 워커는 같은 출처여야 한다.
-   *  3.11 은 CVE-2024-4367(악성 PDF 의 폰트로 JS 실행)에 걸려 올렸다. */
+   *  3.11 은 CVE-2024-4367(악성 PDF 의 폰트로 JS 실행)에 걸려 올렸다.
+   *  두 파일은 legacy 판이다(2026-12-23 웹 점검) — 보통 판은 iOS 17.3 아래 아이폰에서 아예 안 읽혔다(vendor/README.md). */
   function loadPdfJs() {
     if (window.__pdfjs) return window.__pdfjs;
     // import() 는 'vendor/…' 같은 상대 지정자를 못 푼다("Failed to resolve module
@@ -14004,6 +14111,24 @@
     });
   }
 
+  /** 고른 파일 가운데 넣지 못한 것 [{ name, why }] → 안내 글 { html, text }(없으면 둘 다 ''). 까닭마다 파일 이름을 모아 말한다(셋까지). many = 여러 개를 골랐나(나머지는 넣었다).
+   *  예전엔 하나를 못 읽으면 뒤에 고른 것이 모두 빠지고 AI 도 부르지 않았으며, 어느 파일인지 말하지 않았다(2026-12-23 웹 점검) — 이제 파일마다 따로 읽는다(개인경비도).
+   *  why: image 사진을 못 엶(아이폰 HEIC 등) · toomany PDF 30장 넘음 · big 30MB 넘음 · pdfjs 읽기 도구를 못 불러옴 · 그 밖(깨진 파일 등) */
+  var BAD_FILE = {
+    image: ['읽지 못했어요', '읽지 못해 뺐어요', 'JPG나 PNG 사진, PDF로 다시 올려 주세요.'],
+    toomany: ['30장을 넘어요', '30장을 넘어 뺐어요', '나눠서 올려 주세요.'],
+    big: ['30MB를 넘어요', '30MB를 넘어 뺐어요', '더 작은 사진이나 PDF로 올려 주세요.'],
+    pdfjs: ['PDF 읽기 도구를 불러오지 못했어요', 'PDF 읽기 도구를 불러오지 못해 뺐어요', '새로고침하거나 사진으로 올려 주세요.'],
+    etc: ['읽지 못했어요', '읽지 못해 뺐어요', '다른 파일로 다시 올려 주세요.']
+  };
+  function badFiles(bad, many) {
+    var L = Object.keys(BAD_FILE).map(function (k) {
+      var ns = bad.filter(function (x) { return (BAD_FILE[x.why] ? x.why : 'etc') === k; }).map(function (x) { return x.name; }), w = BAD_FILE[k];
+      return ns.length && ['‘' + ns.slice(0, 3).join('’, ‘') + '’' + (ns.length > 3 ? ' 외 ' + n0(ns.length - 3) + '개' : '') + ' 파일은 ' + w[many ? 1 : 0] + '.', w[2]];
+    }).filter(Boolean);
+    return { html: L.map(function (x) { return '<b style="color:var(--red)">' + esc(x[0]) + '</b> ' + x[1]; }).join('<br>'), text: L.map(function (x) { return x.join(' '); }).join(' ') };
+  }
+
   function shrinkImage(file) {
     return new Promise(function (ok, no) {
       var url = URL.createObjectURL(file);
@@ -14035,9 +14160,6 @@
   function evAddFiles(files) {
     var list = Array.prototype.slice.call(files || []);
     if (!list.length || EVUP.busy) return;
-    var tooBig = list.filter(function (f) { return f.size > 30e6; });
-    if (tooBig.length) { evNote('<b style="color:var(--red)">‘' +
-      esc(tooBig[0].name) + '’ 파일이 30MB를 넘어요.</b> 더 작은 사진이나 PDF로 골라 주세요.'); return; }
 
     evRead();                      // ★ 다시 그리기 전에 쳐 둔 값을 지킨다(안 부르면 금액이 다 날아갔다)
     EVUP.busy = true;
@@ -14045,11 +14167,13 @@
     var session = EVUP;
     var live = function () { return EVUP === session; };
     var fresh = [];                // 이번에 새로 들어온 장
+    var bad = []; session.bad = '';   // 못 넣은 파일 — 하나를 못 읽어도 나머지는 그대로 넣고 AI 도 읽는다(badFiles)
     var hpNew = [];                // 하이패스 이용내역으로 읽힌 PDF(2026-10-29) — 영수증 줄을 만들지 않고 하이패스 확인 화면으로 보낸다(evHipassGo)
     var chain = Promise.resolve();
     list.forEach(function (file) {
       chain = chain.then(function () {
         if (!live()) return;
+        if (file.size > 30e6) throw new Error('big');
         evNote('<b>' + esc(file.name) + '</b> 읽는 중…');
         return evHipassOf(file).then(function (nHp) {
           if (!live()) return;
@@ -14077,12 +14201,18 @@
             });
           });
         });
+      }).catch(function (e) {
+        var m = String((e && e.message) || '');
+        bad.push({ name: file.name, why: m });
+        if (m && !BAD_FILE[m]) console.warn('영수증 읽기 실패', m);
       });
     });
     chain.then(function () {
       session.busy = false;
       if (!live()) return;
+      var no = badFiles(bad, list.length > 1); session.bad = no.html;
       evNote('');
+      if (no.text) toast(no.text, true);       // 폰에서는 안내 줄이 화면 밖일 수 있다
       if (hpNew.length) { session.hp = (session.hp || []).concat(hpNew); if (evHipassGo()) return; }
       paintEvList();
       return askAi().then(function (on) { if (on && fresh.length && live()) evScanPages(fresh); });
@@ -14090,13 +14220,8 @@
       session.busy = false;
       if (!live()) return;
       paintEvList();
-      var m = String((e && e.message) || '');
-      evNote('<b style="color:var(--red)">' + esc(
-        m === 'pdfjs' ? 'PDF 읽기 도구를 불러오지 못했어요. 새로고침하거나 사진으로 올려 주세요.'
-          : m === 'toomany' ? 'PDF가 30장을 넘어요. 나눠서 올려 주세요.'
-            : m === 'image' ? '이미지를 읽지 못했어요. 다른 파일로 올려 주세요.'
-              : '파일을 읽지 못했어요. 다른 파일로 다시 올려 주세요.') + '</b>');
-      if (m && m !== 'pdfjs' && m !== 'toomany' && m !== 'image') console.warn('영수증 읽기 실패', m);
+      evNote('<b style="color:var(--red)">파일을 읽지 못했어요. 다른 파일로 다시 올려 주세요.</b>');
+      console.warn('영수증 읽기 실패', e && e.message);
     });
   }
   /** 이 파일이 하이패스 이용내역 PDF 인가 — 읽은 통행 기록 수(아니면 0). 영수증 올리기 창 하나로 하이패스도 받는다(2026-10-29 사용자
@@ -14757,46 +14882,62 @@
         if (!up.ok) return up.text().then(function (t) { throw new Error(label + ': ' + (t || up.status)); });
       });
     };
+    // 그 열쇠의 줄이 서버에 들어가 있는가 — 그 줄 또는 null. 묻지도 못했으면 거절(그때는 아무것도 지우지 않는다). 개인경비 올리기(drv-expense.js runUpload)와 같은 방식
+    var existing = function (key) {
+      return apiRetry('/rest/v1/evidences?username=eq.' + encodeURIComponent(mine) + '&client_key=eq.' + key + '&select=id,photo_path,vehicle_plate,date_millis,category,amount,memo')
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (a) { return a[0] || null; });
+    };
 
     EVUP.items.reduce(function (chain, it, i) {
       return chain.then(function () {
         evNote((done + 1) + ' / ' + total + '건 올리는 중…');
         var pg = EVUP.pages[it.page];
-        var key = base + i;                        // client_key(bigint) · 경로에도 쓴다
-        var path = mine + '/' + key + '.jpg';
+        // ★ 줄 열쇠(client_key — bigint · 경로에도 쓴다)는 줄마다 한 번만 정하고 다시 올릴 때도 그대로 쓴다(2026-12-23 웹 점검). 예전엔 누를 때마다 새로 만들어,
+        //   줄은 들어갔는데 답만 못 받은 뒤 다시 누르면 같은 영수증이 두 줄이 됐다(사람 + 열쇠가 하나뿐 — evidences_user_key).
+        //   사진 이름은 두 번째부터 뒤에 -N 을 붙인다(먼저 올라간 사진이 남아 있으면 같은 이름으로는 못 올린다).
+        if (it.key == null) it.key = base + i;
+        it.tries = (it.tries || 0) + 1;
+        var key = it.key, sfx = it.tries > 1 ? '-' + it.tries : '';
+        var path = mine + '/' + key + sfx + '.jpg';
         // ★ 한 장에 여러 영수증인데 이 줄은 오린 그림이 없다(Gemini 가 자리를 안 줌·직접 더한 줄) — 예전엔 장 전체를 이 줄 사진으로
         //   또 올려, 12줄이 모두 같은 장 그림이었다(2026-10-21 직원 10월분 사례). 이제는 따로 올리지 않고 원본 장(scan_path)을 이 줄 사진으로
         //   가리킨다(photo_path = scan_path — 목록에 「원본」만 보이고, 지울 때는 원본을 다른 줄이 안 쓸 때만 지운다).
         var useScan = !!pg.multi && !(it.crop && it.crop.blob);
         var scanP = Promise.resolve();
         if (pg.multi && !pg.scanPath) {
-          var sp = mine + '/scan/' + key + '.jpg';
+          var sp = mine + '/scan/' + key + sfx + '.jpg';
           scanP = upload(sp, pg.blob, (i + 1) + '번째 원본').then(function () { pg.scanPath = sp; });
         }
         return scanP.then(function () {
           if (useScan) { path = pg.scanPath; return; }
           return upload(path, (it.crop && it.crop.blob) || pg.blob, (i + 1) + '번째 파일');
         }).then(function () {
+          var now = { vehicle_plate: car, date_millis: it.ms, category: it.cat, amount: it.amtN, memo: it.cat === '계기판' ? '' : it.memo };
           return apiRetry('/rest/v1/evidences', {
             method: 'POST', headers: { Prefer: 'return=minimal' },
-            body: JSON.stringify({
-              username: mine, client_key: key, vehicle_plate: car,
-              date_millis: it.ms, category: it.cat, amount: it.amtN,
+            body: JSON.stringify(Object.assign({}, now, {
+              username: mine, client_key: key,
               // ★ captured_at 을 0 으로 두면 앱의 사진 정리(cleanupEvidenceServer,
               //   captured_at < cutoff)가 웹에서 올린 사진을 다음 동기화에 바로 지운다.
-              memo: it.cat === '계기판' ? '' : it.memo, captured_at: Date.now(), photo_path: path,
+              captured_at: Date.now(), photo_path: path,
               scan_path: pg.multi ? pg.scanPath : null
-            })
+            }))
           }).then(function (ins) {
-            if (!ins.ok) return ins.text().then(function (t) {
-              // 파일만 올라간 채로 두지 않는다(다시 누르면 새 키로 또 올라가 파일이 둘이 된다).
-              //   원본 장을 가리킨 줄(useScan)은 지우지 않는다 — 같은 장의 다른 줄이 그 원본을 쓴다.
-              return (useScan ? Promise.resolve() : apiRetry('/storage/v1/object/evidence/' + path, { method: 'DELETE' }))
-                .catch(function () {})
-                .then(function () { throw new Error((i + 1) + '번째 기록: ' + (t || ins.status)); });
-            });
-            done++;
-          });
+            if (!ins.ok) return ins.text().then(function (t) { throw new Error((i + 1) + '번째 기록: ' + (t || ins.status)); });
+          }).catch(function (e) {
+            // ★ 실패로 보여도 줄은 들어갔을 수 있다(답만 잃음 · 앞 시도에서 이미 들어가 409) — 사진을 지우기 전에 그 열쇠로 먼저 묻는다.
+            //   · 줄이 있다 → 올라간 것. 그 사이 값을 고쳐 다시 눌렀으면 그 줄을 지금 값으로 맞춘다. 그 줄이 이번 사진을 안 가리키면(앞 시도 사진) 이번 사진만 지운다.
+            //   · 줄이 없다 → 사진만 남기지 않게 지우고 실패로.   · 묻지도 못했다 → 아무것도 지우지 않고 실패로(남는 사진 한 장이 빈 증빙보다 낫다).
+            //   · 원본 장을 가리킨 줄(useScan)은 어느 경우에도 지우지 않는다 — 같은 장의 다른 줄이 그 원본을 쓴다.
+            var drop = function () { return (useScan ? Promise.resolve() : apiRetry('/storage/v1/object/evidence/' + path, { method: 'DELETE' })).catch(function () { }); };
+            return existing(key).then(function (was) {
+              if (!was) return drop().then(function () { throw e; });
+              if (was.photo_path !== path) drop();
+              if (!Object.keys(now).some(function (k) { return String(was[k] == null ? '' : was[k]) !== String(now[k]); })) return;
+              return apiRetry('/rest/v1/evidences?id=eq.' + was.id, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(now) })
+                .then(function (r) { return r.json().then(function (a) { if (!r.ok || !a.length) throw new Error((i + 1) + '번째 기록: ' + JSON.stringify(a)); }); });
+            }, function () { throw e; });
+          }).then(function () { done++; });
         });
       });
     }, Promise.resolve()).then(function () {
@@ -15568,6 +15709,8 @@
         }
         var img = iss.filter(function (x) { return x.kind === 'image'; }).length;
         if (img) why.push('불러오지 못한 사진 ' + n0(img) + '장');
+        var sgn = iss.filter(function (x) { return x.kind === 'sign'; }).length;
+        if (sgn) why.push('올린 서명 ' + n0(sgn) + '개를 불러오지 못해 이름 도장으로 찍었어요');
         // 모듈이 까닭을 주면(운행일지 hipWhy — 「원본 PDF 1개 · 원본 없음 1줄」) 그대로 붙인다
         if (iss.some(function (x) { return x.kind === 'hipass'; })) why.push('하이패스 영수증 근거를 다 넣지 못했어요' + (out.hip ? '(' + out.hip + ')' : ''));
         return why.join(', ');
@@ -15631,7 +15774,7 @@
       '.fb .fbacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}',
       '.fb .fbacts .sp{flex:1 1 0;min-width:0}',
       // 받기 단추 폭 고정(「PDF 받기」 ↔ 「고른 20명 PDF 받기」 — 고르거나 찾을 때 글이 바뀌어도 옆이 안 밀린다)
-      '.fb [data-fbdl]{min-width:156px}',
+      '.fb [data-fbdl]{min-width:156px;justify-content:center}',
       // 찾은 수 자리 — 비어 있어도 줄을 차지한다(폰에서 찾기 칸 아래 줄이 생겼다 없어지며 아래 단추들이 밀렸다). 비면 쓰는 법 한 줄
       '.fb .finqn,.fb .finqn:empty{display:block;min-height:20px}',
       '.fb .finqn:empty::before{content:attr(data-hint);color:var(--ink-400)}',
@@ -15675,6 +15818,15 @@
       '.fb .tr:last-child{border-bottom:0}',
       '.fb .tr .l1{display:block;height:20px;font-size:15px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-800)}',
       '.fb .tr .l2{display:block;height:18px;font-size:13px;line-height:18px;color:var(--ink-600);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      // 법인카드 「소속 · 카드 끝 1111 · 추가 1」(drv-card.js) — 자리가 모자라면 소속이 먼저 준다: 「…」로 줄다가 세 글자보다 좁아지면 다음 줄로 넘어가 안 보인다
+      //   (꼬리를 첫 줄 오른쪽에 먼저 두려고 거꾸로 놓는다). 「·」는 꼬리 왼쪽 바깥에 걸려 소속이 빠지면 함께 잘린다(.dnl 과 같은 방법, 2026-12-23)
+      '.fb .fsub{display:flex;flex-flow:row-reverse wrap;justify-content:flex-end;column-gap:.85em;height:100%;overflow:hidden}',
+      '.fb .fsub > .fun{order:1;flex:1 1 3.4em;max-width:max-content;min-width:0;overflow:hidden;text-overflow:ellipsis}',
+      '.fb .fsub > .ftl{position:relative;flex:none;max-width:100%}',
+      '.fb .ftl > .dsep{position:absolute;right:100%;top:0;margin-right:.27em;font-style:normal}',
+      '.fb .ftl .dnl{flex-wrap:nowrap}.fb .ftl .dn{flex:none}.fb .ftl .dn:first-child{flex:0 1 auto;min-width:0;overflow:hidden}',
+      '.fb .ftl svg{display:none}',
+      '@media screen and (max-width:460px){.fb .ftl svg{display:inline-block;vertical-align:-1px;margin-right:3px}.fb .ftl .cw{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}',
       '.fb .tr .nm{font-weight:700;color:var(--ink-900)}',
       '.fb .tr.mut .nm{color:var(--ink-700)}',
       '.fb .tr .twho{padding-right:12px}',
@@ -15743,7 +15895,7 @@
       '  .fb .tch > .tpr{grid-area:pr;text-align:right;align-self:end;font-size:13px;line-height:18px}',
       '  .fb .tch > .tpr small{display:none}',
       '  .fb .tch > .tbt{grid-area:bt;margin:12px 8px 0 12px}',
-      '  .fb .tch > .tbt .btn{width:100%;min-height:44px}',
+      '  .fb .tch > .tbt .btn{width:100%;min-height:44px;justify-content:center}',
       '  .fb .tch > .tcv{grid-area:cv;margin-top:12px}',
       '  .fb .fbchev{width:44px;height:44px;border:1px solid var(--ink-200);background:var(--surface)}',
       '  .fb .tr{display:grid;grid-template-columns:44px minmax(0,1fr) auto 44px;grid-template-rows:22px 20px;grid-template-areas:"ck who amt more" "ck pg st more";row-gap:4px;column-gap:0;min-height:70px;padding:12px 4px 12px 4px;align-items:center}',
@@ -16128,7 +16280,8 @@ window.EduGuard = {
         method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify([row]), keepalive: !!W.gone
       }).then(function (r) {
-        if (!r.ok) { if (W === EDUW) eduMsg('⚠️ 진도를 저장하지 못했어요. 네트워크를 확인하고 다시 재생해 주세요.'); return; }
+        // 401 = 로그인이 끝났다(갱신까지 거절 — apiRetry). 다시 재생해도 저장되지 않으므로 까닭을 바로 말한다(2026-12-23 웹 점검)
+        if (!r.ok) { if (W === EDUW) eduMsg(r.status === 401 ? '⚠️ 로그인이 만료돼 진도를 저장하지 못했어요. 다시 로그인해 주세요.' : '⚠️ 진도를 저장하지 못했어요. 네트워크를 확인하고 다시 재생해 주세요.'); return; }
         eduLocalRow(row);
         if (first) { W.start = 100; eduCongrats(W); }
         if (W === EDUW) eduMsg(p >= 100 ? '✅ 시청 완료!' : '재생 중 · 자동 저장');
@@ -16226,7 +16379,7 @@ window.EduGuard = {
       '<div class="panel" style="padding:18px 20px;font-size:13px;line-height:1.7;color:var(--ink-3)">' +
       '업무용(<b style="color:var(--ink-2)">' + BUSINESS + '</b>) 운행만 집계해요.<br>' +
       '유류비 = 분기 기준단가 × 주행거리(도착 계기판 km − 출발 계기판 km, 각각 반올림)<br>' +
-      '분기 경계 ' + esc(QBOUNDS.map(function (b) { return pad(b[0]) + '.' + pad(b[1]); }).join(' · ')) + '<br>' +
+      '분기 경계 ' + esc(quarterDays().join(' · ')) + '<br>' +
       '<b style="color:var(--ink-2)">회사 월간 리포트와 같은 식</b>으로 계산해요. 리포트와 다르면 알려 주세요.</div>');
     return h;
   }
@@ -18337,11 +18490,38 @@ window.EduGuard = {
   var CF = null;   // 운행 추가 창의 상태
   var CF_STEP = 60000, CF_DAY = 86400000;
 
+  /** 고른 날의 앞뒤를 볼 운행 — 보고 있는 기간 안이면 받아 둔 운행, 밖이면 따로 받은 것(cfNear). 아직 모르면 null.
+   *  ★ 받아 둔 운행은 보는 기간 것뿐이다(2026-12-23 웹 점검) — 예전엔 다른 기간 날짜를 골라도 그것만 보고 그날 운행이 없는 줄 알아, 시각은 늘 09:00 ·
+   *    계기판은 빈칸이나 틀린 값으로 채웠다(여유 날에는 첫 화면이 지난 기간이라 오늘 운행을 넣으면 늘 그랬다). */
+  function cfKnown() {
+    var s = Date.parse((CF.date || '') + 'T00:00:00+09:00'), r = viewRange();
+    if (!isFinite(s) || !CF.plate || (LOADED && s >= r.lo && s < r.hi && (LOADED_ALL || CF.who === myName()))) return ALL_TRIPS;
+    return CF.near && CF.near.key === cfKey() ? CF.near.rows : null;
+  }
+  function cfKey() { return CF.who + '|' + CF.plate + '|' + CF.date; }
+  /** 보고 있는 기간 밖의 날 — 그 차의 「그날 운행 · 바로 앞 운행」을 받아 칸을 다시 맞춘다. 늦게 온 답은 날짜·차·창이 그대로일 때만 쓴다. */
+  var CF_NEAR_T = null;
+  function cfNear() {
+    var cf = CF, n = cf.near = { key: cfKey(), rows: null, fail: false }, s = Date.parse(cf.date + 'T00:00:00+09:00');
+    var ask = function (q) {
+      return apiRetry('/rest/v1/trips?select=' + TRIP_COLS + '&deleted_at=is.null&username=eq.' + encodeURIComponent(cf.who) + '&plate_no=eq.' + encodeURIComponent(cf.plate) + q)
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    };
+    clearTimeout(CF_NEAR_T);                 // 날짜를 자판으로 치거나 차량번호를 적는 동안 글자마다 묻지 않게 잠깐 모은다
+    CF_NEAR_T = setTimeout(function () {
+      Promise.all([ask('&start_time=gte.' + s + '&start_time=lt.' + (s + CF_DAY) + '&order=start_time.asc,id.asc'), ask('&start_time=lt.' + s + '&order=start_time.desc,id.desc&limit=1')])
+        .then(function (a) { n.rows = a[0].concat(a[1]); }, function () { n.fail = true; })
+        .then(function () {
+          if (cf !== CF || cf.near !== n || cfKey() !== n.key || !$('cDate')) return;
+          ibKeepTop($('pBody'), document.activeElement, function () { cfRefresh(true); });   // 「넣을 자리」 줄이 위에 생겨도 적던 칸은 화면에서 그대로
+        });
+    }, 250);
+  }
   /** 그 날·그 차의 운행(시각 순). */
   function cfDayTrips() {
     if (!CF || !CF.date || !CF.plate) return [];
     var s = Date.parse(CF.date + 'T00:00:00+09:00'), e = s + CF_DAY;
-    return ALL_TRIPS.filter(function (t) {
+    return (cfKnown() || []).filter(function (t) {
       return t.username === CF.who && (t.plate_no || '') === CF.plate && !t.deleted_at && t.start_time >= s && t.start_time < e;
     }).sort(function (a, b) { return a.start_time - b.start_time; });
   }
@@ -18362,7 +18542,7 @@ window.EduGuard = {
   /** 이 사람·이 차량의 운행 중 ms 보다 앞선 마지막 운행. */
   function cfPrevTrip(ms) {
     var best = null;
-    ALL_TRIPS.forEach(function (t) {
+    (cfKnown() || []).forEach(function (t) {
       if (t.username !== CF.who || (t.plate_no || '') !== CF.plate || t.deleted_at || t.start_time >= ms) return;
       if (!best || t.start_time > best.start_time) best = t;
     });
@@ -18490,10 +18670,12 @@ window.EduGuard = {
   function cfRefresh(resetPos) {
     var hint = $('cDateHint');
     var ms = Date.parse((CF.date || '') + 'T12:00:00+09:00');
-    var lk = isFinite(ms) && lockedAt(CF.who, ms);
+    var lk = isFinite(ms) && lockedAt(CF.who, ms), known = cfKnown();
+    if (!known && !(CF.near && CF.near.key === cfKey())) cfNear();
     if (hint) {
       if (!isFinite(ms)) hint.textContent = '날짜를 골라 주세요.';
-      else { var c = cycleOfMs(ms); hint.innerHTML = '<b>' + esc(cycleName(c)) + '</b>(' + esc(cycleSpan(c)) + ')에 들어가요.' + (lk ? ' <b style="color:var(--red)">결재 중이거나 끝난 기간이라 넣을 수 없어요.</b>' : ''); }
+      else { var c = cycleOfMs(ms); hint.innerHTML = '<b>' + esc(cycleName(c)) + '</b><span style="white-space:nowrap">(' + esc(cycleSpan(c)) + ')에</span> 들어가요.' + (lk ? ' <b style="color:var(--red)">결재 중이거나 끝난 기간이라 넣을 수 없어요.</b>'
+        : known ? '' : CF.near.fail ? ' <b style="color:var(--red)">이 날 운행을 불러오지 못했어요.</b> 시각과 계기판을 직접 넣어 주세요.' : ' 이 날 운행을 확인하는 중이에요…'); }
     }
     var btn = $('btnCreateTrip'); if (btn) btn.disabled = !!lk;
     var day = cfDayTrips();
@@ -18510,6 +18692,12 @@ window.EduGuard = {
       var ps = $('cPos'); if (ps) ps.addEventListener('change', function () { CF.pos = +this.value; cfRefresh(false); });
     }
     if (!isFinite(ms)) return;
+    if (!known) {            // 그날 운행을 모르면 짐작으로 채우지 않고 비워 둔다(직접 적은 것은 그대로) — 받으면 다시 맞춘다
+      if (!CF.timeTouched) $('cFromT').value = $('cToT').value = '';
+      if (!CF.odoTouched) $('cOdoS').value = $('cOdoE').value = '';
+      cfRouteHint();
+      return;
+    }
     var st = cfStart(day, CF.pos);
     if (!CF.timeTouched) {
       $('cFromT').value = hhmmOf(st);
@@ -18526,6 +18714,7 @@ window.EduGuard = {
         $('cFromQ').value = CF.from.name + ' · ' + CF.from.addr; $('cFromQ').dataset.picked = '1';
       }
       cfFillEnd();
+      cfRouteHint();
     }
   }
   function cfFillEnd() {
@@ -18533,6 +18722,11 @@ window.EduGuard = {
     var so = numIn($('cOdoS').value);
     if (so === null || isNaN(so)) return;           // 출발 계기판이 비었거나 못 읽는 글이면 채우지 않는다(2026-10-20 AU2 #9)
     $('cOdoE').value = n0(Math.round(so + CF.route.km));
+  }
+  /** 도로 거리 안내 — 도착 계기판이 비어 있으면 「채웠어요」라고 하지 않는다(앞 운행을 못 받아 비워 둔 때). */
+  function cfRouteHint() {
+    var hint = $('cOdoHint'), j = CF.route;
+    if (hint && j) hint.innerHTML = '도로 거리 <b>' + esc(j.km) + 'km</b>, 약 ' + esc(j.min) + '분' + ($('cOdoE').value ? ' 기준으로 채웠어요. 직접 고쳐도 돼요.' : '이에요. 계기판을 직접 넣어 주세요.');
   }
   /** 출발·도착을 모두 골랐으면 도로 거리·예상 시간·예상 통행료를 받아 채운다.
    *  ★ 늦게 온 예전 답은 버린다(2026-10-20 AU2 #6) — 도착지를 A(120km) → B(5km)로 바로 바꾸면 A 의 답이 나중에 와서
@@ -18552,8 +18746,8 @@ window.EduGuard = {
         if (!live()) return;
         if (!j || !j.ok || j.km == null) { if (hint) hint.textContent = (j && (j.error || j.note)) || '거리를 계산하지 못했어요. 도착 계기판을 직접 넣어 주세요.'; return; }
         CF.route = j;
-        if (hint) hint.innerHTML = '도로 거리 <b>' + esc(j.km) + 'km</b>, 약 ' + esc(j.min) + '분 기준으로 채웠어요. 직접 고쳐도 돼요.';
         cfFillEnd();
+        cfRouteHint();
         if (!CF.timeTouched) cfRefresh(false);
         cfTollHint();
       }).catch(function () { if (live() && hint) hint.textContent = '거리를 계산하지 못했어요. 도착 계기판을 직접 넣어 주세요.'; });
@@ -18652,7 +18846,8 @@ window.EduGuard = {
           if (!j.needShift) toast(j.error || '운행을 넣지 못했어요.', true);
           return;
         }
-        var note = '운행을 넣었어요.' + (res.j.shifted ? ' 이후 운행 ' + res.j.shifted + '건의 계기판을 +' + n0(res.j.shiftKm) + 'km 밀었어요.' : '');
+        var vr = viewRange();                 // 보고 있는 기간 밖이면 아래 목록에 안 보이니 어느 기간에 넣었는지 말한다
+        var note = (startMs >= vr.lo && startMs < vr.hi ? '' : cycleName(cycleOfMs(startMs)) + '에 ') + '운행을 넣었어요.' + (res.j.shifted ? ' 이후 운행 ' + res.j.shifted + '건의 계기판을 +' + n0(res.j.shiftKm) + 'km 밀었어요.' : '');
         TRIP_CACHE = {};
         AUDIT = null;
         toastOk(note, res.j.warning);
@@ -19190,6 +19385,7 @@ window.EduGuard = {
      render 는 #inner 를 통째로 바꾼다 — 자기 스크롤 상자(.scroll.tall)는 새로 만들어져 맨 위에서 시작하고, 누르던 칸의 초점은 body 로 간다.
      고르기는 이제 다시 그리지 않지만(finSync), 출력 기록 딱지(drv-prints repaint)·묶어 받기·자료 다시 받기는 여전히 다시 그린다 —
      그때 data-keep 상자의 스크롤과 data-fk 칸의 초점(글 칸이면 커서까지)을 되돌린다. 바라는 상자·칸만 표시한다(다른 화면은 예전 그대로).
+     data-mid 가 붙은 옆 밀기 띠(개인경비 날짜 띠, 2026-12-23)는 처음 그릴 때 고른 칸(없으면 오늘)이 가운데 오게 하고, 다시 그릴 때는 밀어 둔 자리(맨 앞이어도) 그대로.
      화면이나 기간이 바뀌었으면 맨 위에서. keepDrop() = 다음 한 번은 지키지 않는다(거르기를 바꿔 목록 자체가 달라질 때). */
   var KEEP_AT = '';
   function keepSave() {
@@ -19197,7 +19393,7 @@ window.EduGuard = {
     if (at !== KEEP_AT || !inner) return null;
     var k = { box: {}, fk: '', sel: null };
     Array.prototype.forEach.call(inner.querySelectorAll('[data-keep]'), function (b) {
-      if (b.scrollTop || b.scrollLeft) k.box[b.getAttribute('data-keep')] = [b.scrollTop, b.scrollLeft];
+      if (b.scrollTop || b.scrollLeft || b.hasAttribute('data-mid')) k.box[b.getAttribute('data-keep')] = [b.scrollTop, b.scrollLeft];
     });
     var ae = document.activeElement;
     if (ae && ae !== document.body && inner.contains(ae) && ae.getAttribute('data-fk')) {
@@ -19206,10 +19402,18 @@ window.EduGuard = {
     }
     return k;
   }
+  /** 옆 밀기 띠를 처음 그렸다 — 고른 칸(없으면 오늘)이 가운데 오게 띠 안만 굴린다(쪽은 그대로). 칸 너비의 배수로만 굴려 왼쪽 끝 칸이 반쪽으로 잘리지 않게. */
+  function keepMid(b) {
+    var c = b.querySelector('.on') || b.querySelector('.today'), ds = b.querySelectorAll('button');
+    if (!c || b.scrollWidth <= b.clientWidth + 1) return;
+    var L = function (e) { return e.getBoundingClientRect().left; }, w = L(ds[1]) - L(ds[0]);
+    b.scrollLeft = Math.round((b.scrollLeft + L(c) + c.offsetWidth / 2 - L(b) - b.clientWidth / 2) / w) * w;
+  }
   function keepRestore(k) {
     KEEP_AT = VIEW + '|' + CYCKEY();
-    if (!k) return;
     var inner = $('inner');
+    Array.prototype.forEach.call(inner.querySelectorAll('[data-mid]'), function (b) { if (!k || !k.box[b.getAttribute('data-keep')]) keepMid(b); });
+    if (!k) return;
     Array.prototype.forEach.call(inner.querySelectorAll('[data-keep]'), function (b) {
       var v = k.box[b.getAttribute('data-keep')]; if (v) { b.scrollTop = v[0]; b.scrollLeft = v[1]; }
     });
@@ -19483,6 +19687,7 @@ window.EduGuard = {
     }
     /* ── 결재함 A안 문서 칸 — ✕ · 줄 누름(줄 안 다른 단추 · 링크 · 칸은 그 일 그대로 — 검증 딱지 · 출력 딱지). 같은 줄을 또 눌러도 열린 채 ── */
     if (e.target.closest('[data-ibclose]')) { ibClose(); return; }
+    if (e.target.closest('[data-iblost]')) { loadAll({ soft: true }); return; }      // 결재 목록을 못 받은 갈래(ibLostBand) — 받아 둔 운행은 그대로 두고 결재 목록부터 다시
     if ((el = e.target.closest('#inner .ibwrap tr.ibrow'))) {
       var ibx = e.target.closest('button,a,input,label,details,select,textarea');
       if (!ibx || ibx.classList.contains('ibopen')) { ibOpen(el.getAttribute('data-akey'), e.detail === 0 ? 'key' : 'mouse'); return; }
@@ -19551,7 +19756,8 @@ window.EduGuard = {
     }
     if ((el = e.target.closest('[data-prevx]'))) {
       // '지난달분 아직 상신 전' 안내를 이 브라우저에서 접는다(종이로 이미 낸 달일 수 있다).
-      try { localStorage.setItem('drv.prevx', el.dataset.prevx); } catch (e2) { }
+      var pvx = el.dataset.prevx;
+      try { localStorage.setItem('drv.prevx', prevShut().filter(function (x) { return x !== pvx; }).concat(pvx).slice(-6).join(',')); } catch (e2) { }
       render(); return;
     }
     if ((el = e.target.closest('[data-range]'))) {
@@ -20380,17 +20586,58 @@ window.EduGuard = {
     // 서버의 갱신 토큰도 끊는다(2026-10-06). 응답을 기다리지 않는다.
     var at = ss(K_AT);
     if (at) { try { fetch(SB + '/auth/v1/logout?scope=local', { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + at }, keepalive: true }).catch(function () { }); } catch (e) { } }
-    // 직접 로그아웃이면 포털 첫 화면, 로그인이 만료된 것이면 다시 로그인한 뒤 보던 화면으로 돌아오게.
-    sessionEnd(click ? '' : location.hash);
+    // 직접 로그아웃이면 포털 첫 화면, 로그인이 만료된 것이면 다시 로그인한 뒤 보던 화면으로 돌아오게(적던 의견도 — typedKeep).
+    var typed = null;
+    if (!click) { try { typed = typedKeep(); } catch (er) { console.error('적던 글 맡기기 오류', er); } }
+    sessionEnd(click ? '' : location.hash, typed);
   }
-  /** 이 탭의 세션을 끝내고 포털로 — 로그아웃(signOut)과 회원 탈퇴 끝(leaveDone)이 같이 쓴다. */
-  function sessionEnd(next) {
+  /* ── 로그인이 만료돼 저절로 나갈 때 적던 글 맡기기(2026-12-23 점검) ──
+     결재 창의 의견 · 사유, 문서 칸의 의견(둘 다 부른 사람까지), 상신 의견은 이 쪽의 변수에만 있어 다시 로그인하면 사라졌고 브라우저가 떠날지까지 물었다.
+     이 탭(sessionStorage)에 맡겨 두고 같은 사람이 들어오면(enter → typedBack) 같은 창에 한 번 되살린다. 누가 들어오든 맡긴 것은 바로 지운다.
+     직접 누른 로그아웃은 맡기지 않는다. 열쇠가 apv. 로 시작해 포털에서 로그아웃해도 함께 지워진다(work.html leave). */
+  var K_TYPED = 'apv.typed';
+  function typedKeep() {
+    var u = myName(), go = $('btnApprGo'), ra = RATE_ASK && RATE_ASK.payload, bk = APPR_BACK;
+    var put = function (kind, id, act, text, pk) {
+      var k = (kind || 'd') + ':' + id + ':' + act, t = String(text || '').trim();
+      if (t) { APPR_KEEP[k] = t; APPR_KEEP_PK[k] = pk || []; }
+    };
+    if ($('panel').classList.contains('open') && (go || ra || bk)) {
+      if (go) put(go.dataset.kind, go.dataset.id, go.dataset.act, ($('apprWhy') || {}).value, whyPk());
+      else if (ra) put(ra.kind, ra.id, ra.action, ($('apprWhy') || {}).value, whyPk());      // 유류단가를 되묻는 중
+      else put(bk.kind, bk.id, bk.act, bk.why, bk.pk);                                        // 결재 문서 · 검증 결과를 보러 간 사이
+      closePanel();                      // 글은 맡겼다 — 브라우저가 떠날지 묻지 않게(beforeunload — panelDirty)
+    }
+    var some = function (o) { return Object.keys(o).filter(function (k) { return String(o[k] || '').trim(); }); };
+    var ws = some(APPR_KEEP), cs = some(CMT_DRAFT), ns = some(SUB_NOTE);
+    var sf = Object.keys(SUB_SELF).filter(function (k) { return SUB_SELF[k] === true; });   // 「1월 운행 없음」을 고른 것 — 말없이 풀리면 기본지급액이 0원이 된다
+    if (!u || !(ws.length || cs.length || ns.length || sf.length)) return null;
+    var out = JSON.stringify({ u: u, w: ws.map(function (k) { return [k, APPR_KEEP[k], APPR_KEEP_PK[k] || []]; }),
+      c: cs.map(function (k) { return [k, CMT_DRAFT[k], CMT_PICKED[k] || []]; }),
+      n: ns.map(function (k) { return [k, SUB_NOTE[k], !!SUB_NOTE_PREV[k], SUB_NOTE_F[k]]; }), s: sf });
+    CMT_DRAFT = {};                      // 이것도 맡겼다(beforeunload)
+    return out;
+  }
+  function typedBack(who) {
+    var raw = ss(K_TYPED), v = null;
+    if (!raw) return;
+    ss(K_TYPED, null);
+    try { v = JSON.parse(raw); } catch (e) { }
+    if (!v || !who || v.u !== who) return;
+    (v.w || []).forEach(function (x) { APPR_KEEP[x[0]] = x[1]; APPR_KEEP_PK[x[0]] = x[2] || []; APPR_KEEP_IN[x[0]] = 1; });
+    (v.c || []).forEach(function (x) { CMT_DRAFT[x[0]] = x[1]; if ((x[2] || []).length) CMT_PICKED[x[0]] = x[2]; });
+    (v.n || []).forEach(function (x) { SUB_NOTE[x[0]] = x[1]; SUB_NOTE_PREV[x[0]] = !!x[2]; if (x[3] != null) SUB_NOTE_F[x[0]] = x[3]; });
+    (v.s || []).forEach(function (k) { SUB_SELF[k] = true; });
+  }
+  /** 이 탭의 세션을 끝내고 포털로 — 로그아웃(signOut)과 회원 탈퇴 끝(leaveDone)이 같이 쓴다. typed = 맡겨 둘 적던 글(typedKeep — 만료로 나갈 때만). */
+  function sessionEnd(next, typed) {
     ss(K_AT, null); ss(K_RT, null); ss(K_ME, null);
     // 메뉴 갈래도 지운다(2026-10-08) — 같은 탭에서 다른 사람이 로그인하면 앞사람의 갈래(개인경비)로 열리지 않게.
     try { sessionStorage.removeItem('drv_navmode'); } catch (e2) { }
     // 로그인 메일 ‘나중에 하기’ · 넘김 표시(2026-12-03) — 다음 사람(같은 탭 다시 로그인)에게 남기지 않는다(포털 leave 도 같은 셋을 지운다)
     ss('work_mail_later', null); ss('work_mail_hop', null); ss('work_mail_shown', null);
     tabMemClear();
+    if (typed) ss(K_TYPED, typed);
     toPortal(next);
   }
   /** 이 탭에 남긴 사람에 딸린 화면 기억 — 펼친 결재 문서(apv.*) · 영수증 차례(drv.evsub.*)를 지운다(2026-10-21 매뉴얼 로봇:
@@ -20420,7 +20667,7 @@ window.EduGuard = {
      서버(approval-act)가 상신·승인하는 순간의 서명 행 id 를 결재 건에 적는다(snapshot.sign_id, steps[].sign_id)
      — 나중에 서명을 바꿔도 이미 결재된 문서는 그대로다. id 가 없으면(기본 도장·예전 건) 이름 도장. */
   var SIGNS = {};          // 서명 행 id → PNG data URL ('' = 받았는데 비어 있음)
-  var SIGN_ASKED = {};     // 받으러 간 id — 같은 id 를 두 번 받지 않는다
+  var SIGN_ASKED = {};     // 받으러 간 id → 그 받기(약속) — 같은 id 를 두 번 받지 않고, 받는 중이면 함께 기다린다
   var STAMPS = {};         // 이름 → 도장 PNG data URL
   var MYSIGN;              // 내 마지막 서명 행 { id, image } · null = 없음 · undefined = 아직 안 받음
   var SIGN_DRAFT = null;   // 올리기 전 미리보기 PNG
@@ -20447,16 +20694,20 @@ window.EduGuard = {
     lines.forEach(function (l, i) { g.fillText(l, S / 2, y0 + i * lh); });
     return (STAMPS[name] = cv.toDataURL('image/png'));
   }
-  /** 서명 행들을 받아 둔다(이미 받았거나 받으러 간 것은 건너뜀). */
+  /** 서명 행들을 받아 둔다. 이미 받은 것은 건너뛰고, 다른 데서 받는 중인 것은 그것이 끝날 때까지 함께 기다린다 —
+   *  문서 보기가 서명을 받는 사이 PDF 를 만들면 올린 서명 대신 이름 도장이 말없이 찍혔다(2026-12-23). */
   function loadSigns(ids) {
-    var need = (ids || []).filter(function (id) { return id && SIGNS[id] === undefined && !SIGN_ASKED[id]; });
-    if (!need.length) return Promise.resolve();
-    need.forEach(function (id) { SIGN_ASKED[id] = 1; });
-    return fetchAll('/rest/v1/driving_signatures?select=id,image&id=in.(' + need.join(',') + ')&order=id.asc')
-      .then(function (rows) {
-        (rows || []).forEach(function (r) { SIGNS[r.id] = r.image || ''; });
-        need.forEach(function (id) { if (SIGNS[id] === undefined) SIGNS[id] = ''; });
-      }).catch(function () { need.forEach(function (id) { delete SIGN_ASKED[id]; }); });
+    var want = (ids || []).filter(function (id) { return id && SIGNS[id] === undefined; });
+    var need = want.filter(function (id) { return !SIGN_ASKED[id]; });
+    if (need.length) {
+      var p = fetchAll('/rest/v1/driving_signatures?select=id,image&id=in.(' + need.join(',') + ')&order=id.asc')
+        .then(function (rows) {
+          (rows || []).forEach(function (r) { SIGNS[r.id] = r.image || ''; });
+          need.forEach(function (id) { if (SIGNS[id] === undefined) SIGNS[id] = ''; });
+        }).catch(function () { need.forEach(function (id) { delete SIGN_ASKED[id]; }); });
+      need.forEach(function (id) { SIGN_ASKED[id] = p; });
+    }
+    return Promise.all(want.map(function (id) { return SIGN_ASKED[id]; }));
   }
   function loadMySign() {
     if (!myName()) return Promise.resolve();
@@ -20477,15 +20728,19 @@ window.EduGuard = {
     var s = v.signId && SIGNS[v.signId];
     return (s && signUrlOk(s) ? s : '') || stampPng(v.name);
   }
-  /** 문서 재료(pdfDocFor)의 결재란 칸마다 서명 그림을 채운다 — PDF 를 만들기 직전에 부른다. */
+  /** 문서 재료(pdfDocFor)의 결재란 칸마다 서명 그림을 채운다 — PDF 를 만들기 직전에 부른다.
+   *  못 받은 서명은 한 번만 더 받아 본다(사진과 같게). 그래도 못 받은 칸은 noSign — 이름 도장으로 찍되 만든 곳이 알린다(drv-verify signMiss, 2026-12-23). */
   function fillSigns(doc) {
     var ids = [];
     (doc && doc.sheets || []).forEach(function (sh) {
       Object.keys(sh.boxes || {}).forEach(function (k) { var v = sh.boxes[k]; if (v && v.signId) ids.push(v.signId); });
     });
-    return loadSigns(ids).then(function () {
+    return loadSigns(ids).then(function () { return loadSigns(ids); }).then(function () {
       (doc && doc.sheets || []).forEach(function (sh) {
-        Object.keys(sh.boxes || {}).forEach(function (k) { var v = sh.boxes[k]; if (v) v.sign = signOf(v); });
+        Object.keys(sh.boxes || {}).forEach(function (k) {
+          var v = sh.boxes[k];
+          if (v) { v.sign = signOf(v); v.noSign = !!v.signId && SIGNS[v.signId] === undefined; }
+        });
       });
       return doc;
     });
@@ -21961,7 +22216,7 @@ window.EduGuard = {
       /** 검증을 돌린 뒤 — 영수증 화면의 사진 판독(evidence_ai)을 다시 받게 한다. */
       aiReset: function () { AIR = {}; AIR_ASKED = {}; },
       // 2026-10-07 개인경비(drv-expense.js)가 같이 쓰는 것 — 영수증 올리기·결재·기간
-      fileToJpegs: fileToJpegs, evCrop: evCrop, evCropReset: evCropReset, bindDrop: bindDrop, gemSvg: gemSvg, gemTag: gemTag,
+      fileToJpegs: fileToJpegs, badFiles: badFiles, evCrop: evCrop, evCropReset: evCropReset, bindDrop: bindDrop, gemSvg: gemSvg, gemTag: gemTag,
       // AI 엔진 표시(2026-11-03) — 두 단계 부르기(Claude → Gemini)·마크·상태 줄·단추 안 표시·올리기 창 표시. 세 시스템이 같이 쓴다
       ai: AI_API,
       apprTrack: apprTrack, stepText: stepText, apprStatusText: apprStatusText, callAppr: callAppr, canReopen: canReopen,

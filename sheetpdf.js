@@ -1117,7 +1117,9 @@
     return order.slice().sort(function (a, b) { return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0); }).map(function (k) { return groups[k]; });
   }
   /** 사진 쪽 묶음 차례 — 통행료(근거 흐름 #k 차례) · 주차 · 주유(날짜·시각 순) · 계기판(차마다 마지막 한 장) · 그 밖(날짜·시각 순).
-   *  주차·주유·그 밖에서 오린 사진이 없는 원본 장 줄은 사진 대신 「원본 장 부록 ○쪽 ○번째」 칸(kind 'ref'). 같은 사진은 한 번만(fp). */
+   *  주차·주유·그 밖에서 오린 사진이 없는 원본 장 줄은 사진 대신 「원본 장 부록 ○쪽 ○번째」 칸(kind 'ref'). 같은 사진은 한 번만(fp).
+   *  bare(2026-12-23 점검) — 주차·주유·그 밖의 사진 없는 영수증(금액이 있는 것만). 예전엔 문서 어디에도 안 나왔다 → 묶음 첫 쪽 표에 「사진 없음」 줄로(drawBare).
+   *    계기판은 아니다(금액 칸이 km 이고 차마다 마지막 한 장만 싣는다 — 사진이 없으면 검증 R12 가 알린다). */
   function photoSections(ev, F, fp) {
     var secs = [], items = ev.items || [];
     var tollG = numberToll(F, fp);
@@ -1131,8 +1133,16 @@
       var ta = evTime(a), tb = evTime(b);
       return (ta && tb ? ta.ms - tb.ms : ta ? -1 : tb ? 1 : 0) || Number(a.id) - Number(b.id);
     };
+    // 업무 운행 없는 날(정산에서 뺀) 주차 영수증 — 예전 규칙 결재본은 표에 넣었으니 뺐다고 하지 않는다
+    var off = {};
+    if (!ev.legacy) (((ev.money || {})['주차'] || {}).days || []).forEach(function (d) { if (d.st === 'no_trip') (d.ev || []).forEach(function (id) { off[String(id)] = 1; }); });
+    var bareRow = function (e) {
+      var tm = evTime(e);
+      return { e: e, ms: tm ? tm.ms : e.ms, known: !!tm, how: tm ? tm.how : '', amount: Math.round(Number(e.amount) || 0), excluded: !!off[String(e.id)] };
+    };
     var put = function (cat, title, sub) {
       var list = items.filter(function (e) { return e.cat === cat && (e.photo || e.scan); }).sort(byTime);
+      var bare = items.filter(function (e) { return e.cat === cat && !e.photo && !e.scan && Math.round(Number(e.amount) || 0) > 0; }).sort(byTime).map(bareRow);
       var entries = [], by = {};
       list.forEach(function (e) {
         if (noCrop(e)) { entries.push({ kind: 'ref', scan: e.scan, rows: [e] }); return; }
@@ -1140,7 +1150,7 @@
         if (by[k]) { by[k].rows.push(e); return; }
         entries.push(by[k] = { kind: 'photo', path: e.photo, rows: [e] });
       });
-      if (entries.length) secs.push({ cat: cat, title: title, per: 4, sub: sub, entries: entries });
+      if (entries.length || bare.length) secs.push({ cat: cat, title: title, per: 4, sub: sub, entries: entries, bare: bare });
     };
     put('주차', '주차 영수증', dayChecks(ev, '주차').head.text);
     put('주유', '주유 영수증', '');
@@ -1298,18 +1308,50 @@
     var l2 = [ent.rows.length > 1 ? '같은 사진 ' + ent.rows.length + '장 — 한 번만 실음' : '', ent.kind === 'ref' ? '원본 장의 줄(오린 사진 없음)' : '', memo].filter(Boolean).join(' · ');
     return [l1, l2];
   }
-  /** 사진 쪽 한 묶음(4장씩, 계기판은 한 장씩). 머리 오른쪽 「사진 합계」 = 이 묶음에 실은 영수증 금액 합(표 금액과 맞춰 보는 줄은 머리 아래 대조 줄). */
+  /** 사진 없는 주차·주유·그 밖 영수증 줄(sec.bare, 2026-12-23 점검) — 묶음 첫 쪽 사진 위 표. 낱장 통행료 표의 「사진 없음」 줄(drawTollSingles bare)과 같은 꼴이고,
+   *  정산에 든 것은 한 장씩 문서 점검에 알린다(결과 창 「불러오지 못한 사진 N장」 — 이슈 수가 곧 장 수). 업무 운행 없는 날 주차는 표에만. */
+  function drawBare(c, sec) {
+    var W = [24 * MM, 17 * MM, CW - 91 * MM, 50 * MM];
+    var th = function () { c.row(['날짜·시각', '금액', '내용', '차량 · 사진'].map(function (h, k) { return ext({ w: W[k], t: h }, TV_HEAD); }), { minH: 5 * MM }); };
+    var brk = function () { c.newPage(); th(); };
+    th();
+    sec.bare.forEach(function (r) {
+      if (!r.excluded) c.issue('image', '사진이 없는 ' + (sec.cat || '기타') + ' 영수증: ' + whenText(r) + ' ' + n0(r.amount) + '원');
+      c.row([
+        { w: W[0], t: whenText(r), size: 7.4, align: 'center' },
+        { w: W[1], t: n0(r.amount), size: 7.4, align: 'right', padX: 1.6 * MM },
+        { w: W[2], t: r.e.memo || '', size: 7.2, wrap: true, maxLines: 2, padX: 1.4 * MM },
+        { w: W[3], t: [r.excluded ? '업무 운행 없는 날 — 정산 제외' : r.e.plate, '사진 없음'].filter(Boolean).join(' · '), size: 7, wrap: true, maxLines: 2, padX: 1 * MM,
+          color: r.excluded ? 0.45 : null, bold: !r.excluded }
+      ], { onBreak: brk, minH: 5 * MM });
+    });
+    c.y += 3 * MM;
+  }
+  /** 사진 쪽 한 묶음(4장씩, 계기판은 한 장씩). 머리 오른쪽 「사진 합계」 = 이 묶음에 실은 영수증 금액 합(표 금액과 맞춰 보는 줄은 머리 아래 대조 줄).
+   *  사진 없는 영수증(sec.bare)은 첫 쪽 표에 — 「사진 합계」에는 넣지 않고 수만 적는다. 사진이 하나도 없으면 표만 한 쪽. */
   function drawSection(c, sec, imgs, meta, refs) {
-    var per = sec.per, list = sec.entries, pages = Math.ceil(list.length / per);
+    var bare = sec.bare || [];
+    var per = sec.per, list = sec.entries, pages = Math.max(1, Math.ceil(list.length / per));
     var allRows = [].concat.apply([], list.map(function (x) { return x.rows; }));
     var all = sumOf(allRows, function (e) { return e.amount; });
-    for (var i = 0; i < list.length; i += per) {
+    for (var i = 0; i < Math.max(list.length, 1); i += per) {
       var chunk = list.slice(i, i + per);
       var sum = sumOf([].concat.apply([], chunk.map(function (x) { return x.rows; })), function (e) { return e.amount; });
       var st = per === 1 ? (chunk[0].headText || '') : pages > 1
         ? '이 쪽 사진 소계 ' + won(sum) + ' · 사진 합계 ' + n0(allRows.length) + '건 ' + won(all)
         : '사진 합계 ' + n0(allRows.length) + '건 ' + won(all);
+      if (bare.length) st = (list.length ? st + ' · ' : '') + '사진 없는 줄 ' + n0(bare.length);
       receiptHead(c, sec.title, meta, i / per + 1, pages, st, sec.sub);
+      if (i === 0 && bare.length) {
+        drawBare(c, sec);
+        if (!chunk.length) { c.y = LIMIT; continue; }
+        // 표가 길어 사진 자리가 너무 줄면(40% 미만) 사진을 다음 쪽에(낱장 통행료와 같다)
+        if (LIMIT - c.y < (LIMIT - MT) * 0.4) {
+          c.newPage();
+          c.text(sec.title + ' (계속)', MX, c.y, { size: 9, bold: true });
+          c.y += 9 * LH + 2 * MM;
+        }
+      }
       var top = c.y, gap = 4 * MM, S1 = 7.8, S2 = 7.4, capH = (S1 + S2) * LH + 1.6 * MM;
       var cols = per === 1 ? 1 : 2, rows = per === 1 ? 1 : 2;
       var cw = (CW - gap * (cols - 1)) / cols;

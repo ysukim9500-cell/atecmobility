@@ -1039,12 +1039,13 @@
    */
   function buildPdf(o, note) {
     var nImg = pdfImgs(o).nImg, loaded = 0;
+    var fin = function (res) { return signMiss(o.doc, res); };
     note = note || function () { };
     if (!o.build) {
       note(nImg ? '사진을 불러오는 중… 0 / ' + nImg : 'PDF를 만드는 중…');
       // 받을 사진 수는 원본을 읽은 뒤에 정해진다(「PDF만」) — 그때 분모를 고친다
       return sheetBuild(o.doc, o.meta, o.verify, function () { loaded++; note('사진을 불러오는 중… ' + loaded + ' / ' + nImg); },
-        function (n) { nImg = n; note(n ? '사진을 불러오는 중… ' + loaded + ' / ' + n : 'PDF를 만드는 중…'); });
+        function (n) { nImg = n; note(n ? '사진을 불러오는 중… ' + loaded + ' / ' + n : 'PDF를 만드는 중…'); }).then(fin);
     }
     // 결재란 서명(올린 서명 · 이름 도장)을 먼저 채운다.
     return (C.fillSigns ? C.fillSigns(o.doc) : Promise.resolve()).then(ensureLibs).then(function (lib) {
@@ -1052,7 +1053,17 @@
       return o.build(lib, function (p) {
         return loadPhoto(p, 1500).then(function (b) { loaded++; note('사진을 불러오는 중… ' + loaded + ' / ' + nImg); return b; });
       });
+    }).then(fin);
+  }
+  /** 올린 서명을 끝내 받지 못해 이름 도장으로 찍은 칸(C.fillSigns 의 noSign)을 빠진 사진처럼 결과에 적는다 — kind 'sign', 서명마다 하나(2026-12-23).
+   *  서명을 올리지 않은 사람의 이름 도장은 정식 표시라 적지 않는다. 세 문서(운행일지 · 개인경비 · 법인카드)가 모두 buildPdf 로 온다. */
+  function signMiss(doc, res) {
+    var miss = {};
+    ((doc && doc.sheets) || []).forEach(function (sh) {
+      Object.keys(sh.boxes || {}).forEach(function (k) { var v = sh.boxes[k]; if (v && v.noSign) miss[v.signId] = v.name; });
     });
+    Object.keys(miss).forEach(function (id) { res.issues.push({ kind: 'sign', page: 1, msg: '올린 서명을 불러오지 못해 이름 도장으로 찍음: ' + miss[id] }); });
+    return res;
   }
   /** 하이패스 근거를 못 넣은 까닭 한 줄(sheetpdf issues 'hipass') — 「원본 PDF 1개 · 원본 없음 3줄 · 원본 확인 못 한 운행 2건 · 영수증 줄 못 받은 운행 2건」.
    *  원본 PDF = 경로는 있는데 싣지 못한 원본 파일(못 받음·지문 다름·남의 폴더) · 원본 없음 = 원본 경로가 없는 하이패스 줄(2026-10-23) ·
@@ -1092,9 +1103,10 @@
       var gly = res.issues.filter(function (i) { return i.kind === 'glyph'; });
       var cut = res.issues.filter(function (i) { return i.kind === 'cut'; });      // 개인경비 증빙 설명을 「…」로 줄인 곳
       var hip = res.issues.filter(function (i) { return i.kind === 'hipass'; });   // 하이패스 영수증 원본 PDF·줄을 못 받음 · 원본 없는 줄 · 원본을 확인하지 못한 운행(2026-10-23)
+      var sgn = res.issues.filter(function (i) { return i.kind === 'sign'; });     // 올린 서명을 끝내 못 받아 이름 도장으로 찍은 칸(signMiss, 2026-12-23)
       var chk = '';
       if (!over.length && !img.length && !gly.length && !cut.length && !hip.length) {
-        chk = '<div class="pdfok">' + ic('check', 15) + '<span>문서를 확인했어요. 잘린 글자나 빠진 사진이 없어요.</span></div>';
+        if (!sgn.length) chk = '<div class="pdfok">' + ic('check', 15) + '<span>문서를 확인했어요. 잘린 글자나 빠진 사진이 없어요.</span></div>';
       } else {
         chk = '<div class="awarn">' + ic('alert', 15) + '<span>' +
           [over.length ? '글자가 칸에 꽉 찬 곳 ' + over.length + '곳(' + esc(over[0].page + '쪽') + ' 등)' : '',
@@ -1104,6 +1116,7 @@
             hip.length ? '확인 필요: 하이패스 영수증 근거를 다 넣지 못함(' + esc(hipWhy(hip)) + ')' : ''].filter(Boolean).join(' · ') +
           '. 열어서 확인해 주세요.</span></div>';
       }
+      if (sgn.length) chk += '<div class="awarn">' + ic('alert', 15) + '<span>올린 서명 ' + sgn.length + '개를 불러오지 못해 이름 도장으로 찍었어요. 잠시 후 PDF를 다시 만들어 주세요.</span></div>';
       // 문서 총계(장별 총계의 합)가 상신 때 서버가 집계한 금액과 같은가 — 다르면 결재 카드와 문서가 다른 숫자를 말한다.
       var sum = (res.totals || []).reduce(function (s, t) { return s + (Number(t && t.all) || 0); }, 0);
       // 1원 차이도 알린다(2026-10-08, 예전 > 1 은 1원 차이를 숨겼다).
@@ -1202,7 +1215,8 @@
         file: '운행기록부_' + safeName(nm) + '_' + cyc + (done ? '_결재완료' : old ? '_결재중' : '_미리보기') + '.pdf',
         note: old ? '상신 때 저장한 자료가 없는 예전 건이라 <b>지금 자료</b>로 만들었어요.' : null,
         expect: expect, expectName: old ? '상신 때 집계한 금액' : '화면 합계',
-        okKey: !old && u === C.myName() ? k : '',
+        // 「확인 완료 → 상신」은 올라갈 문서와 같은 것을 본 때만 — 출퇴근 · 비업무용까지 골라 본 미리보기(expect 없음 — C.expectCost)에는 두지 않는다(2026-12-23 웹 점검: 본 문서와 다른 문서가 올라갔다)
+        okKey: !old && u === C.myName() && expect != null ? k : '',
         again: !!(ap && (ap.status === 'rejected' || ap.status === 'withdrawn')),     // 반려·회수 뒤면 「확인 완료 → 다시 상신」
         prints: done ? { kind: 'driving', ids: [ap.id] } : null,
         meta: { name: nm, cycleName: cycName(S.CYCKEY), mark: mark,

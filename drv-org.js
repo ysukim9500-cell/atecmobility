@@ -738,7 +738,7 @@
       (r.flags.car ? '<span class="ptag">법인차</span>' : '') + (r.flags.nodrv ? '<span class="ptag">운전 안 함</span>' : '');
     var nm = '<span class="pnl"><b class="pnb">' + esc(r.name) + '</b>' + (r.rank ? '<span class="prk">' + esc(r.rank) + '</span>' : '') + tags + '</span>';
     var full = o ? r.unitPath.join(' · ') : '';
-    var place = o ? '<span class="ppn" title="' + esc(full) + '">' + esc(o.unit || o.team || o.division) + '</span>'
+    var place = o ? '<span class="ppn" title="' + esc(full) + '">' + esc(o.unit || o.team || o.division).replace(/(지원팀|사업부|연구[소실팀]|본부|센터|파트)$/, '<wbr>$1') + '</span>'
       : '<span class="ppn dim" title="' + esc((C.state().PEOPLE[u] || {}).dept || '') + '">연결 안 됨</span>';
     // 계정 줄 — 점(초록 있음 · 회색 없음 · 빨강 없어진 계정) + 아이디(「@」 앞에서만 끊음) + 팀즈 딱지 자리(회사 메일 줄) · 연결 안 된 계정은 「숨김」 딱지 자리
     var id = r.acct === 'ok' ? '<span class="pdot ok" aria-hidden="true"></span>' + atWrap(u)
@@ -1122,8 +1122,10 @@
   }
   function fail(r, what) {
     return r.text().then(function (t) {
-      var msg = r.status === 401 || r.status === 403 || /row-level security|permission/i.test(t)
-        ? '권한이 없어요. 조직도는 권한 관리자만 고칠 수 있어요.' : what + '. 잠시 후 다시 해 주세요.';
+      // 401 은 로그인이 끊긴 것이다 — 「권한이 없어요」라고 하면 권한 관리자가 자기 권한을 의심했다(2026-12-23)
+      var msg = r.status === 401 ? '로그인이 만료됐어요. 다시 로그인해 주세요.'
+        : r.status === 403 || /row-level security|permission/i.test(t)
+          ? '권한이 없어요. 조직도는 권한 관리자만 고칠 수 있어요.' : what + '. 잠시 후 다시 해 주세요.';
       console.error(what, r.status, t);
       throw new Error(msg);
     });

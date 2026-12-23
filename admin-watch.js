@@ -3,7 +3,7 @@
    ---------------------------------------------------------------------------
    · view(panel, signups, o) — 서버 approval-act admin_watch 답(숫자 · 기간 키 · 날짜만) + 가입 신청 수 → 칸에 그릴 줄.
        답의 scope 가 team · division · self 면 basis(칸 제목 옆 작은 글 「우리 팀 기준」 …) — 전체 · 옛 답이면 basis 없음(2026-12-03 scope1203).
-       차례 = 가입 승인 → 서버 줄 차례(운행일지 · 개인경비 · 법인카드 · 결재 대기 · 아침 알림 · 안전교육 · 유류단가).
+       차례 = 가입 승인 → 서버 줄 차례(운행일지 · 개인경비 · 법인카드 · 결재 대기 · 아침 알림 · 상한에 걸린 결재 알림 · 안전교육 · 유류단가).
        답이 없거나(null) · ok 가 참이 아니거나 · 판(v)이 1 이 아니면 서버 줄은 없는 것으로. 모르는 줄(k)은 건너뛴다(앞으로 늘어날 때).
    · 작은 도구 short · md · dd · ddc — 포털(work.html)의 기간 이름 · 날짜 · D-day 글자와 같은 글자.
    · 의존 없음. 브라우저 window.AdminWatch · Node module.exports. ES5 꼴(빌드 없음). DOM 을 만지지 않는다.
@@ -64,12 +64,27 @@
     }
     if (x.k === 'waiting') {
       if (!(num(x.n) > 0)) return null;
-      var d = num(x.days);
+      var d = num(x.days), qt = x.kind === 'quote', k = FINAL[x.kind] ? x.kind : 'driving';
+      // 여러 건이면(2026-12-23) 종류 · 기간이 섞여 있어도 단추가 여는 곳은 가장 오래된 문서가 있는 화면 하나다 — 어느 문서인지 글과 단추가 말한다
+      //   (「멈춘 문서 6건」의 「결재 중 문서 보기」를 눌러 한 건만 보였다)
+      var many = num(x.n) > 1;
       return row('waiting', '결재', '결재가 2일 넘게 멈춘 문서 ' + num(x.n) + '건',
-        '가장 오래된 문서가 ' + d + '일째예요. 결재자에게는 평일 아침마다 안내가 가요.',
+        (many ? '가장 오래된 문서는 ' + (qt ? '견적' : SYS[k] + ' ' + short(x.cycle)) + '이고 ' : '가장 오래된 문서가 ') +
+          d + '일째예요. 결재자에게는 평일 아침마다 안내가 가요.',
         ['warn', d + '일째'], '',
         // 견적(2026-12-07)은 기간이 없다 — 가장 오래된 문서가 견적이면 견적 목록(#/q_list)
-        { text: '결재 중 문서 보기', href: x.kind === 'quote' ? drv + '#/q_list' : drv + '#/' + (FINAL[x.kind] || FINAL.driving) + '/' + x.cycle });
+        { text: many ? '오래된 문서 보기' : '결재 중 문서 보기', href: qt ? drv + '#/q_list' : drv + '#/' + FINAL[k] + '/' + x.cycle });
+    }
+    // 한 시간 상한에 걸려 보내지 못한 결재 알림(2026-12-23) — 지난 24시간 수. 주소는 가장 많이 빠진 종류의 결재 중 문서(기간을 모르면 기간 없이).
+    //   여러 건이면 종류 · 기간이 섞여 있어도 단추가 여는 곳은 그 화면 하나라, 어디부터인지 글이 말한다
+    if (x.k === 'capped') {
+      if (!(num(x.n) > 0)) return null;
+      var cq = x.kind === 'quote', ck = FINAL[x.kind] ? x.kind : 'driving';
+      return row('capped', '알림', '지난 하루 결재 알림 ' + num(x.n) + '건이 가지 않았어요',
+        '한 시간에 보낼 수 있는 수를 넘어서 빠졌고 다시 가지 않아요. ' +
+          (num(x.n) > 1 ? (cq ? '견적' : SYS[ck] + (x.cycle ? ' ' + short(x.cycle) : '')) + '부터' : '결재 중 문서를') + ' 보고 결재자에게 알려 주세요.',
+        ['bad', '확인 필요'], '',
+        { text: '결재 중 문서 보기', href: cq ? drv + '#/q_list' : drv + '#/' + FINAL[ck] + (x.cycle ? '/' + x.cycle : '') });
     }
     if (x.k === 'morning') {
       var t = x.state === 'missing' ? '오늘 아침 자동 알림이 돌지 않았어요'

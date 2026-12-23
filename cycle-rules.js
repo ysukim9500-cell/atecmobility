@@ -310,6 +310,18 @@
     var p = prev(cur), past = p ? daysPast(p, t) : 0;
     return p && past >= 1 && past <= CUR.grace ? p : cur;
   }
+  /** 아직 안 낸 지난 기간으로 볼 것(가까운 것부터) — P 는 화면이 지금 보이는 기간. 포털 「오늘 할 일」 · 운행일지 첫 화면 띠가 같이 쓴다(2026-12-23).
+   *  평소에는 하나: P 가 오늘이 든 기간이면 그 바로 앞 기간, 아니면(마감 뒤 며칠 끝난 기간을 먼저 보이는 날 · 골라 본 기간) 없음.
+   *  12월 추가 기간(2차)이 끼면 한 달이 둘로 나뉘어 「바로 앞」이 열흘 남짓 만에 지나간다(안 낸 1차가 1/1 부터 안 보였다) →
+   *    2차 앞의 1차는 2차와 함께(P 가 2차이거나 바로 앞이 2차일 때), 2차는 끝난 지 31일까지. 2차가 없는 해 · 갈래는 평소 그대로. */
+  function pastOf(P, now) {
+    var t = now == null ? Date.now() : now, cur = P ? current(P.kind, t) : null, out = [];
+    if (!cur || (P.key !== cur.key && P.key !== defaultPeriod(P.kind, t).key)) return out;
+    var a = P.key === cur.key || P.x ? prev(P) : null, b = prev(a || P);
+    if (a) out.push(a);
+    if (b && ((a && a.x) || (b.x && daysPast(b, t) <= 31))) out.push(b);
+    return out;
+  }
   /** '09.21 – 10.20'(KST, 끝날 포함). */
   function span(P) { return P ? P.lo.slice(5).replace('-', '.') + '~' + P.hi.slice(5).replace('-', '.') : ''; }
   /** 그해 마지막 기간 P — 추가 기간이 있으면 그것(「작년 전체」의 끝). */
@@ -446,7 +458,7 @@
     boot: boot, set: set, raw: raw, graceDays: graceDays, baseMerge: baseMerge, under: under,
     isKey: isKey, parse: parse, key: key, name: name, short: short, ord: ord, prevMonthKey: prevMonthKey,
     periodOfDay: periodOfDay, periodOfMs: periodOfMs, byKey: byKey,
-    next: next, prev: prev, step: step, current: current, defaultPeriod: defaultPeriod,
+    next: next, prev: prev, step: step, current: current, defaultPeriod: defaultPeriod, pastOf: pastOf,
     daysPast: daysPast, span: span, lastOfYear: lastOfYear, periods: periods,
     planToOverrides: planToOverrides, applyPlan: applyPlan, check: check,
     stdKey: stdKey, stdBounds: stdBounds,

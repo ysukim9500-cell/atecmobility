@@ -4,8 +4,13 @@
 
 ## pdf.js 4.10.38 (Mozilla · Apache-2.0)
 
-- `pdf.min.mjs` · `pdf.worker.min.mjs` (ESM — `import()` 로 부른다)
-- 받은 곳: https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/
+- `pdf.min.mjs` · `pdf.worker.min.mjs` (ESM — `import()` 로 부른다) — **legacy 판**(2026-12-23 부터). 라이선스 글은 두 파일 맨 위에 있다(안에 든 core-js 3.39.0 은 MIT)
+- 받은 곳: npm `pdfjs-dist@4.10.38` 꾸러미의 `legacy/build/`(꾸러미 sha1 `3ee698003790dc266cc8b55c0e662ccb9ae18f53`)
+  - `pdf.min.mjs` 398,237 바이트 · sha256 `44ec6f011027ee77791386b66c14876a5fc29e20bf0433c07c6726fff7212b72`
+  - `pdf.worker.min.mjs` 1,417,586 바이트 · sha256 `bd88805178a26c729db8c0107a5b630cb900ec070f4d8c7529a3e45530afd41d`
+- 왜 legacy 인가: 보통 판은 `Promise.withResolvers`(iOS 17.4 부터 있음)를 써서, 그보다 옛 아이폰에서는 PDF 영수증이 하나도 안 올라가고 결재 문서 미리보기도 안 보였다.
+  legacy 판은 iOS 16.4 부터 된다(그 아래는 문법이 달라 안 된다). 그린 결과는 점 하나까지 같고, 파일을 열 때 0.03초쯤 더 걸린다. **판을 올릴 때도 legacy 파일을 받을 것** — 시험 `test/harness/plans/old-iphone.mjs`
+- 그 전 파일(보통 판)을 받은 곳: https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/
 - 받은 날: 2026-09-16 (3.11.174 → 4.10.38: CVE-2024-4367 — 악성 PDF 의 폰트로 JS 가 실행되는 취약점, 4.2.67 에서 수정. 그와 별개로 getDocument 에 isEvalSupported:false 를 늘 준다)
 
 ### 왜 CDN 을 안 쓰고 여기에 두나

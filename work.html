@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="6e5cd09488">
+<meta charset="utf-8"><meta name="atec-ver" content="0dcd2b4f17">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=6e5cd09488"></script>
-<script src="base-merge.js?v=6e5cd09488"></script>
+<script src="cycle-rules.js?v=0dcd2b4f17"></script>
+<script src="base-merge.js?v=0dcd2b4f17"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=6e5cd09488"></script>
+<script src="login-mail.js?v=0dcd2b4f17"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=6e5cd09488"></script>
-<script src="admin-watch.js?v=6e5cd09488"></script>
+<script src="live.js?v=0dcd2b4f17"></script>
+<script src="admin-watch.js?v=0dcd2b4f17"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다 -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -85,8 +85,8 @@ button,input{font-family:inherit}
 @media screen{
   html.has-verbar body{padding-top:var(--verbar-h);min-height:calc(100vh + var(--verbar-h))}
   html.has-verbar .top{top:var(--verbar-h)}
-  html.has-verbar .veil{padding-block:max(20px,calc(var(--verbar-h) + 8px))}
-  html.has-verbar .modal{max-height:calc(100dvh - 2 * max(20px,calc(var(--verbar-h) + 8px)))}
+  html.has-verbar .veil{padding-block:max(20px,calc(var(--verbar-h) + 8px)) calc(max(20px,calc(var(--verbar-h) + 8px)) + env(safe-area-inset-bottom))}
+  html.has-verbar .modal{max-height:calc(100dvh - 2 * max(20px,calc(var(--verbar-h) + 8px)) - env(safe-area-inset-bottom))}
   /* 창 닫기(×)는 띠가 있는 동안 창 위 끝에 붙는다(sticky, 고침 1 R5-6) — 긴 창은 띠만큼 줄어들며 안 글을 그만큼 스크롤해 그대로 두는데, × 가 글과 같이 올라가
      창 위 끝에 잘렸다(폰 가입 창). 자리 · 크기는 그대로(창 위 끝에서 12px — sticky 의 top 은 창 안쪽 여백(36px) 안에서 재므로 12−36 · 음수 여백으로 아래 글을 밀지 않는다) */
   html.has-verbar .modal .x{position:sticky;top:-24px;display:block;margin:-24px -22px -16px auto;z-index:1;background:#fff}
@@ -209,9 +209,33 @@ button,input{font-family:inherit}
   .dtx .due-m{display:block;color:var(--c-mute);font-size:12px}
   .news{margin-top:12px;align-items:flex-start;font-size:13px}
 }
+/* 낮은 창(2026-12-23 디자인 점검) — 1366×768 노트북의 크롬 안쪽 높이는 625, 전체 HD 를 150% 로 쓰면 587 이라 [로그인] 단추와 안내 줄이 화면 밖이었다
+   (비밀번호를 틀려도 아무 일 없는 것처럼 보였다). 소개 글 크기와 여백만 줄여 둘 다 화면 안에 둔다. 폰(≤600)과 높은 창은 그대로 */
+@media (min-width:601px) and (max-height:860px){
+  .lt .lw{height:64px}
+  .lp{padding-block:28px 32px}
+  .lp-left{gap:20px}
+  .lp-intro{gap:8px}
+  .lp h1{font-size:30px}
+  .lp .lead{font-size:15px;line-height:1.5}
+  .lcard{padding:24px 32px}
+}
+@media (min-width:601px) and (max-height:700px){
+  .lt .lw{height:56px}
+  .lp{padding-block:20px 24px}
+  .lp-left{gap:14px}
+  .lp-intro{gap:6px}
+  .lp h1{font-size:24px}
+  .lp .lead{font-size:14px}
+  .lcard{padding:18px 32px}
+  #fLogin{gap:10px}
+  .lcard .lb.pw{margin-top:0}
+  .lcard .inp{height:44px}
+  .lgo{height:48px;margin-top:0}
+}
 
 footer{border-top:1px solid var(--line-2);background:var(--soft)}
-footer .wrap{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;padding-block:22px;font-size:12px;color:var(--grey)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;padding-block:22px calc(22px + env(safe-area-inset-bottom));font-size:12px;color:var(--grey)}
 footer .sp{flex:1}
 /* 「정도 · 혁신 · 협업」은 한 덩어리 — 폰에서 「협업」만 다음 줄로 넘어갔다(2026-10-24). 자리가 모자라면 덩어리째 다음 줄로 */
 footer .wrap > span:last-child{white-space:nowrap}
@@ -301,6 +325,7 @@ body.wkhold .pick{visibility:hidden}
 .srw:last-child{border-bottom:0}
 .srw b{display:block;font-size:14px;font-weight:700}
 .srw span{display:block;font-size:13px;color:var(--grey);font-variant-numeric:tabular-nums}
+.srw span > span{margin-top:2px;line-height:1.5}   /* 이름 줄과 날짜 줄이 15px 로 붙던 것 — 바로 옆 「오늘 할 일」과 같은 사이(2026-12-23) */
 .srw .cp{display:inline-flex}   /* 마감 일정 칩 글이 칩 위쪽에 붙던 것 — 바로 위 .srw span(display:block)이 칩의 inline-flex 를 덮었다(2026-11-02 디자인 로봇 M2) */
 .psched .pnote{margin:8px 0 0;font-size:13px;line-height:1.6;color:var(--grey)}
 /* 시스템 칸의 단계 막대 — 끝(초록) · 지금(빨강) · 남음(회색). 무엇인지는 바로 아래 내 상태 한 줄(p.mine)이 말한다 */
@@ -312,10 +337,10 @@ body.wkhold .pick{visibility:hidden}
 @media (min-width:901px){.launch .lbar[hidden]{display:grid;visibility:hidden}}
 @media (max-width:900px){.ptodo,.psched{grid-column:1 / -1}}
 
-/* ── 창(로그인·가입) ── */
-.veil{position:fixed;inset:0;z-index:50;background:rgba(17,17,17,.55);display:none;align-items:center;justify-content:center;padding:20px}
+/* ── 창(로그인·가입) ── 아래 여백에는 화면 맨 아래 홈 표시 · 뒤로/홈 단추 줄의 높이(env — 없으면 0)를 더한다(2026-12-23) */
+.veil{position:fixed;inset:0;z-index:50;background:rgba(17,17,17,.55);display:none;align-items:center;justify-content:center;padding:20px 20px calc(20px + env(safe-area-inset-bottom))}
 .veil.open{display:flex}
-.modal{position:relative;width:100%;max-width:440px;max-height:calc(100dvh - 40px);overflow:auto;background:#fff;padding:36px 34px 28px}
+.modal{position:relative;width:100%;max-width:440px;max-height:calc(100dvh - 40px - env(safe-area-inset-bottom));overflow:auto;background:#fff;padding:36px 34px 28px}
 .modal.wide{max-width:560px}
 .modal .x{position:absolute;right:12px;top:12px;width:40px;height:40px;border:0;background:none;cursor:pointer;color:var(--grey);font-size:24px;line-height:1}
 .modal .mhead{text-align:center}
@@ -472,7 +497,7 @@ footer .wrap{font-size:13px}
   .launch h2{grid-column:2;font-size:15px}
   .launch p:not(.mine){display:none}
   .launch .lbar{grid-column:2;margin-top:2px}
-  .launch p.mine{grid-column:2;margin:0;font-size:13px}
+  .launch p.mine{grid-column:2;margin:4px 0 0;font-size:13px}
   .launch .go{grid-column:3;grid-row:1 / span 3;margin:0;font-size:0;color:var(--grey-2)}
   .launch .go svg{width:18px;height:18px}
 }
@@ -1595,6 +1620,8 @@ footer .wrap{font-size:13px}
   // 운행일지 화면에서 회원 탈퇴가 끝나 넘어왔다(driving-app.js leaveDone 이 남긴 시각, 5분 안) — 읽으면 바로 지운다(새로 고치면 한 줄이 없다, 2026-12-02)
   var LEFT = (function () { var v = +ss('drv_left') || 0; ss('drv_left', null); return v > 0 && Date.now() - v < 300000; })();
   var LEFT_MSG = '회원 탈퇴가 끝났어요. 그동안 이용해 주셔서 고마워요.';
+  // 운행일지 「내 계정」에서 비밀번호를 바꿨는데 그 창을 이어 쓰지 못해 넘어왔다(driving-app.js savePassword 가 남긴 시각 — 위 drv_left 와 같은 방식, 2026-12-23)
+  var PWNEW = (function () { var v = +ss('drv_pwnew') || 0; ss('drv_pwnew', null); return v > 0 && Date.now() - v < 300000; })();
 
   /* ── 로그인 메일 등록 창 #vMail(2026-12-03 — 계획 email1201 §2-7 (2) · Task 8) ──
      · 언제 뜨나: enter 가 포털을 그린 뒤 mlNeed(메일을 아직 등록하지 않았고 이 탭에서 ‘나중에 하기’를 누르지 않음) · 주소 #mail(WANT_MAIL — 바꾸기 모드).
@@ -1951,8 +1978,12 @@ footer .wrap{font-size:13px}
     if (LIVE_POLL) LIVE_POLL.start();    // 되풀이 읽기(바뀜 표식, 아래 liveMarkRead) — 나가면 멈춘다(leave). 다시 들어오면 다시 켠다
     liveRead(m);          // 로그인 직후에도 내 결재 상태·결재할 건수를 한 번 읽는다(2026-10-20 V3 B1 — 받으면 다시 그린다)
     // 권한 관리를 맡은 관리자에게는 가입 신청이 있으면 알린다(신청 수 — 실패하면 0). 관리자 칸이 있으면 칸의 첫 줄로, 없으면(admin-watch.js 가 안 실림 · 직원) 지금처럼 띠.
-    var sg = post('/functions/v1/driving-account', { action: 'signups' }, ss(K_AT)).then(function (res) {
-      return res.ok && res.j && res.j.list ? res.j.list.length : 0;
+    //   맡았는지는 먼저 물어본다(whoami — 로그인할 때 받은 프로필에는 없다). 예전엔 들어오는 사람마다 목록을 물어 직원 · 맡지 않은 관리자는 늘 403 이었다(2026-12-23 웹 점검)
+    var acct = function (action) { return post('/functions/v1/driving-account', { action: action }, ss(K_AT)); };
+    var sg = !m.is_admin ? Promise.resolve(0) : acct('whoami').then(function (w) {
+      return w.ok && w.j && w.j.can_manage_admin ? acct('signups') : null;
+    }).then(function (res) {
+      return res && res.ok && res.j && res.j.list ? res.j.list.length : 0;
     }).catch(function () { return 0; });
     if (m.is_admin && window.AdminWatch) watchStart(sg);
     else sg.then(function (n) {
@@ -2013,6 +2044,7 @@ footer .wrap{font-size:13px}
      결재자에게는 결재할 문서가 안 보였다. 그래서 들어올 때마다(enter) 세 결재 표를 한 번 읽는다(RLS — 내 것·내가 결재선에 든 것만 보인다):
        ① 갈래마다 처음 보일 기간(마감 일정과 같은 열쇠 x.key)의 내 결재 상태  ② 지금 내 차례인 결재 건 수
        ③ 마감 뒤 GRACE_DAYS 일이 지나 오늘 기간으로 넘어갔으면 바로 앞 기간도 — 아직 상신 전(자료가 있을 때만)·반려·회수면 「오늘 할 일」에 남긴다(V3 U11)
+         ★ 2026-12-23: 12월 추가 기간(2차)이 끼면 1차도 함께(CR.pastOf — 바로 앞 하나만 봐서 안 낸 12월분이 1/1 부터 안 보였다)
      읽은 값(LIVE)이 운행일지 화면이 적어 둔 것(hint)보다 먼저다. 남은 일·단계는 hint 그대로.
      ★ 상태를 모르는 동안(읽는 중)·못 읽은 갈래는 빨강 없이 「들어가서 확인」 — 이미 상신한 사람에게 빨간 「지남」을 보이지 않는다.
      body[data-live] = 다 읽음 'ok' · 일부 못 읽음 'part'(시험 하네스가 기다리는 표시이기도 하다).
@@ -2024,23 +2056,25 @@ footer .wrap{font-size:13px}
        「이번 기간 자료가 있나」(has)도 이 줄 읽기에서 나온다(limit=1 대신). 문서를 못 읽으면 예전처럼 hint 로, 줄만 못 읽으면 문서만으로 센다. */
   var LIVE = null, STEPQ = null;
   // 탭으로 돌아올 때 조용히 다시 읽기(2026-11-02 docs/nav-refresh/SPEC.md §7) — LIVE_AT 마지막으로 읽기 시작한 시각 · LIVE_Q 조용히 읽는 중인 것(다 읽기 전에는 LIVE 로 그린다)
-  var LIVE_AT = 0, LIVE_Q = null;
+  //   LIVE_RE 읽는 사이 기간 설정이 바뀌었다(2026-12-23 liveRule) — 그 읽기가 끝나면 그리지 않고 새 기간으로 한 번 더 읽는다
+  var LIVE_AT = 0, LIVE_Q = null, LIVE_RE = false;
   var APPR_T = { d: 'driving_approvals', x: 'expense_approvals', c: 'card_approvals' };
   /** quiet — 탭으로 돌아와 다시 읽기(liveWake): 「읽는 중」 화면으로 바꾸지 않고 읽어 둔 것(LIVE)으로 그리다가, 다 읽으면 바뀐 것이 있을 때만 다시 그린다.
    *  읽은 것은 새것, 못 읽은 것은 읽어 둔 것(갈래마다 · 같은 기간일 때만, 콘솔 경고만 — 2026-11-02 고침 1차 N4: 예전엔 하나만 못 읽어도 통째로 버려
    *  「내역 없음」 표가 없는 동안 결재할 건수가 한 번도 바뀌지 않았다). 표시(approval_none)를 못 읽으면 읽어 둔 표시 그대로(같은 기간 열쇠들일 때, 재검토 R1),
-   *  읽어 둔 표시가 없으면(첫 읽기도 못 읽음 · 표가 없는 서버) 첫 읽기처럼 표시 없음(SPEC §9). */
-  function liveRead(m, quiet) {
+   *  읽어 둔 표시가 없으면(첫 읽기도 못 읽음 · 표가 없는 서버) 첫 읽기처럼 표시 없음(SPEC §9).
+   *  must — 조용히 읽었는데 바뀐 것이 없어도 그린다(기간 설정이 바뀌어 마감 글은 달라졌다 — 아래 liveRule). */
+  function liveRead(m, quiet, must) {
     var at = ss(K_AT), who = m && m.username;
     if (!at || !who) return;
-    // has 이번 기간 자료 있음 · pv 지난 기간(남길지는 다 읽은 뒤 liveNone) · nm 표시('driving|2026-11') · none 효력 · key 읽은 이번 기간 열쇠
+    // has 이번 기간 자료 있음 · pv 지난 기간들(갈래마다 목록 — 남길지는 다 읽은 뒤 liveNone 이 prev 로) · nm 표시('driving|2026-11') · none 효력 · key 읽은 이번 기간 열쇠
     //   hasMiss 이번 기간 자료를 못 읽은 갈래(조용히 읽기는 읽어 둔 값을 쓴다)
     // cm 법인카드 이번 기간 달 상태(cardMonth) · lv 법인카드에 살아 있는 문서(결재 중·완료)가 있나 — 「내역 없음」 효력이 되지 않는다
     //   cl 법인카드 기간 열쇠 → 읽은 줄([{ id, approval_id }]) — 조용히 다시 읽기에서 줄을 잠깐 못 읽으면 이 줄로 센다(2026-11-03 합치기)
     var now = Date.now(), R = deadlines(now), prevL = quiet ? LIVE : null;
     //   cy 운행일지 이번 기간이 넘긴 km 만 있는 1월분(1월 운행 0건 · 12월분 2차에서 넘긴 km 남음 — 2026-12-21, carryQ · carryRow)
     var L = { u: who, done: false, bad: {}, st: {}, ro: {}, inbox: {}, prev: {}, has: {}, pv: {}, nm: {}, none: {}, key: {}, hasMiss: {}, cm: {}, lv: {}, cl: {}, cy: {} };
-    LIVE_AT = now;
+    LIVE_AT = now; LIVE_RE = false;
     if (quiet) LIVE_Q = L;
     else { LIVE = L; LIVE_Q = null; document.body.removeAttribute('data-live'); }
     var hdr = { apikey: KEY, Authorization: 'Bearer ' + at }, wq = encodeURIComponent(who);
@@ -2056,9 +2090,10 @@ footer .wrap{font-size:13px}
     var cardQ = function (key) { return 'card_items?select=id,approval_id&username=eq.' + wq + '&cycle=eq.' + encodeURIComponent(key); };
     var jobs = [], allKeys = [];
     R.list.forEach(function (x) {
-      // pv = 마감 뒤 며칠이 지나 처음 보일 기간이 오늘 기간이 됐으면 바로 앞 기간(V3 U11 — 그 기간을 상신하지 않았으면 「오늘 할 일」에서 빠졌다)
-      var k = x.k, t = APPR_T[k], cur = CR.current(DL_KIND[k], now), pv = cur && cur.key === x.key ? CR.prev(cur) : null;
-      var keys = [x.key].concat(pv ? [pv.key] : []), P = CR.byKey(DL_KIND[k], x.key);
+      // pvs = 마감 뒤 며칠이 지나 처음 보일 기간이 오늘 기간이 됐으면 바로 앞 기간(V3 U11 — 그 기간을 상신하지 않았으면 「오늘 할 일」에서 빠졌다).
+      //   평소에는 하나(또는 없음), 12월 추가 기간(2차)이 끼면 1차까지 둘(2026-12-23 — 운행일지 화면 prevPending 과 같은 규칙 CR.pastOf)
+      var k = x.k, t = APPR_T[k], P = CR.byKey(DL_KIND[k], x.key), pvs = CR.pastOf(P, now);
+      var keys = [x.key].concat(pvs.map(function (y) { return y.key; }));
       keys.forEach(function (y) { if (allKeys.indexOf(y) < 0) allKeys.push(y); });
       L.key[k] = x.key;
       if (k === 'c') {
@@ -2080,12 +2115,14 @@ footer .wrap{font-size:13px}
           var c0 = cardMonth(res[1], docsOf(x.key));
           L.cm.c = c0; L.st.c = c0.st; L.ro.c = c0.rej > 0 && c0.reo === c0.rej; L.lv.c = c0.sub + c0.app > 0;
           if (res[1] && P) L.has.c = res[1].length > 0;
-          if (!pv) return;
-          var c1 = cardMonth(res[2], docsOf(pv.key));
-          if (c1.st === 'submitted' || c1.st === 'approved') return;      // 지난 기간 문서가 모두 결재 중·완료이고 열린 줄이 없다
-          // 상신 전(열린 줄)·반려·회수 — 상신 전은 줄이 있을 때만 남기고, 반려·회수는 줄과 상관없이 남기되 0줄이면 「내역 없음」 단추(liveNone 이 가른다)
-          var p = L.pv.c = { key: pv.key, st: c1.st, hi: pv.hi, ro: c1.rej > 0 && c1.reo === c1.rej, cm: c1, lv: c1.sub + c1.app > 0 };
-          if (res[2]) p.has = res[2].length > 0;
+          pvs.forEach(function (pv, i) {
+            var ln = res[2 + i], c1 = cardMonth(ln, docsOf(pv.key));
+            if (c1.st === 'submitted' || c1.st === 'approved') return;      // 지난 기간 문서가 모두 결재 중·완료이고 열린 줄이 없다
+            // 상신 전(열린 줄)·반려·회수 — 상신 전은 줄이 있을 때만 남기고, 반려·회수는 줄과 상관없이 남기되 0줄이면 「내역 없음」 단추(liveNone 이 가른다)
+            var p = { key: pv.key, st: c1.st, hi: pv.hi, ro: c1.rej > 0 && c1.reo === c1.rej, cm: c1, lv: c1.sub + c1.app > 0 };
+            if (ln) p.has = ln.length > 0;
+            (L.pv.c = L.pv.c || []).push(p);
+          });
         }).catch(function () {
           L.bad.c = 1; delete L.st.c; delete L.ro.c; delete L.pv.c; delete L.cm.c; delete L.lv.c; delete L.has.c;
           // 탭 복귀 다시 읽기에서 결재 건만 못 읽었어도 이번 기간 줄을 새로 읽었으면 「자료 있나」(has)는 그 줄로 — 읽은 것은 새것(운행일지·개인경비 has 와 같은 규칙,
@@ -2112,19 +2149,21 @@ footer .wrap{font-size:13px}
             var stOfKey = function (key) { var a = rowOf(key); return a ? String(a.status || '') : ''; };
             L.st[k] = stOfKey(x.key);
             L.ro[k] = reopened(rowOf(x.key));
-            if (!pv) return;
-            var ps = stOfKey(pv.key);
-            if (ps === 'submitted' || ps === 'approved' || ps === 'draft') return;
-            // 상신 전·반려·회수 — 그 기간 자료를 센다. 상신 전은 자료가 있을 때만 남기고(운행일지 화면 prevPending 과 같은 생각),
-            //   반려·회수는 자료와 상관없이 남기되 0건이면 「내역 없음」 단추를 붙인다(2026-11-02). 남길지는 표시까지 다 읽은 뒤(liveNone)
-            var p = L.pv[k] = { key: pv.key, st: ps, hi: pv.hi, ro: reopened(rowOf(pv.key)) };
-            //   지난 기간이 1월분이면 넘긴 km 도 자료(이번 기간과 같은 판정 — 2026-12-21) · 넘긴 km 만 있으면 cy
-            var pq = k === 'd' ? carryQ(pv.key, wq) : null;
-            return Promise.all([get(dataQ(k, pv)), pq ? get(pq) : null]).then(function (r2) {
-              var trip = !!(r2[0] && r2[0].length), cy = !!pq && carryRow(r2[1]);
-              p.has = trip || cy;
-              if (cy && !trip) p.cy = 1;
-            }, function () { p.miss = 1; });
+            return Promise.all(pvs.map(function (pv) {
+              var ps = stOfKey(pv.key);
+              if (ps === 'submitted' || ps === 'approved' || ps === 'draft') return null;
+              // 상신 전·반려·회수 — 그 기간 자료를 센다. 상신 전은 자료가 있을 때만 남기고(운행일지 화면 prevPending 과 같은 생각),
+              //   반려·회수는 자료와 상관없이 남기되 0건이면 「내역 없음」 단추를 붙인다(2026-11-02). 남길지는 표시까지 다 읽은 뒤(liveNone)
+              var p = { key: pv.key, st: ps, hi: pv.hi, ro: reopened(rowOf(pv.key)) };
+              (L.pv[k] = L.pv[k] || []).push(p);
+              //   지난 기간이 1월분이면 넘긴 km 도 자료(이번 기간과 같은 판정 — 2026-12-21) · 넘긴 km 만 있으면 cy
+              var pq = k === 'd' ? carryQ(pv.key, wq) : null;
+              return Promise.all([get(dataQ(k, pv)), pq ? get(pq) : null]).then(function (r2) {
+                var trip = !!(r2[0] && r2[0].length), cy = !!pq && carryRow(r2[1]);
+                p.has = trip || cy;
+                if (cy && !trip) p.cy = 1;
+              }, function () { p.miss = 1; });
+            }));
           }).catch(function () { L.bad[k] = 1; delete L.st[k]; delete L.ro[k]; delete L.pv[k]; }));
       }
       // 지금 내 차례인 결재 건(결재선의 지금 칸 = 나) — 운행일지 결재함 inbox() 와 같은 판정
@@ -2142,6 +2181,7 @@ footer .wrap{font-size:13px}
         function () { if (quiet) console.warn('[새로 읽기] 내역 없음 표시를 읽지 못했어요'); }));
     Promise.all(jobs).then(function () {
       if (quiet ? LIVE_Q !== L : LIVE !== L) return;
+      if (LIVE_RE) { liveRead(m, quiet, true); return; }   // 읽는 사이 기간 설정이 바뀌었다 — 앞 설정의 기간에서 읽은 것이라 그리지 않는다(2026-12-23)
       var old = LIVE;
       if (quiet) {
         LIVE_Q = null;
@@ -2171,8 +2211,10 @@ footer .wrap{font-size:13px}
           if (old.key[k] === L.key[k] && old.has[k] !== undefined) { L.has[k] = old.has[k]; if (old.cy && old.cy[k]) L.cy[k] = old.cy[k]; held.push(k); }
         });
         Object.keys(L.pv).forEach(function (k) {
-          var p = L.pv[k], q = old.pv[k];
-          if (p.miss && q && q.key === p.key && q.has !== undefined) { p.has = q.has; if (q.cy) p.cy = q.cy; delete p.miss; held.push(k); }
+          L.pv[k].forEach(function (p) {
+            var q = (old.pv[k] || []).filter(function (y) { return y.key === p.key; })[0];
+            if (p.miss && q && q.has !== undefined) { p.has = q.has; if (q.cy) p.cy = q.cy; delete p.miss; held.push(k); }
+          });
         });
         // 「내역 없음」 표시를 잠깐 못 읽었으면(일시 오류) 읽어 둔 표시 그대로 — 같은 기간 열쇠들을 읽었을 때만(2026-11-02 재검토 R1 — 그 한 번
         //   표시가 없는 것으로 그려 마감 D-day·할 일 줄이 다시 보였다). 읽어 둔 표시가 없으면(첫 읽기도 못 읽음 · 표가 없는 서버) 표시 없음 그대로
@@ -2184,7 +2226,7 @@ footer .wrap{font-size:13px}
       L.done = true;
       if (quiet) {
         LIVE = L;
-        if (liveSig(L) === liveSig(old)) return;           // 바뀐 것 없음 — 다시 그리지 않는다(깜빡임 없음)
+        if (!must && liveSig(L) === liveSig(old)) return;  // 바뀐 것 없음 — 다시 그리지 않는다(깜빡임 없음)
       }
       var m2 = me();
       if (!m2 || m2.username !== who || !document.body.classList.contains('in')) return;
@@ -2202,6 +2244,14 @@ footer .wrap{font-size:13px}
     var o = {};
     Object.keys(v).sort().forEach(function (k) { o[k] = sigSort(v[k]); });
     return o;
+  }
+  /** 기간 설정이 바뀌었다(loadCycleRules, 2026-12-23) — 읽어 둔 결재 상태는 앞 설정의 기간 것이라 새 기간으로 한 번 더 읽고, 다 읽으면 한 번에 그린다(그 사이는 보던 화면 그대로).
+   *  읽는 중이면 겹쳐 읽지 않고 그 읽기가 끝난 자리에서 이어 읽는다(LIVE_RE). 예전에는 글만 다시 그려, 여유 일수가 바뀐 뒤 처음 연 사람에게 이미 낸 12월분이
+   *  「아직 상신 전 · 4일 지남」으로 보였다(되풀이 읽기가 30초쯤 뒤에 바로잡았다). */
+  function liveRule(m) {
+    if (!LIVE) paintMine(m);                                   // 읽은 것이 없다(로그인 토큰 없음) — 글만
+    else if (!LIVE.done || LIVE_Q) LIVE_RE = true;
+    else liveRead(m, true, true);
   }
   function liveSig(L) { return JSON.stringify(sigSort([L.st, L.ro, L.inbox, L.prev, L.has, L.nm, L.nmRead, L.none, L.key, L.cm || null, L.lv || null, L.cy || null])); }
   /** 탭으로 돌아오면(visibilitychange · 앞뒤 이동 캐시 pageshow) — 마지막으로 읽은 지 30초가 넘었으면 조용히 다시 읽는다(2026-11-02).
@@ -2235,7 +2285,7 @@ footer .wrap{font-size:13px}
       if (r.status !== 401) return r;
       return refreshToken().then(function (t) {
         if (t.ok) return go();
-        if (t.status >= 500) throw new Error('갱신 서버 ' + t.status);      // 갱신 서버가 잠깐 아프다 — 멈추지 않고 다음에 다시
+        if (t.status === 429 || t.status >= 500) throw new Error('갱신 서버 ' + t.status);      // 갱신 서버가 잠깐 아프다 — 멈추지 않고 다음에 다시
         return r;
       });
     }).then(function (r) {
@@ -2310,18 +2360,18 @@ footer .wrap{font-size:13px}
    *  법인카드(2026-11-03)는 문서가 여럿이라 st 가 반려·회수로 덮일 수 있다 — 살아 있는 문서(lv)가 하나라도 있으면 효력이 아니다(card-multi SPEC §5-9). */
   function liveNone(L, R) {
     R.list.forEach(function (x) {
-      var k = x.k, kind = DL_KIND[k], st = L.st[k], p = L.pv[k];
+      var k = x.k, kind = DL_KIND[k], st = L.st[k];
       L.none[k] = st !== undefined && st !== 'submitted' && st !== 'approved' && !L.lv[k] && L.has[k] === false && !!L.nm[kind + '|' + x.key];
-      if (!p) return;
-      if (p.has === false && !p.lv && L.nm[kind + '|' + p.key]) return;     // 지난 기간을 「내역 없음」으로 표시했다(p.st 는 상신 전·반려·회수뿐)
-      if (p.st === '' && !p.has) return;                           // 상신 전은 자료가 있을 때만 — 못 읽었으면 남기지 않는다(예전과 같다)
-      L.prev[k] = p;
+      L.prev[k] = (L.pv[k] || []).filter(function (p) {
+        if (p.has === false && !p.lv && L.nm[kind + '|' + p.key]) return false;     // 지난 기간을 「내역 없음」으로 표시했다(p.st 는 상신 전·반려·회수뿐)
+        return p.st !== '' || !!p.has;                             // 상신 전은 자료가 있을 때만 — 못 읽었으면 남기지 않는다(예전과 같다)
+      });
     });
   }
   /** 그 갈래 처음 보일 기간(x.key)의 내 결재 상태 — '' 상신 전 · submitted · approved · rejected · withdrawn · none(「내역 없음」 효력, 2026-11-02), 모르면 null.
-   *  로그인 직후 읽은 값(LIVE)이 먼저, 없으면 운행일지 화면이 적어 둔 것(hint — 같은 기간 열쇠일 때만). */
+   *  로그인 직후 읽은 값(LIVE)이 먼저, 없으면 운행일지 화면이 적어 둔 것(hint) — 둘 다 같은 기간 열쇠일 때만(LIVE 도 2026-12-23: 기간 설정이 바뀌고 다시 읽는 사이 앞 기간의 상태를 새 기간 것이라 하지 않게). */
   function stateOf(k, x, hint, m) {
-    if (LIVE && LIVE.u === m.username && LIVE.st[k] !== undefined) return LIVE.none[k] && x && LIVE.key[k] === x.key ? 'none' : LIVE.st[k];
+    if (LIVE && LIVE.u === m.username && LIVE.st[k] !== undefined && x && LIVE.key[k] === x.key) return LIVE.none[k] ? 'none' : LIVE.st[k];
     if (!hint || !x) return null;
     var st;
     if (k === 'd') st = hint.cyc === x.key ? (hint.st || '') : null;
@@ -2351,7 +2401,7 @@ footer .wrap{font-size:13px}
   }
   /** 그 갈래 처음 보일 기간의 반려가 「정정 열기」였는가(2026-10-21 — 포털이 정정 중인 건을 「반려됨」이라 했다). stateOf 와 같은 차례(LIVE → hint). */
   function reopenOf(k, x, hint, m) {
-    if (LIVE && LIVE.u === m.username && LIVE.st[k] !== undefined) return !!LIVE.ro[k];
+    if (LIVE && LIVE.u === m.username && LIVE.st[k] !== undefined && x && LIVE.key[k] === x.key) return !!LIVE.ro[k];
     if (!hint || !x) return false;
     if (k === 'd') return hint.cyc === x.key && !!hint.ro;
     var s = hint[k + 's'];
@@ -2510,8 +2560,9 @@ footer .wrap{font-size:13px}
   var PT_HEAD = /^(?:(?:운행일지|개인경비|법인카드) \d+월분(?: 2차)?|[1-4]단계 (?:운행 기록|영수증·통행료|검증·상신|정산)|[^ ]+)/;
   /** 줄이 그 안에서 바뀌지 않게 둘 짧은 말(.u — 칸보다 넓을 때만 그 안에서 꺾인다), escH 를 거친 HTML 글에서: ‘다시 상신하세요.’ ·
    *  따옴표 말+조사(‘없음’을 — keep-all 이어도 닫는 따옴표 뒤는 끊긴다) · 한글 바로 뒤에 여는 괄호가 붙은 낱말(100,000원(2장). — 괄호 앞도 끊긴다) ·
-   *  띄어 쓰지 않은 가운뎃점 낱말(영수증·통행료 — 점 앞뒤도 끊겨 「영수증·」으로 끝나는 줄이 생긴다) */
-  var GLUE = /다시 상신[가-힣]*\.?|‘[^‘’<>]{1,12}’[가-힣]*\.?|[^\s<>]*[가-힣]\([^\s<>]*|[^\s<>·]+(?:·[^\s<>·]+)+/g;
+   *  띄어 쓰지 않은 가운뎃점 낱말(영수증·통행료 — 점 앞뒤도 끊겨 「영수증·」으로 끝나는 줄이 생긴다) ·
+   *  달 열쇠+조사(2026-12로 — 짧은 줄 「-」 뒤에서도 끊긴다: 폭 390 에서 「2026-」 / 「12로」 로 갈라졌다, 2026-12-23) */
+  var GLUE = /다시 상신[가-힣]*\.?|‘[^‘’<>]{1,12}’[가-힣]*\.?|[^\s<>]*[가-힣]\([^\s<>]*|[^\s<>·]+(?:·[^\s<>·]+)+|\d{4}-\d{2}(?:-\d{2})?[가-힣]*/g;
   var glue = function (h) { return String(h).replace(GLUE, function (w) { return '<span class="u">' + w + '</span>'; }); };
   var lineHtml = function (s) {
     return String(s == null ? '' : s).split(' · ').filter(function (p, i) { return p || !i; }).map(function (p, i) {
@@ -2612,11 +2663,8 @@ footer .wrap{font-size:13px}
     // 마감 뒤 GRACE_DAYS 일이 지나 오늘 기간으로 넘어간 지난 기간 — 아직 상신 전(자료 있음)·반려·회수면 맨 위에 남긴다(2026-10-20 V3 U11 —
     //   예전에는 마감 뒤 5일이 지나면 「오늘 할 일」에서 빠져 상신하지 않은 채 잊혔다). 그 기간 검증·상신 화면으로 바로 간다.
     //   그 기간 자료가 0건인 회수·반려 줄에는 「내역 없음」(2026-11-02 — 상신 전 줄은 자료가 있을 때만 남으므로 붙지 않는다 · 정정 중 줄도 아니다).
-    //   「내역 없음」으로 표시한 지난 기간은 liveNone 이 LIVE.prev 에서 뺐다.
-    var late = [];
-    if (LIVE && LIVE.u === m.username) ['d', 'x', 'c'].forEach(function (k) {
-      var p = LIVE.prev[k];
-      if (!p || (k === 'd' && !drv)) return;
+    //   「내역 없음」으로 표시한 지난 기간은 liveNone 이 LIVE.prev 에서 뺐다. 한 갈래에 둘이면(12월분 2차와 1차) 먼저 끝난 것이 위(목록은 가까운 것부터라 뒤집는다).
+    var late = [], lateRow = function (k, p) {
       var hi = Date.UTC(+p.hi.slice(0, 4), +p.hi.slice(5, 7) - 1, +p.hi.slice(8, 10)), past = Math.round((R.today - hi) / DAY);
       // 관리자가 정정으로 다시 연 지난 기간은 늦은 것이 아니라 고칠 차례 — 「늦었지만」·빨간 「N일 지남」 대신 이번 기간 정정 줄과 같은 말(2026-10-21 매뉴얼 로봇)
       var reo = p.st === 'rejected' && !!p.ro;
@@ -2628,6 +2676,9 @@ footer .wrap{font-size:13px}
           : p.st === 'withdrawn' ? '마감이 지났어요. 다시 상신해 주세요.' : p.cy ? '마감이 지났어요. 상신해야 12월분 2차 km의 기본지급액이 나가요.'
           : '마감이 지났어요. 지금 상신해 주세요.'), due: reo ? ['', '정정'] : ['warn', ddWord(-past)],
         note: mdOf(hi) + ' 마감', b: reo ? '다시 상신' : '상신하러 가기', href: VERIFY_OF[k] + '/' + p.key });
+    };
+    if (LIVE && LIVE.u === m.username) ['d', 'x', 'c'].forEach(function (k) {
+      if (k !== 'd' || drv) (LIVE.prev[k] || []).slice().reverse().forEach(function (p) { lateRow(k, p); });
     });
     rows = late.concat(rows);
     ['d', 'x', 'c'].forEach(function (k) {
@@ -2774,7 +2825,11 @@ footer .wrap{font-size:13px}
     send().then(function (res) {
       if (res.status !== 401) return res;
       // 로그인 토큰 만료 — 갱신 토큰으로 한 번 새로 받고 같은 요청을 한 번 더(서버가 같은 표시를 겹쳐 넣지 않아 다시 보내도 안전하다)
-      return refreshToken().then(function (x) { return x.ok ? send() : res; }, function () { return res; });
+      //   갱신을 잠깐 못 받은 것(429 · 5xx · 끊김)은 로그인이 끝난 것이 아니다 — 아래에서 연결 글로(2026-12-23)
+      return refreshToken().then(function (x) {
+        if (x.status === 429 || x.status >= 500) throw new Error('갱신 서버 ' + x.status);
+        return x.ok ? send() : res;
+      });
     }).then(function (res) {
       var e = res.j && typeof res.j.error === 'string' && res.j.error;
       if (res.ok && res.j && res.j.ok) finish(null, res.status);
@@ -2828,6 +2883,7 @@ footer .wrap{font-size:13px}
     if (PASS) { var pc = PASS.code; PASS = null; passIn(pc, done); return; }
     if (!at || !me()) {
       if (LEFT) { openModal('login'); msg('liMsg', LEFT_MSG, true); return; }   // 회원 탈퇴 끝 — 로그인 칸에 한 줄
+      if (PWNEW) { openModal('login'); msg('liMsg', '비밀번호를 바꿨어요. 새 비밀번호로 다시 로그인해 주세요.', true); return; }
       if (WANT_JOIN) { WANT_JOIN = false; openModal('signup'); return; }   // 주소 끝 #signup — 회원가입 창
       if (WANT_FORGOT) { WANT_FORGOT = false; openModal('forgot'); return; }   // 주소 끝 #forgot — 비밀번호 찾기 창
       // 운행일지에서 넘어왔으면 로그인 창을 바로 연다.
@@ -2918,7 +2974,7 @@ footer .wrap{font-size:13px}
     return { today: today, y: y, m: m, list: list };
   }
   /** 연말 마감 설정(2026-10-20) — 서버의 기간 규칙(app_config.cycle_rules — 앱도 읽는 칸, 로그인 전에도 앱 키로 읽힌다)을 받아 엔진에 넣는다.
-   *  받은 규칙이 지금 것과 다르면 마감 일정과(로그인했으면) 시스템 카드 한 줄을 다시 그린다. 못 받으면 저장해 둔 규칙 그대로(조용히). */
+   *  받은 규칙이 지금 것과 다르면 마감 일정을 다시 그리고, 로그인했으면 결재 상태도 새 기간으로 한 번 더 읽어 그린다(liveRule). 못 받으면 저장해 둔 규칙 그대로(조용히). */
   function loadCycleRules() {
     fetch(SB + '/rest/v1/app_config?id=eq.1&select=*', { headers: { apikey: KEY } })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -2927,7 +2983,7 @@ footer .wrap{font-size:13px}
         if (!row || !('cycle_rules' in row) || !CR.set(row.cycle_rules)) return;
         renderDeadlines();
         var m = me();
-        if (m && document.body.classList.contains('in')) paintMine(m);
+        if (m && document.body.classList.contains('in')) liveRule(m);
       }).catch(function () { });
   }
   loadCycleRules();

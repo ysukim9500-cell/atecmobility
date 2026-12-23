@@ -195,7 +195,7 @@
         pinCheck();
         bandHeal();             // 「결재 목록을 불러오지 못했어요」 띠가 화면에 남았으면 지금 자료로(2026-11-03 최종 검토 L1)
       })
-      .catch(function () { if (seq !== LA_SEQ) return; LA_DONE = seq; CAPPR_ERR = true; if (!CAPPR) CAPPR = []; });   // 결재함(본체)은 빈 목록으로 그대로 돈다
+      .catch(function () { if (seq !== LA_SEQ) return; LA_DONE = seq; CAPPR_ERR = true; if (!CAPPR) CAPPR = []; });   // 결재함(본체)은 한 번도 못 받았으면 그렇다고 말한다(K0.lost)
     return LA_P;
   }
   /** 결재 목록을 안다(받았고, 마지막 받기가 실패하지 않았다). */
@@ -2537,7 +2537,7 @@
               '<td class="el" title="' + esc(it.merchant || '') + '">' + esc(it.merchant || '—') + '</td>' +
               // 금액은 .xamt — 폰 두 줄 카드에서 개인경비 전체 내역처럼 줄 맨 위 오른쪽(예전엔 가운데 줄 왼쪽에 놓였다, 2026-10-20 D2)
               '<td class="n total"><span class="xamt">' + n0(it.amount) + '</span></td><td>' + (String(it.category || '').trim() ? '<span class="kind">' + esc(it.category) + '</span>' : '<span class="st warn">빈칸</span>') + '</td>' +
-              '<td class="el" title="' + esc(it.purpose || '') + '">' + (String(it.purpose || '').trim() ? esc(it.purpose) : '<span class="st warn">빈칸</span>') + '</td><td class="el dim">' + esc(it.note || '') + '</td></tr>';
+              '<td class="el" title="' + esc(it.purpose || '') + '">' + (String(it.purpose || '').trim() ? esc(it.purpose) : '<span class="st warn">빈칸</span>') + '</td><td class="el dim" title="' + esc(it.note || '') + '">' + esc(it.note || '') + '</td></tr>';
           }).join('');
       }).join('') + '</tbody><tfoot><tr><td colspan="5">보이는 ' + n0(rows.length) + '건 합계</td><td class="n total">' + n0(total) + '</td><td colspan="3"></td></tr></tfoot></table></div></div>'
       : '<div class="panel"><div class="blank"><div class="t">조건에 맞는 카드 내역이 없어요.</div><div style="margin-top:12px"><button class="btn sm" data-cclear>조건 초기화</button></div></div></div>');
@@ -2649,7 +2649,13 @@
       '</div></div>';
     var unitOf = function (p) { return (p && p.unit) || '팀 직속'; };
     var at = function (iso, tail) { var w = iso ? finWhen(iso) : ''; return w ? w + ' ' + tail : ''; };
-    var sub = function (p, a) { var t = a ? docTail(a) : ''; return esc(unitOf(p)) + (t ? ' · ' + t : ''); };
+    // 「소속 · 카드 끝 1111 · 추가 1」 — 자리가 모자라면 소속이 먼저 줄고 끝자리 · 「추가 N」은 늘 보인다(폰에서 「추」만 남아 원래 문서와 못 가렸다, 2026-12-23).
+    //   폰은 「카드 끝」 대신 카드 그림(결재함 줄과 같게) — 모양은 driving-app.js finCss 의 .fsub
+    var sub = function (p, a) {
+      var t = a ? docTail(a) : '', u = esc(unitOf(p));
+      return t ? '<span class="fsub"><span class="fun" title="' + u + '">' + u + '</span><span class="ftl"><i class="dsep" aria-hidden="true"> · </i>' +
+        t.replace('카드 끝 ', ic('card', 12) + '<span class="cw">카드 끝 </span>') + '</span></span>' : u;
+    };
     var rows = [];
     shown.forEach(function (a) {
       var tg0 = tagFor(a.card_no, a.seq, a.username, a.cycle), nm = ownLabel(a);
@@ -3078,6 +3084,7 @@
   var K0 = {
     tag: '법인카드', mode: 'c',
     rows: function () { return CAPPR || []; },
+    lost: function () { return CAPPR !== null && !CAPPR_SIG; },   // 결재 목록을 한 번도 받지 못했다 — 결재함이 「불러오지 못했어요」로 말한다(개인경비와 같게, 2026-12-23)
     // ── 한 기간에 문서가 여럿(2026-11-03 추가 상신 — PLAN K5 갈고리, 본체 driving-app.js 가 있으면 쓴다) ──
     /** 이번 상신이 덮을 죽은 대상 문서(반려·회수 — 다시 상신) · 새 문서면 null. 상신 창의 「이미 상신했어요」 막기·이번 기간 결재선·의견 불러오기가 쓴다. */
     //   (고침 1 H1) 상신 창이 열려 있으면 모두 붙잡은 대상(PIN)만 — 고른 대상이 그 사이 바뀌어도 따라가지 않는다
