@@ -1991,6 +1991,8 @@
       return true;
     });
   }
+  /** 「전체 내역」의 긴 글 칸 — 자리가 모자랄 때만 표가 줄일 수 있는 한 줄(CSS .xln · 빈 글은 빈칸 그대로) */
+  function xln(s) { return s ? '<span class="xln">' + esc(s) + '</span>' : ''; }
   function viewAdminList() {
     var S = C.state();
     if (!S.LOADED) return C.head('개인경비 전체 내역') + C.skeleton();
@@ -2014,15 +2016,19 @@
       '<span style="flex:1"></span><button class="btn sm" data-xcsv>' + ic('dl', 13) + '목록 CSV</button></div>';
     var total = rows.reduce(function (s, it) { return s + (Number(it.amount) || 0); }, 0);
     var sorted = rows.slice().sort(function (a, b) { return Number(a.date_millis) - Number(b.date_millis) || a.id - b.id; });
-    h += C.sect('내역', n0(rows.length) + '건 · ' + won(total), '', rows.length ? '<div class="panel"><div class="scroll tall" data-rows><table class="xtab"><thead><tr>' +
+    var xall = C.listPhoneRow ? ' xall' : '';       // 휴대폰 · 태블릿 세 줄 — 배포 직후 앞 판 본체와 잠깐 섞이면 예전 꼴 그대로
+    h += C.sect('내역', n0(rows.length) + '건 · ' + won(total), '', rows.length ? '<div class="panel rpin"><div class="scroll tall" data-rows><table class="xtab' + xall + '"><thead><tr>' +
       '<th>날짜</th><th>파트·센터</th><th>이름</th><th>구분</th><th>사용처</th><th class="n">금액</th><th>사용내역</th><th>비고</th><th>사진</th></tr></thead><tbody>' +
       C.orgGroups(sorted, function (it) { return it.username; }).map(function (g) {
         return C.orgGroupRow(g, 9, n0(g.list.length) + '건 · 합계 <b>' + won(g.list.reduce(function (s, it) { return s + (Number(it.amount) || 0); }, 0)) + '</b>').replace(/<span class="on">[^<]*<\/span>/, '') + g.list.map(function (it) {
           // 옅은 바탕은 비고(이름·사유)가 안 된 13,000원 넘는 식비 줄만(검증 X07 과 같은 줄) — 「13,000원 초과」 딱지는 회색 참고(2026-11-02 고침 1차)
-          return '<tr' + (mealNeedsNote(it) ? ' class="xover"' : '') + '><td><span class="lead">' + C.md(it.date_millis) + '</span></td>' + C.orgCell(it.username, true) +
-            '<td>' + esc(C.nameOf(it.username)) + '</td><td><span class="kind">' + esc(it.category) + '</span></td>' +
-            '<td class="el" title="' + esc(it.merchant || '') + '">' + esc(it.merchant || '—') + '</td><td class="n total"><span class="xamt">' + n0(it.amount) + '</span>' + (mealOver(it) ? '<div class="xmealw">' + mealTag(it) + '</div>' : '') + '</td>' +
-            '<td class="el xuse" title="' + esc(it.usage || '') + '">' + esc(it.usage || '') + '</td><td class="el dim xnote" title="' + esc(it.note || '') + '">' + esc(it.note || '') + '</td><td class="xph" style="white-space:nowrap">' + photoLink(it) + '</td></tr>';
+          return '<tr' + (mealNeedsNote(it) ? ' class="xover"' : '') + '><td><span class="lead">' + C.md(it.date_millis) + '</span>' +
+            // 휴대폰 · 태블릿(900 이하)은 첫 칸 안의 세 줄만 보인다 — 옆 칸들의 글을 하나도 빼지 않고 넘긴다(2026-12-24)
+            (xall && C.listPhoneRow({ key: 'x' + it.id, user: it.username, amt: it.amount, day: C.md(it.date_millis), shop: it.merchant,
+              tags: mealTag(it) + '<span class="kind">' + esc(it.category) + '</span>', use: it.usage, note: it.note, end: photoLink(it) })) + '</td>' + C.orgCell(it.username, true) +
+            '<td class="xwho" title="' + esc(C.nameOf(it.username)) + '">' + esc(C.nameOf(it.username)) + '</td><td><span class="kind">' + esc(it.category) + '</span></td>' +
+            '<td class="el" title="' + esc(it.merchant || '') + '">' + xln(it.merchant || '—') + '</td><td class="n total"><span class="xamt">' + n0(it.amount) + '</span>' + (mealOver(it) ? '<div class="xmealw">' + mealTag(it) + '</div>' : '') + '</td>' +
+            '<td class="el xuse" title="' + esc(it.usage || '') + '">' + xln(it.usage) + '</td><td class="el dim xnote" title="' + esc(it.note || '') + '">' + xln(it.note) + '</td><td class="xph" style="white-space:nowrap">' + photoLink(it) + '</td></tr>';
         }).join('');
       }).join('') + '</tbody><tfoot><tr><td colspan="5">보이는 ' + n0(rows.length) + '건 합계</td><td class="n total">' + n0(total) + '</td><td colspan="3"></td></tr></tfoot></table></div></div>'
       : '<div class="panel"><div class="blank"><div class="t">조건에 맞는 경비가 없어요.</div><div style="margin-top:12px"><button class="btn sm" data-xclear>조건 초기화</button></div></div></div>');

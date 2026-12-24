@@ -2951,7 +2951,7 @@
         '<td class="n mx' + (x.decel ? ' unk' : ' dim') + '">' + (x.decel || '—') + '</td>' +
         '<td class="n mx dim">' + x.per100.toFixed(1) + '</td></tr>';
     };
-    return '<div class="panel"><div class="scroll sfbox" data-rows><table class="sftab mc" data-sf="1"><thead><tr>' +
+    return '<div class="panel rpin"><div class="scroll sfbox" data-rows><table class="sftab mc" data-sf="1"><thead><tr>' +
       '<th>소속</th>' + sfTh('이름', 'name', '가나다순으로 정렬해요.') + sfTh('점수', 'score') + sfTh('운행', 'trips') + '<th class="n">거리</th>' +
       sfTh('위험 운전', 'risk', '과속, 어린이보호구역 과속, 급가속, 급감속, 급회전, 지속과속을 모두 더한 횟수예요.') +
       '<th class="n">과속</th><th class="n">급가속</th><th class="n">급감속</th><th class="n" title="100km를 달릴 때마다 나온 위험 운전 횟수예요.">100km당</th>' +
@@ -3022,6 +3022,20 @@
       'table.sftab th:nth-child(4){width:7.5%}table.sftab th:nth-child(5){width:7%}table.sftab th:nth-child(6){width:11%}',
       'table.sftab th:nth-child(7){width:6%}table.sftab th:nth-child(8){width:7%}table.sftab th:nth-child(9){width:7%}table.sftab th:nth-child(10){width:8.5%}',
       'table.sftab td.orgc b,table.sftab td.orgc span,table.sftab td.sfnm .lead{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '}',
+      // 표 상자가 900 보다 좁으면(1280 아래 — 화면을 125% 로 키움 · 창을 반으로 나눔) 최소 폭 900 → 739 · 칸 여백 8. 폭이 900 이라 125% 에서 급감속 · 100km당이 표 밖에 숨었다(2026-12-24).
+      //   칸은 글이 다 들어가는 폭 밑으로 안 줄고(max — 점수 107 = 팀 머리 줄 「평균」 숫자 · 딱지까지), 남는 폭은 소속이 갖는다(739 에서 148 = 「사업부 · 센터」 한 줄).
+      //   점수 머리 오른쪽 여백 58 = 숫자 끝(8 + 딱지 42 + 8)
+      '@container (max-width:899px){',
+      '.scroll table.sftab{min-width:739px}',
+      'table.sftab thead th,table.sftab tbody td,table.sftab th.n,table.sftab td.n{padding-left:8px;padding-right:8px}',
+      'table.sftab thead th:nth-child(3){padding-right:58px}',
+      'table.sftab tr.ogrp td,table.sftab tr.ogrp td.sfga{padding-left:8px !important;padding-right:8px !important}',
+      // 팀 머리 줄 — 두 칸 합친 자리가 좁아 이름이 긴 팀만 「N명」이 아랫줄로 떨어지고 「평균」 글과 닿았다 → 모든 팀이 첫 줄 팀 이름 · 둘째 줄 사업부와 「N명」(묶지 않은 표의 소속 칸처럼)
+      'table.sftab tr.sfgh td.sfgn > div{row-gap:2px}table.sftab tr.sfgh td.sfgn b{flex:1 0 100%}',
+      'table.sftab th:nth-child(1){width:auto}table.sftab th:nth-child(2){width:max(76px,10.4cqw)}table.sftab th:nth-child(3){width:max(107px,13.5cqw)}',
+      'table.sftab th:nth-child(4){width:max(54px,7.3cqw)}table.sftab th:nth-child(5){width:max(52px,7.2cqw)}table.sftab th:nth-child(6){width:max(80px,10.5cqw)}',
+      'table.sftab th:nth-child(7){width:max(44px,6cqw)}table.sftab th:nth-child(8),table.sftab th:nth-child(9){width:max(53px,7.1cqw)}table.sftab th:nth-child(10){width:max(72px,9.6cqw)}',
       '}',
       // 821 ~ 900 — 공용 첫 칸 붙임을 이 표만 푼다(붙은 소속 칸이 이름을 가리고 흰 바탕이 줄 바탕을 덮던 것). 줄 바탕은 줄에
       '@media screen and (min-width:821px) and (max-width:900px){',
@@ -11097,8 +11111,15 @@
     }
     afterPaint();
   }
-  /** 표가 오른쪽으로 더 있으면 감싼 상자(.panel)에 「더 있음」 표시(.scrollmore) — 끝까지 밀면 뺀다. */
-  function scrollMore(w) { var box = w.parentNode; if (box && box.classList) box.classList.toggle('scrollmore', w.scrollWidth - w.clientWidth - w.scrollLeft > 2); }
+  /** 표가 오른쪽으로 더 있으면 감싼 상자(.panel)에 「더 있음」 표시(.scrollmore) — 끝까지 밀면 뺀다. 표가 상자보다 넓다는 표시(.scrollwide)는 어디까지 밀었든 그대로.
+   *  넘치는 표는 보이는 폭(세로 막대를 뺀 값)도 --sw 로 적어 둔다 — 전체 내역의 팀 합계가 그 안에 붙는다. 밀 때마다 불리므로 바뀔 때만 적는다.
+   *  창이 1×1 로 접힌 순간(쪽 전체를 사진으로 찍을 때)의 0 은 적지 않는다 — 다시 펴질 때 합계 줄이 여러 줄이 됐다 돌아와 「크기 알림 되풀이」 오류가 남는다 */
+  function scrollMore(w) {
+    var box = w.parentNode, over = w.scrollWidth - w.clientWidth, sw = w.clientWidth + 'px';
+    if (!box || !box.classList) return;
+    box.classList.toggle('scrollmore', over - w.scrollLeft > 2); box.classList.toggle('scrollwide', over > 2);
+    if (over > 2 && w.clientWidth && box.style.getPropertyValue('--sw') !== sw) box.style.setProperty('--sw', sw);
+  }
   //   그린 때·밀 때만 재면 글꼴이 늦게 실려 표가 좁아지거나 창 폭이 바뀐 뒤에도 표시가 그대로 남았다(1024 결재 완료 표가 상자 안인데 「더 있음」) —
   //   표·상자 크기가 바뀌면 다시 잰다(2026-11-03 최종 화면 검사 — PC 붙은 끝 칸의 세로 줄·그림자가 이 표시를 따른다)
   var MORE_RO = typeof ResizeObserver === 'function' ? new ResizeObserver(function (es) {
@@ -12914,6 +12935,25 @@
       '<span class="tpm2">' + when + (place ? ' · ' + esc(place) : '') + '</span>' +
       '<span class="tpto">' + toll + '</span></span>';
   }
+  /** 관리 「전체 내역」(개인경비 · 법인카드) 휴대폰 · 태블릿 한 건 — 세 줄(첫 칸 안 · hidden 으로 만들고 900 이하 화면의 CSS 만 보인다, 2026-12-24 — 예전엔 칸마다 한 줄씩 일곱 줄):
+   *  이름 · 파트 | 금액 / 날짜 · 가게 | 딱지(tags) / 내용 · 비고 | 오른쪽 조각(end — 사진 단추 · 카드 끝 네 자리).
+   *  긴 글은 한 줄에서 「…」로 줄고, 누르면 그 건만 다 펼친다(LP_OPEN — 다시 그려도 그대로). tags · end · useNo(내용이 빈 줄의 딱지)는 만들어 둔 조각, 나머지는 글 */
+  var LP_OPEN = {};
+  function listPhoneRow(o) {
+    var use = String(o.use || '').trim(), note = String(o.note || '').trim();
+    return '<div class="lpm" hidden><button type="button" class="lpo" data-lpo="' + esc(o.key) + '" aria-expanded="' + !!LP_OPEN[o.key] + '">' +
+      '<span class="lp1"><b class="lpnm">' + esc(nameOf(o.user)) + '</b> <span class="lpun">' + esc(xPath(o.user).unit || '팀 직속') + '</span></span>' +
+      '<b class="lpam">' + n0(o.amt) + '</b>' +
+      '<span class="lp2">' + esc(o.day) + ' · ' + esc(String(o.shop || '').trim() || '—') + '</span><span class="lpk">' + o.tags + '</span></button>' +
+      '<div class="lp3"><span class="lpt">' + [use ? esc(use) : o.useNo, note && '비고: ' + esc(note)].filter(Boolean).join(' · ') + '</span><span class="lpr">' + o.end + '</span></div></div>';
+  }
+  document.addEventListener('click', function (e) {
+    var m = e.target.closest && e.target.closest('.lpm'), b = m && m.querySelector('.lpo');
+    if (!b || e.target.closest('a')) return;          // 사진 단추는 사진만 연다
+    var k = b.getAttribute('data-lpo'), on = !LP_OPEN[k];
+    if (on) LP_OPEN[k] = 1; else delete LP_OPEN[k];
+    b.setAttribute('aria-expanded', String(on));
+  });
   function tripTable(rows, opt) {
     opt = opt || {};
     if (!rows.length) {
@@ -12971,7 +13011,8 @@
     var X = pn ? ' tpx' : '';
     var thx = function (s) { return X ? s.replace('<th class="', '<th class="tpx ') : s; };
     // 폰(≤600px)에서는 줄마다 두 줄 카드(table.mc — 2026-10-19 사용성 2차 #7): 날짜·목적·거리 / 방문처·통행료·주차. PC 는 표 그대로.
-    var h = '<div class="panel"><div class="scroll" data-rows><table class="mc trtab"><thead><tr>' +
+    //   관리 화면은 넘칠 때 맨 오른쪽 칸(방문처)을 붙박이로 둔다(.rpin — 2026-12-24)
+    var h = '<div class="panel' + (pn ? ' rpin' : '') + '"><div class="scroll" data-rows><table class="mc trtab"><thead><tr>' +
       th('날짜', 'date', -1) + (showWho ? th('소속 · 이름', 'who', 1) : '') + th('목적', 'purp', 1) + thx(th('차량', 'car', 1)) +
       th('거리', 'dist', -1, true) + (opt.compact ? '' : thx(th('계기판', 'odo', -1, true))) +
       th('통행료', 'toll', -1, true) + (opt.compact ? '' : thx(th('주차', 'park', -1, true))) +
@@ -12995,10 +13036,10 @@
         '<td class="m1">' + purposeCell(t.purpose) + '</td>' +
         '<td class="mx' + X + '">' + esc(t.plate_no || '—') + '</td>' +
         '<td class="n mr" data-u="km">' + km(t.distance_km) + '</td>' +
-        (opt.compact ? '' : '<td class="n dim mx' + X + '" style="white-space:nowrap">' + n0(t.start_odometer) + ' → ' + n0(t.end_odometer) + '</td>') +
+        (opt.compact ? '' : '<td class="n dim mx tpod' + X + '" style="white-space:nowrap">' + n0(t.start_odometer) + ' <span>→ ' + n0(t.end_odometer) + '</span></td>') +
         '<td class="n" data-l="통행료">' + tollCell(t) + '</td>' +
         (opt.compact ? '' : '<td class="n' + (t.parking_cost ? '' : ' mx') + X + '" data-l="주차">' + (t.parking_cost ? n0(t.parking_cost) : '—') + '</td>') +
-        '<td class="el m2' + X + '" title="' + esc(place) + '">' + esc(place) + '</td></tr>';
+        '<td class="el m2' + X + '" title="' + esc(place) + '"><span class="tpvp">' + esc(place) + '</span></td></tr>';
     });
     return h + '</tbody></table></div>' + pg.more + '</div>';
   }
@@ -22130,7 +22171,7 @@ window.EduGuard = {
       // 결재 줄(문서)의 사람(2026-12-01 법인차 제출자) — 「제출자 · 법인차」 · 이름만 · 자리 · 제출자 자리 목록. 제출자 없는 문서는 nameOf · orgPath 그대로.
       //   orgCell · orgGroups · orgMatch · fin.row · fin.match · fin.order 는 계정 아이디 대신 결재 줄도 받는다(그 문서의 사람으로). 모듈은 C.ownerLabel 이 있을 때만 줄을 넘긴다
       ownerName: ownerName, ownerLabel: ownerLabel, ownerPath: ownerPath, ownerPaths: ownerPaths,
-      orgCell: orgCell, orgGroups: orgGroups, orgGroupRow: orgGroupRow, orgMatch: orgMatch, orgPath: orgPath, orgName: orgName, myAppr: myAppr, apprOf: apprOf,
+      orgCell: orgCell, orgGroups: orgGroups, orgGroupRow: orgGroupRow, orgMatch: orgMatch, orgPath: orgPath, orgName: orgName, listPhoneRow: listPhoneRow, myAppr: myAppr, apprOf: apprOf,
       // 관리자 보는 범위(2026-12-03 scope1203) — 범위(사본 { mode, label, divs, teams, enforced, err }) · 사람(아이디) · 문서(결재 줄 — 상신자 · 법인차 제출자,
       //   결재자 갈래는 세지 않음) · 자리 · 관리 화면 제목 · 빈 화면 글 · 글 모음(fail · none · team · division · out). orgMatch 는 첫 줄에서 이미 범위를 본다.
       //   모듈은 없으면(앞 판 본체) 거르지 않는다(서버가 이미 거른다)

@@ -2504,6 +2504,8 @@
       return true;
     });
   }
+  /** 「전체 내역」의 긴 글 칸 — 자리가 모자랄 때만 표가 줄일 수 있는 한 줄(CSS .xln · 빈 글은 빈칸 그대로) */
+  function xln(s) { return s ? '<span class="xln">' + esc(s) + '</span>' : ''; }
   function viewAdminList() {
     var S = C.state();
     if (!S.LOADED) return C.head('법인카드 전체 내역') + C.skeleton();
@@ -2525,19 +2527,24 @@
       '<span style="flex:1"></span><button class="btn sm" data-ccsv>' + ic('dl', 13) + '목록 CSV</button></div>';
     var total = rows.reduce(function (s, it) { return s + (Number(it.amount) || 0); }, 0);
     var sorted = rows.slice().sort(byDate);
-    h += C.sect('내역', n0(rows.length) + '건 · ' + won(total), '', rows.length ? '<div class="panel"><div class="scroll tall" data-rows><table class="xtab"><thead><tr>' +
+    var xall = C.listPhoneRow ? ' xall' : '';       // 휴대폰 · 태블릿 세 줄 — 배포 직후 앞 판 본체와 잠깐 섞이면 예전 꼴 그대로
+    h += C.sect('내역', n0(rows.length) + '건 · ' + won(total), '', rows.length ? '<div class="panel"><div class="scroll tall" data-rows><table class="xtab' + xall + '"><thead><tr>' +
       '<th>승인일</th><th>파트·센터</th><th>이름</th><th>카드번호</th><th>가맹점</th><th class="n">승인금액</th><th>구분</th><th>사용목적</th><th>비고</th></tr></thead><tbody>' +
       C.orgGroups(sorted, function (it) { return it.username; }).map(function (g) {
         return C.orgGroupRow(g, 9, n0(g.list.length) + '건 · 합계 <b>' + won(g.list.reduce(function (s, it) { return s + (Number(it.amount) || 0); }, 0)) + '</b>').replace(/<span class="on">[^<]*<\/span>/, '') +
           g.list.map(function (it) {
             var bl = !String(it.category || '').trim() || !String(it.purpose || '').trim();
-            return '<tr' + (bl ? ' class="xover"' : '') + '><td><span class="lead">' + esc(String(it.appr_date).slice(5).replace('-', '.')) + '</span></td>' + C.orgCell(it.username, true) +
+            return '<tr' + (bl ? ' class="xover"' : '') + '><td><span class="lead">' + esc(String(it.appr_date).slice(5).replace('-', '.')) + '</span>' +
+              // 휴대폰 · 태블릿(900 이하)은 첫 칸 안의 세 줄만 보인다 — 옆 칸들의 글을 하나도 빼지 않고 넘긴다(머리 줄이 없으니 「빈칸」은 무엇이 비었는지 함께, 2026-12-24)
+              (xall && C.listPhoneRow({ key: 'c' + it.id, user: it.username, amt: it.amount, day: String(it.appr_date).slice(5).replace('-', '.'), shop: it.merchant,
+                tags: String(it.category || '').trim() ? '<span class="kind">' + esc(it.category) + '</span>' : '<span class="st warn">구분 빈칸</span>',
+                use: it.purpose, useNo: '<span class="st warn">사용목적 빈칸</span>', note: it.note, end: '<span title="' + esc(it.card_no || '') + '">' + esc(cardTail(it.card_no)) + '</span>' })) + '</td>' + C.orgCell(it.username, true) +
               // 2026-10-19 웹 사용성 1차: 이름 굵게 · 카드번호는 끝 4자리(「…1234」, 전체는 title) · 비어 있는 구분·사용목적은 「빈칸」 딱지
               '<td><span class="lead">' + esc(C.nameOf(it.username)) + '</span></td><td class="dim" title="' + esc(it.card_no || '') + '">' + esc(cardTail(it.card_no)) + '</td>' +
-              '<td class="el" title="' + esc(it.merchant || '') + '">' + esc(it.merchant || '—') + '</td>' +
+              '<td class="el" title="' + esc(it.merchant || '') + '">' + xln(it.merchant || '—') + '</td>' +
               // 금액은 .xamt — 폰 두 줄 카드에서 개인경비 전체 내역처럼 줄 맨 위 오른쪽(예전엔 가운데 줄 왼쪽에 놓였다, 2026-10-20 D2)
               '<td class="n total"><span class="xamt">' + n0(it.amount) + '</span></td><td>' + (String(it.category || '').trim() ? '<span class="kind">' + esc(it.category) + '</span>' : '<span class="st warn">빈칸</span>') + '</td>' +
-              '<td class="el" title="' + esc(it.purpose || '') + '">' + (String(it.purpose || '').trim() ? esc(it.purpose) : '<span class="st warn">빈칸</span>') + '</td><td class="el dim" title="' + esc(it.note || '') + '">' + esc(it.note || '') + '</td></tr>';
+              '<td class="el" title="' + esc(it.purpose || '') + '">' + (String(it.purpose || '').trim() ? xln(it.purpose) : '<span class="st warn">빈칸</span>') + '</td><td class="el dim" title="' + esc(it.note || '') + '">' + xln(it.note) + '</td></tr>';
           }).join('');
       }).join('') + '</tbody><tfoot><tr><td colspan="5">보이는 ' + n0(rows.length) + '건 합계</td><td class="n total">' + n0(total) + '</td><td colspan="3"></td></tr></tfoot></table></div></div>'
       : '<div class="panel"><div class="blank"><div class="t">조건에 맞는 카드 내역이 없어요.</div><div style="margin-top:12px"><button class="btn sm" data-cclear>조건 초기화</button></div></div></div>');
