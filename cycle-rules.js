@@ -11,7 +11,8 @@
      순서 ord(c) = y*12 + m (+0.5 추가 기간 — 12월분과 다음 1월분 사이).
    · P(기간 한 칸) = { kind, key, y, m, x('' | 'b'), lo, hi('YYYY-MM-DD' KST, 둘 다 포함), loMs, endMs([loMs, endMs) ms),
                        label('2026년 12월분 2차'), short('12월분 2차') } — 이름은 키로 정해진다(DB cycle_label 과 같다).
-   · kind = 'driving' | 'expense' | 'card'(화면 갈래 글자 d·x·c 는 driving-app.js kindOfMode).
+   · kind = 'driving' | 'expense' | 'card'(화면 갈래 글자 d·x·c 는 driving-app.js kindOfMode) — 퀵 사용내역 'quick'(k, 2026-12-29)은 늘 기본 규칙
+     (21일 ~ 다음 달 20일)만 쓴다: 설정할 수 있는 갈래(KINDS)에 없고 서버 규칙에도 없다.
    · 서버 값은 앱(CycleRules.kt fromMap)과 같은 관대함으로 읽는다 — 틀린 칸은 기본값, 틀린 override 줄은 그 줄만 뺀다.
      객체가 아니거나 못 받으면 직전 값 그대로(처음이면 기본). 받은 값은 이 브라우저(localStorage 'drv.cycrules.v1')에
      두었다가 다음에 열 때 먼저 쓴다(첫 화면이 서버 답을 기다리지 않게). start_day 는 읽지 않는다(서버가 바꾸지 못하게 막는다).
@@ -24,8 +25,8 @@
   'use strict';
 
   var KINDS = ['driving', 'expense', 'card'];
-  var START = { driving: 21, expense: 20, card: 1 };
-  var KIND_NAME = { driving: '운행일지', expense: '개인경비', card: '법인카드' };
+  var START = { driving: 21, expense: 20, card: 1, quick: 21 };
+  var KIND_NAME = { driving: '운행일지', expense: '개인경비', card: '법인카드', quick: '퀵' };
   var STORE = 'drv.cycrules.v1';
   var DAY = 864e5, KST = 9 * 3600e3;
   var GRACE_DEFAULT = 5, GRACE_MAX = 28, SPAN_MAX = 92;
@@ -149,7 +150,7 @@
   function ovOf(x) {
     if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
     var kind = typeof x.kind === 'string' ? trimSp(x.kind) : '';
-    if (!START[kind]) return null;
+    if (KINDS.indexOf(kind) < 0) return null;      // 설정할 수 있는 갈래만(퀵은 늘 기본 규칙)
     var c = typeof x.key === 'string' ? keyParts(trimSp(x.key)) : null;
     if (!c) return null;
     var loN = looseYmd(x.lo), hiN = looseYmd(x.hi);
@@ -167,7 +168,7 @@
   }
   /** bm = 기본지급액 합산을 켠 해(12월이 든 해, 'YYYY' 글자, 오름차순). 없으면 []. */
   function mkRules(grace, ovs, bm) {
-    var by = { driving: [], expense: [], card: [] };
+    var by = { driving: [], expense: [], card: [], quick: [] };
     ovs.forEach(function (o) { by[o.kind].push(o); });
     bm = bm || [];
     return { grace: grace, ovs: ovs, by: by, bm: bm,

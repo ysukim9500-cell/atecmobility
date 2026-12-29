@@ -1,28 +1,28 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    drv-prints.js — 결재 완료 문서 출력 기록 (2026-10-14 사용자: 「출력했는지 체크 · 출력 횟수」)
    ---------------------------------------------------------------------------
-   운행일지(drv-verify.js) · 개인경비(drv-expense.js) · 법인카드(drv-card.js)가 같이 쓴다 — C.prints.
+   운행일지(drv-verify.js) · 개인경비(drv-expense.js) · 법인카드(drv-card.js) · 퀵(drv-quick.js)이 같이 쓴다 — C.prints.
      · log(kind, ids, fmt)  출력 한 번 남기기. ★ 기다리지 않는다(보내 놓고 잊는다). 실패해도 콘솔에만 — 출력은 이미 끝났다.
      · badge(kind, a)       결재 완료 문서 딱지: 「미출력」 / 「출력 N회 · 마지막 MM.DD HH:MM 이름」(한국시간). 누르면 전체 기록 창.
      · bindOut(foot, kind, ids, url)  PDF 결과 창의 「내려받기」(pdf) · 「열기 · 인쇄」(print) 링크를 누를 때 남긴다.
      · onlyBtn(kind) / keep(kind, a)  관리 화면 「출력 안 한 것만」 단추 · 거르기.
-   kind = 'driving' · 'expense' · 'card' · 'quote'(견적 — 2026-12-07) (서버 approval_prints.kind · approval-act 의 kind 와 같은 이름).
+   kind = 'driving' · 'expense' · 'card' · 'quote'(견적 — 2026-12-07) · 'quick'(퀵 — 2026-12-29) (서버 approval_prints.kind · approval-act 의 kind 와 같은 이름).
    서버: approval_print_log · approval_print_stats(여러 건 한 번에) · approval_print_history (20261014110000_approval_prints.sql).
    함수가 아직 없거나(적용 전) 실패하면 딱지·단추를 숨긴다 — 「미출력」으로 잘못 말하지 않는다.
    ═══════════════════════════════════════════════════════════════════════════ */
 (window.DrvExtQ = window.DrvExtQ || []).push(function (C) {
   'use strict';
   var esc = C.esc, n0 = C.n0;
-  var KINDS = { driving: 1, expense: 1, card: 1, quote: 1 };      // 견적(2026-12-07) — 받은 기록은 서버 quote-act 가 고객 제출본을 줄 때 남긴다(검토용은 세지 않음)
+  var KINDS = { driving: 1, expense: 1, card: 1, quote: 1, quick: 1 };      // 견적(2026-12-07) — 받은 기록은 서버 quote-act 가 고객 제출본을 줄 때 남긴다(검토용은 세지 않음)
   var FMT = { pdf: 'PDF 다운로드', xlsx: '엑셀', print: 'PDF 열기·인쇄' };
   // ST[kind][id] = undefined(아직 모름) · null(볼 수 없음·결재 완료 아님) · {n, last_at, last_by, last_name, last_format, n_pdf, n_xlsx, n_print}
-  var ST = { driving: {}, expense: {}, card: {}, quote: {} };
-  var PEND = { driving: {}, expense: {}, card: {}, quote: {} }, ASKING = { driving: {}, expense: {}, card: {}, quote: {} };
-  var FAIL = { driving: 0, expense: 0, card: 0, quote: 0 };          // 요약을 못 받은 때 — 1분 동안 다시 묻지 않고 딱지를 숨긴다
-  var ONLY = { driving: false, expense: false, card: false, quote: false };
+  var ST = { driving: {}, expense: {}, card: {}, quote: {}, quick: {} };
+  var PEND = { driving: {}, expense: {}, card: {}, quote: {}, quick: {} }, ASKING = { driving: {}, expense: {}, card: {}, quote: {}, quick: {} };
+  var FAIL = { driving: 0, expense: 0, card: 0, quote: 0, quick: 0 };          // 요약을 못 받은 때 — 1분 동안 다시 묻지 않고 딱지를 숨긴다
+  var ONLY = { driving: false, expense: false, card: false, quote: false, quick: false };
   // VER[kind][id] = 요약을 받을 때의 결재 완료 시각(closed_at). 정정 열기 → 다시 결재 완료되면 closed_at 이 바뀐다 —
   //   그때는 받은 요약(옛 판의 출력 횟수)을 버리고 다시 묻는다(2026-10-14 검증로봇: 같은 세션에서 옛 횟수가 남던 것).
-  var VER = { driving: {}, expense: {}, card: {}, quote: {} };
+  var VER = { driving: {}, expense: {}, card: {}, quote: {}, quick: {} };
   var TIMER = null;
 
   function rpc(name, body) {

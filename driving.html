@@ -13,13 +13,14 @@
                          fin-dl.js (결재 완료 문서 각각 받기)
                          card-rules.js · card-erp.js · card-sheet.js · drv-card.js (법인카드)
                          quote-view.js · drv-quote.js (견적)
+                         quick-rules.js · quick-sheet.js · drv-quick.js · drv-quick-adm.js (퀵 사용내역)
                          vendor/ (pdf.js — 증빙 PDF 를 이미지로 / pdf-lib · fontkit · 나눔고딕 — 결재 문서 PDF / xlsx.full.min.js · LICENSE-SheetJS.txt — 카드 엑셀 / pretendard-1.3.9 — 화면 글꼴)
                          brand/atec-driving.png · brand/atec-lockup.png · brand/atec-mark.png
 -->
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="bcf3fbc38e">
+<meta charset="utf-8"><meta name="atec-ver" content="8693ed575f">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -150,7 +151,7 @@ tbody tr.tfdone .lead{color:var(--ink-500)}
 body.is-master a.mst{display:flex !important}
 /* 사람·설정(2026-12-07) — 일반 관리자 줄(.nmst)은 권한 관리자에게 숨긴다 · 일반 관리자는 개인경비 · 법인카드에서 사람·설정 머리도 없다(줄이 없다) */
 body.is-master a.nmst{display:none !important}
-body.mode-x:not(.is-master) #nav .aset,body.mode-c:not(.is-master) #nav .aset{display:none !important}
+body.mode-x:not(.is-master) #nav .aset,body.mode-c:not(.is-master) #nav .aset,body.mode-k:not(.is-master) #nav .aset{display:none !important}
 /* 띠는 감싸개(.sgwrap) 안 — 화면이 뜬 뒤 오면 감싸개 줄 높이만 0fr → 1fr 로 자라고(driving-app.js sgGrow) 띠 안 글 · 그림 · 단추 자리는 그대로(2026-12-09 검토 1).
    바깥 여백은 감싸개에(띠에 있던 4 · 12 — 위아래 이웃과 겹치는 여백이 예전과 같다) · 안 상자는 넘침을 자른다 */
 .sgwrap{display:grid;grid-template-rows:1fr;margin:4px 0 12px}
@@ -168,14 +169,17 @@ body.is-admin .navsec.admtog{display:flex}
 #nav .navsys a.navback:hover{color:var(--red);background:var(--red-50)}
 .navname{display:flex;align-items:center;gap:8px;padding:2px 10px 0;font-size:17px;color:var(--ink-900,#1F2328)}
 .navname svg{color:var(--red);flex:none}
-body.mode-d #nav .xnav,body.mode-d #nav .xadm,body.mode-d #nav .cnav,body.mode-d #nav .cadm,body.mode-d #nav .qnav{display:none !important}
-body.mode-x #nav .dnav,body.mode-x #nav .dadm,body.mode-x #nav .xhead,body.mode-x #nav .cnav,body.mode-x #nav .cadm,body.mode-x #nav .qnav{display:none !important}
-body.mode-c #nav .dnav,body.mode-c #nav .dadm,body.mode-c #nav .xnav,body.mode-c #nav .xadm,body.mode-c #nav .chead,body.mode-c #nav .qnav{display:none !important}
+body.mode-d #nav .xnav,body.mode-d #nav .xadm,body.mode-d #nav .cnav,body.mode-d #nav .cadm,body.mode-d #nav .qnav,body.mode-d #nav .knav,body.mode-d #nav .kadm{display:none !important}
+body.mode-x #nav .dnav,body.mode-x #nav .dadm,body.mode-x #nav .xhead,body.mode-x #nav .cnav,body.mode-x #nav .cadm,body.mode-x #nav .qnav,body.mode-x #nav .knav,body.mode-x #nav .kadm{display:none !important}
+body.mode-c #nav .dnav,body.mode-c #nav .dadm,body.mode-c #nav .xnav,body.mode-c #nav .xadm,body.mode-c #nav .chead,body.mode-c #nav .qnav,body.mode-c #nav .knav,body.mode-c #nav .kadm{display:none !important}
 /* 견적(2026-12-07) — 견적 갈래에서는 견적 메뉴만(머리 이름이 이미 「견적」이라 묶음 머리 qhead 는 숨김) */
-body.mode-q #nav .dnav,body.mode-q #nav .dadm,body.mode-q #nav .xnav,body.mode-q #nav .xadm,body.mode-q #nav .cnav,body.mode-q #nav .cadm,body.mode-q #nav .qhead{display:none !important}
+body.mode-q #nav .dnav,body.mode-q #nav .dadm,body.mode-q #nav .xnav,body.mode-q #nav .xadm,body.mode-q #nav .cnav,body.mode-q #nav .cadm,body.mode-q #nav .qhead,body.mode-q #nav .knav,body.mode-q #nav .kadm{display:none !important}
+/* 퀵 사용내역(2026-12-29) — 퀵 갈래에서는 퀵 메뉴만(머리 이름이 이미 「퀵 사용내역」이라 묶음 머리 khead 는 숨김) */
+body.mode-k #nav .dnav,body.mode-k #nav .dadm,body.mode-k #nav .xnav,body.mode-k #nav .xadm,body.mode-k #nav .cnav,body.mode-k #nav .cadm,body.mode-k #nav .qnav,body.mode-k #nav .khead{display:none !important}
 /* 법인카드 모듈(drv-card.js)이 안 실렸으면 그 메뉴는 없다(paintNavMode 가 no-c 를 붙인다) */
 body.no-c #nav .cnav,body.no-c #nav .cadm{display:none !important}
 body.no-q #nav .qnav{display:none !important}
+body.no-k #nav .knav,body.no-k #nav .kadm{display:none !important}
 
 /* ── 견적(2026-12-07 drv-quote.js) — 목록 · 한 건(머리 · 판 · 검토 · 아래 고정 단추 줄). 색 · 글자 · 단추는 있는 토큰과 부품(.panel · .btn · .seg · .st · .kind · .field)만 ──
    ★ 적는 동안 화면이 움직이지 않게: 올리기 진행 글(.qupst — 판 머리 줄 안) · 검토 상태 줄(.qrvst) · 처리 저장 글(.qsv) · 단추 옆 이유 글(.qwhy)은 높이를 고정한다.
@@ -657,7 +661,7 @@ textarea.qlibody{display:block;width:100%;height:88px;resize:none;line-height:1.
 }
 
 /* 결재만 하는 계정(운행일지 안 씀, 2026-10-07) — 메뉴는 결재함만 */
-body.nodrv #nav > a:not([data-v="inbox"]):not(.xnav):not(.cnav):not(.qnav),body.nodrv #nav > .navsec:not(.xnav):not(.cnav):not(.qnav){display:none}
+body.nodrv #nav > a:not([data-v="inbox"]):not(.xnav):not(.cnav):not(.qnav):not(.knav),body.nodrv #nav > .navsec:not(.xnav):not(.cnav):not(.qnav):not(.knav){display:none}
 
 /* ── 개인경비 지출결의(2026-10-07) ── */
 .akind{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:0;
@@ -665,6 +669,7 @@ body.nodrv #nav > a:not([data-v="inbox"]):not(.xnav):not(.cnav):not(.qnav),body.
 .akind.x{background:#EEF4FF;color:#2F5BB7;border:1px solid #CFDDF7}
 .akind.c{background:#FFF5E6;color:#8A5300;border:1px solid #F2D7AA}
 .akind.q{background:var(--ok-50);color:var(--ok);border:1px solid var(--ink-200)}   /* 견적(2026-12-07) — 있는 색(--ok)만 */
+.akind.k{background:#EDF6F8;color:#1D6170;border:1px solid #C6DFE5}   /* 퀵(2026-12-29) */
 /* ── 법인카드 지출결의(2026-10-09) — 이번 달 카드 내역 표: 칸에서 바로 고치기 · 빈 칸 빨간 테두리 · 추천 칩 · 휴대폰은 카드 모양 ── */
 .ctab .cin{width:100%;min-width:92px;height:32px;font-size:13px}
 .ctab .cin.wide{min-width:220px}
@@ -4237,6 +4242,8 @@ table.mday td.mtrips{white-space:normal}
 .d2rmrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .d2rmn{display:flex;flex-direction:column;min-width:0}
 .d2rmn small{font-size:13px;color:var(--ink-600)}
+.d2rmc{display:inline-flex;gap:6px;flex:none}
+.d2rmapp{display:flex;align-items:center;min-height:32px;margin-top:4px;font-size:13px;color:var(--ink-600)}   /* 앱 알림만 가는 분 — 「보낼 글 보기」 자리와 같은 높이 */
 .d2rmlist details{margin-top:4px}
 .d2rmlist summary{display:inline-flex;align-items:center;min-height:32px;cursor:pointer;font-size:13px;color:var(--ink-700)}
 .d2rmlist details .d2rmtext{margin-top:4px}
@@ -4419,7 +4426,7 @@ table.mday td.mtrips{white-space:normal}
   .d2go .btn{min-height:44px;height:44px;padding:0 16px}
   .d2sent{height:44px}
   .d2more{min-height:44px}
-  .d2rmlist summary{min-height:44px}
+  .d2rmlist summary,.d2rmapp{min-height:44px}
 }
 </style>
 <style id="v3css">
@@ -4698,7 +4705,7 @@ atec-cmt .cmt-chip.adj,.cmt-men.adj{margin-left:.2em}   /* 앞 칩에 바로 붙
   /* 직원 현황 칸 넷(.f4 — 「없음 표시」가 넷째, 2026-11-02 화면 검토 L3) — 2×2 로 바뀌어 위 상자가 64px 커지던 것 → 한 줄(옛 세 칸 상자와 같은 높이) */
   .facts.f4{grid-template-columns:repeat(4,minmax(0,1fr))}
   /* R6-18 결재함 거르기 — 줄 끝이 417·383 으로 들쭉 → 찾기 칸과 상신일 칸이 남는 폭을 가져 두 줄 오른쪽 끝을 맞춘다 */
-  .ibflt > label.field{flex:1 1 200px}
+  .ibflt > label.field,.ibflt > .ibdp > label.field{flex:1 1 200px}
   .ibflt .ibdate input{flex:0 1 auto;min-width:0}   /* 날짜 칸은 제 폭 — 늘리면 두 칸이 330px 씩 벌어졌다 */
   /* R6-26 결재함 카드 — 결재선 줄 위아래가 단추 줄 사이에 7·6px 로 끼였다 → 12px */
   .acard.turn .acrow{margin-top:12px}
@@ -5106,10 +5113,11 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
   var m = 'd';
   try {
     var v = (/^#\/([a-z_]+)/.exec(location.hash || '') || [])[1] || '';
-    var pv = sessionStorage.getItem('drv_navmode'), prev = pv === 'x' || pv === 'c' || pv === 'q' ? pv : 'd';
+    var pv = sessionStorage.getItem('drv_navmode'), prev = pv === 'x' || pv === 'c' || pv === 'q' || pv === 'k' ? pv : 'd';
     if (/^xa?_/.test(v)) m = 'x';
     else if (/^ca?_/.test(v)) m = 'c';
     else if (/^q_/.test(v)) m = 'q';      // 견적 화면(q_list · q_doc …)은 견적 갈래 — navModeOf 와 같이 함께 쓰는 화면 목록보다 먼저(2026-12-10 견적 갈래를 합치며)
+    else if (/^ka?_/.test(v) || v === 'quick') m = 'k';      // 퀵 화면(2026-12-29) — 알림 단추 주소는 #/quick/<달>
     else if (['inbox', 'account', 'people', 'org', 'perm', 'signup', 'cycset'].indexOf(v) >= 0) m = prev;
     var me = JSON.parse(sessionStorage.getItem('drv_me') || 'null');
     if (me && me.uses_driving === false && !me.is_admin && m === 'd') m = 'x';
@@ -5127,6 +5135,7 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <g id="i-play" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M10.4 9.3l4.4 2.7-4.4 2.7z"/></g>
 <g id="i-ticket" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3.8 8.6V6.8h16.4v1.8a2.2 2.2 0 000 6.8v1.8H3.8v-1.8a2.2 2.2 0 000-6.8z"/><path d="M13 8.2v7.6"/></g>
 <g id="i-won" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5l3 9 4.5-9 4.5 9 3-9M4 11.5h16M4 14.5h16"/></g>
+<g id="i-truck" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 17.2h4.9V6.5H3v10.7h2.2"/><path d="M14.5 10h3.4l3.1 3.3v3.9h-1.9"/><circle cx="7.4" cy="17.4" r="2.2"/><circle cx="16.9" cy="17.4" r="2.2"/></g>
 <g id="i-card" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3 9.5h18M7 15h4"/></g>
 <g id="i-users" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.5" cy="8.5" r="3"/><path d="M3.8 19.2c.6-3 2.9-4.7 5.7-4.7s5.1 1.7 5.7 4.7"/><path d="M16.2 6.2a2.9 2.9 0 010 5.4M17.6 14.9c2 .5 3.3 1.9 3.8 4.3"/></g>
 <g id="i-left" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5L8 12l6.5 6.5"/></g>
@@ -5257,6 +5266,9 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
       <a tabindex="0" role="button" data-v="q_fin" class="qnav"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-stamp"/></svg>결재 끝난 견적</a>
       <!-- 견적 게시판(2026-12-09 추가 묶음 Task 10) — 결재 끝난 견적을 훑어보는 곳(볼 권한 · 게시판 명단 기준은 서버 board_list) -->
       <a tabindex="0" role="button" data-v="q_board" class="qnav"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-list"/></svg>견적 게시판</a>
+      <!-- 퀵 사용내역(2026-12-29) — 부탁받은 분 · 결재자 · 관리자만 온다(포털 카드 · 알림 단추). 기간은 21일~20일 -->
+      <div class="navsec knav khead">퀵 사용내역</div>
+      <a tabindex="0" role="button" data-v="k_month" class="knav"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-truck"/></svg>퀵 내역</a>
       <button type="button" class="navsec adm admtog" id="admTog" aria-expanded="false" aria-controls="admList">관리<svg width="12" height="12" viewBox="0 0 24 24"><use href="#i-down"/></svg></button>
       <div id="admList" class="fold">
       <div class="admsec adm dadm">결재·마감</div>
@@ -5275,6 +5287,11 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
       <a tabindex="0" role="button" data-v="ca_list" class="adm cadm"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-list"/></svg>전체 내역</a>
       <a tabindex="0" role="button" data-v="ca_final" class="adm cadm"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-stamp"/></svg>결재 완료 문서</a>
       <a tabindex="0" role="button" data-v="ca_people" class="adm cadm"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-users"/></svg>직원 현황</a>
+      <div class="admsec adm kadm">퀵 사용내역</div>
+      <!-- 같은 화면 두 줄(늘 하나만 보인다) — 권한 관리자(퀵 담당자)는 올리고 정하는 「퀵 관리」 · 일반 관리자는 보기만 하는 「퀵 현황」. 화면 제목(drv-quick-adm.js)과 같은 말 -->
+      <a tabindex="0" role="button" data-v="ka_items" class="adm kadm mst"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-list"/></svg>퀵 관리</a>
+      <a tabindex="0" role="button" data-v="ka_items" class="adm kadm nmst"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-list"/></svg>퀵 현황</a>
+      <a tabindex="0" role="button" data-v="ka_final" class="adm kadm"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#i-stamp"/></svg>결재 완료 문서</a>
       <!-- 2026-12-07 사람·설정 A: 옛 여섯 줄(직원 현황 · 조직도 · 차량 · 교육 관리 · 권한 관리 · 마감 기간 설정) → 탭 묶음 하나. 줄은 둘이지만 늘 하나만 보인다 —
            권한 관리자(.mst, 세 시스템 모두) = 사람 탭부터 · 일반 관리자(.nmst, 운행일지만) = 차량 탭부터. 옛 주소는 그대로 열린다(people · perm → 사람 탭) -->
       <div class="admsec adm aset">사람·설정</div>
@@ -5307,42 +5324,47 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=bcf3fbc38e"></script>
-<script src="base-merge.js?v=bcf3fbc38e"></script>
+<script src="cycle-rules.js?v=8693ed575f"></script>
+<script src="base-merge.js?v=8693ed575f"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=bcf3fbc38e"></script>
+<script src="filer.js?v=8693ed575f"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03 — window.LoginMail, 순수 계산 · 가린 메일 · 메일 꼴). 없어도 화면은 돈다(서버 검사만) -->
-<script src="login-mail.js?v=bcf3fbc38e"></script>
-<script src="appr-boxes.js?v=bcf3fbc38e"></script>
-<script src="hipass.js?v=bcf3fbc38e"></script>
-<script src="xlsx.js?v=bcf3fbc38e"></script>
-<script src="money-rule.js?v=bcf3fbc38e"></script>
+<script src="login-mail.js?v=8693ed575f"></script>
+<script src="appr-boxes.js?v=8693ed575f"></script>
+<script src="hipass.js?v=8693ed575f"></script>
+<script src="xlsx.js?v=8693ed575f"></script>
+<script src="money-rule.js?v=8693ed575f"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=bcf3fbc38e"></script>
+<script src="toll-suggest.js?v=8693ed575f"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=bcf3fbc38e"></script>
-<script src="drv-verify.js?v=bcf3fbc38e"></script>
-<script src="drv-prints.js?v=bcf3fbc38e"></script>
-<script src="drv-org.js?v=bcf3fbc38e"></script>
-<script src="drv-expense.js?v=bcf3fbc38e"></script>
+<script src="sheetpdf.js?v=8693ed575f"></script>
+<script src="drv-verify.js?v=8693ed575f"></script>
+<script src="drv-prints.js?v=8693ed575f"></script>
+<script src="drv-org.js?v=8693ed575f"></script>
+<script src="drv-expense.js?v=8693ed575f"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=bcf3fbc38e"></script>
-<script src="card-erp.js?v=bcf3fbc38e"></script>
-<script src="card-sheet.js?v=bcf3fbc38e"></script>
-<script src="drv-card.js?v=bcf3fbc38e"></script>
+<script src="card-rules.js?v=8693ed575f"></script>
+<script src="card-erp.js?v=8693ed575f"></script>
+<script src="card-sheet.js?v=8693ed575f"></script>
+<script src="drv-card.js?v=8693ed575f"></script>
 <!-- 견적(2026-12-07) — 순수 계산(quote-view.js)을 먼저, 확장 모듈(drv-quote.js)은 본체 앞에. 엑셀은 서버가 읽는다(웹은 올리기만) -->
-<script src="quote-view.js?v=bcf3fbc38e"></script>
-<script src="drv-quote.js?v=bcf3fbc38e"></script>
+<script src="quote-view.js?v=8693ed575f"></script>
+<script src="drv-quote.js?v=8693ed575f"></script>
+<!-- 퀵 사용내역(2026-12-29) — 순수 모듈 둘(셈 · 엑셀 쓰기)을 먼저, 확장 모듈 둘(받은 사람 · 담당자)은 본체 앞에. 거래명세서 읽기(SheetJS)는 올리기 창을 열 때만 싣는다 -->
+<script src="quick-rules.js?v=8693ed575f"></script>
+<script src="quick-sheet.js?v=8693ed575f"></script>
+<script src="drv-quick.js?v=8693ed575f"></script>
+<script src="drv-quick-adm.js?v=8693ed575f"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=bcf3fbc38e"></script>
+<script src="drv-cycles.js?v=8693ed575f"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=bcf3fbc38e"></script>
+<script src="live.js?v=8693ed575f"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=bcf3fbc38e"></script>
+<script src="comments.js?v=8693ed575f"></script>
 <!-- 의견 칸 칩 칸 <atec-cmt>(2026-12-01 의견 멘션 칩 — window.AtecCmtBox). 문서 capture 듣기를 본체보다 먼저 단다. 없거나 쓸 수 없으면 의견 칸이 지금 칸으로 돈다 -->
-<script src="cmt-box.js?v=bcf3fbc38e"></script>
+<script src="cmt-box.js?v=8693ed575f"></script>
 <!-- 결재 완료 문서 각각 받기 실행기(2026-12-03 시안 B — window.FinDl, 순수 차례 실행기). 없으면 「PDF 받기」가 새로고침 안내만 한다 -->
-<script src="fin-dl.js?v=bcf3fbc38e"></script>
-<script src="driving-app.js?v=bcf3fbc38e"></script>
+<script src="fin-dl.js?v=8693ed575f"></script>
+<script src="driving-app.js?v=8693ed575f"></script>
 </body>
 </html>

@@ -1532,7 +1532,9 @@
       var rej = a.status === 'rejected', vr = ROWS[keyOf(a.username, cyc)], vs = vr && vr.summary;
       rows.push({ id: String(a.id), doc: a, x: a.username, st: rej ? 'rej' : 'wd', name: C.nameOf(a.username), amt: (a.snapshot || {}).cost,
         stTxt: rej ? '반려' : '상신 전(회수됨)', stCls: rej ? 'bad' : 'warn', sub: esc(unitOf(C.orgPath(a.username))), st2: at(a.submitted_at, '상신'),
-        cnt: P.carry[a.username] ? '12월분 2차 km 넘어옴' : '이번 기간 운행 ' + n0(has[a.username] || 0) + '건', acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>',
+        // 금액 아래 칸은 좁다 — 「이번 기간 운행 16건」이 「…」로 잘렸다(2026-12-29). 짧은 글 + 전체 글은 title
+        cnt: P.carry[a.username] ? 'km 넘어옴' : '운행 ' + n0(has[a.username] || 0) + '건',
+        cntTip: P.carry[a.username] ? '12월분 2차 km 넘어옴' : '이번 기간 운행 ' + n0(has[a.username] || 0) + '건', acts: vs ? sumChip(vs, true) : '<span class="dim">검증 전</span>',
         menuLabel: C.nameOf(a.username) + ' 님 문서' });
     });
     notYet.forEach(function (u) {

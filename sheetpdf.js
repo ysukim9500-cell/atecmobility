@@ -2272,11 +2272,9 @@
   var CCOLS_W = [5.13, 24, 11.88, 10.13, 27, 10.88, 10.13, 8.38, 57, 28.63];   // 양식 열 폭(엑셀 B~K)
   var CCOLS = (function () { var s = CCOLS_W.reduce(function (a, b) { return a + b; }, 0); return CCOLS_W.map(function (w) { return w / s * CCW; }); })();
   var CHEAD = ['순번', '카드번호', '승인일', '승인번호', '가맹점명', '승인금액', '사용자', '구분', '사용목적', '비고'];
-  function drawCard(c, d) {
-    var items = d.items || [], p = d.person || {};
-    var total = items.reduce(function (s, it) { return s + Math.round(Number(it.amount) || 0); }, 0);
-    var X0 = CMX, rowH = 22, bandH = 20, headH = 24, FS = 8.6;
-    var sum = function (a, b) { var s = 0; for (var i = a; i <= b; i++) s += CCOLS[i]; return s; };
+  /** 가로 결재 문서(법인카드 · 퀵)의 첫머리 — 새 쪽 · 오른쪽 위 결재란 · 제목 · 기간과 소속 이름. c.y 를 표가 시작할 자리에 둔다. */
+  function wideHead(c, d, title) {
+    var X0 = CMX, p = d.person || {};
     c.geo(CPW, CPH, CLIMIT);
     c.newPage();
     c.bw = 0.6;
@@ -2286,7 +2284,7 @@
     drawBoxes(c, bx, btop, d.boxes, bg, d.boxLabels);
     c.page.drawRectangle({ x: bx, y: c.ph - btop - bg.hdH - bg.sgH, width: bw5, height: bg.hdH + bg.sgH, borderColor: c.black, borderWidth: 1.2 });
     // ── 제목 — 굵게, 밑줄 두 줄. 결재란에 닿으면 왼쪽으로 민다 ──
-    var TS = 24, title = '지 출 결 의 서', tw = c.w(title, TS, true);
+    var TS = 24, tw = c.w(title, TS, true);
     var tcx = Math.min(X0 + CCW / 2, bx - 8 * MM - tw / 2), tTop = btop + 12;
     c.text(title, tcx, tTop, { size: TS, bold: true, align: 'center' });
     [tTop + TS * 1.12, tTop + TS * 1.12 + 2.6].forEach(function (uy) {
@@ -2296,22 +2294,33 @@
     var lineTop = btop + bg.hdH + bg.sgH + 7;
     c.text([d.periodLabel, [p.dept, p.name].filter(Boolean).join(' ')].filter(Boolean).join(' · '), X0, lineTop, { size: 8, color: 0.25, maxW: CCW });
     c.y = lineTop + 8 * LH + 3;
-    var pageTop = c.y;
+  }
+  /** 가로 결재 문서의 표 틀 — head() 로 머리글을 그리고 { close: 바깥 굵은 테두리로 닫기, brk: 닫고 다음 쪽에 「name (계속)」 줄 + 머리글 } 을 준다. */
+  function wideFrame(c, d, name, head) {
+    var p = d.person || {}, top = c.y;
+    var close = function () {
+      c.page.drawRectangle({ x: CMX, y: c.ph - c.y, width: CCW, height: c.y - top, borderColor: c.black, borderWidth: 1.2 });
+    };
+    head();
+    return { close: close, brk: function () {
+      close();
+      c.newPage();
+      c.text(name + ' (계속)  ·  ' + [p.name, d.periodLabel].filter(Boolean).join('  ·  '), CMX, c.y, { size: 7.6, color: 0.3, maxW: CCW });
+      c.y += 7.6 * LH + 1.2 * MM;
+      top = c.y;
+      head();
+    } };
+  }
+  function drawCard(c, d) {
+    var items = d.items || [];
+    var total = items.reduce(function (s, it) { return s + Math.round(Number(it.amount) || 0); }, 0);
+    var X0 = CMX, rowH = 22, bandH = 20, headH = 24, FS = 8.6;
+    var sum = function (a, b) { var s = 0; for (var i = a; i <= b; i++) s += CCOLS[i]; return s; };
+    wideHead(c, d, '지 출 결 의 서');
     var band = function () {
       c.row([{ w: sum(0, 6), t: '신용카드 전표 정보', size: 9.5, bold: true, align: 'center', fill: XBLUE },
         { w: sum(7, 9), t: '', fill: XBLUE }], { x: X0, minH: bandH });
       c.row(CHEAD.map(function (h, i) { return { w: CCOLS[i], t: h, size: 9.5, bold: true, align: 'center', fill: XYELLOW }; }), { x: X0, minH: headH });
-    };
-    var closeBox = function () {
-      c.page.drawRectangle({ x: X0, y: c.ph - c.y, width: CCW, height: c.y - pageTop, borderColor: c.black, borderWidth: 1.2 });
-    };
-    var brk = function () {
-      closeBox();
-      c.newPage();
-      c.text('지출결의서 (계속)  ·  ' + [p.name, d.periodLabel].filter(Boolean).join('  ·  '), X0, c.y, { size: 7.6, color: 0.3, maxW: CCW });
-      c.y += 7.6 * LH + 1.2 * MM;
-      pageTop = c.y;
-      band();
     };
     var cells = function (it) {
       if (!it) return CCOLS.map(function (w) { return { w: w, t: '' }; });
@@ -2328,29 +2337,31 @@
         { w: CCOLS[9], t: it.note || '', size: FS, align: 'center', wrap: true, maxLines: 2 }
       ];
     };
-    band();
+    var F = wideFrame(c, d, '지출결의서', band);
     var rows = items.length ? items : [null];
     rows.forEach(function (it, k) {
       var cs = cells(it);
       // 마지막 줄은 합계와 같은 쪽에 — 합계만 다음 쪽에 덩그러니 남지 않게 데리고 넘어간다.
-      if (k === rows.length - 1 && c.y + c.rowHeight(cs, rowH) + rowH > c.limit + 0.01) brk();
-      c.row(cs, { x: X0, onBreak: brk, minH: rowH });
+      if (k === rows.length - 1 && c.y + c.rowHeight(cs, rowH) + rowH > c.limit + 0.01) F.brk();
+      c.row(cs, { x: X0, onBreak: F.brk, minH: rowH });
     });
-    if (c.y + rowH > c.limit + 0.01) brk();
+    if (c.y + rowH > c.limit + 0.01) F.brk();
     c.row([{ w: sum(0, 4), t: '합계', size: 9.5, bold: true, align: 'center' },
       { w: CCOLS[5], t: n0(total), size: 9, bold: true, align: 'right', padX: 1.6 * MM },
       { w: CCOLS[6], t: '' }, { w: CCOLS[7], t: '' }, { w: CCOLS[8], t: '' }, { w: CCOLS[9], t: '' }], { x: X0, minH: rowH });
-    closeBox();
+    F.close();
     c.bw = null;
     return { all: total, n: items.length };
   }
   /** 법인카드 지출결의서 PDF 한 권. deps 는 build 와 같다(loadImage 없음 — 사진이 없다).
    *  totals[0] = { all: 표 합계, n: 줄 수, pages: 지출결의서가 차지한 쪽 수 }. 검증 쪽(doc.verify)은 세로로 뒤에 붙인다. */
-  function buildCard(doc, deps) {
+  function buildCard(doc, deps) { return buildWide(doc, deps, '지출결의서(법인카드)', drawCard); }
+  /** 가로 결재 문서 한 권 — title = 파일 속 제목 앞말 · draw(c, doc) = 표 그리기(totals 한 줄을 돌려준다). */
+  function buildWide(doc, deps, title, draw) {
     var lib = deps.PDFLib, c, meta = doc.meta || {};
     return lib.PDFDocument.create().then(function (pdf) {
       pdf.registerFontkit(deps.fontkit);
-      pdf.setTitle('지출결의서(법인카드) ' + (meta.name || '') + ' ' + (meta.cycleName || ''));
+      pdf.setTitle(title + ' ' + (meta.name || '') + ' ' + (meta.cycleName || ''));
       pdf.setAuthor('ATEC Driving');
       pdf.setProducer('ATEC Driving sheetpdf');
       return Promise.all([   // ★ subset:false — build() 와 같은 까닭(한글 합성 글리프)
@@ -2369,7 +2380,7 @@
         return pdf.embedPng(bytes).then(function (img) { c.signs[u] = img; }, function () { c.issue('image', '서명 그림을 넣지 못함'); });
       })).then(function () { return pdf; });
     }).then(function (pdf) {
-      var t = drawCard(c, doc);
+      var t = draw(c, doc);
       t.pages = pdf.getPageCount();
       if (doc.verify) { c.geo(PW, PH, LIMIT); drawVerify(c, doc.verify, meta); }
       var n = finishPages(c, meta);
@@ -2378,6 +2389,64 @@
       });
     });
   }
+
+  // ─────────────────────────── 퀵 사용내역서 (2026-12-29, 가로 A4) ───────────────────────────
+  /* 담당 사원이 쓰던 양식의 칸 차례 그대로(docs/quick/WEB.md 「다」). 쪽 크기 · 여백 · 결재란 · 제목 · 선 두께는 법인카드와 같다(wideHead · wideFrame).
+       번호 · 일자(날짜 / 시:분 두 줄) · 법인명 · 부서명 · 회원명 · 출발지[고객명 · 회사명 · 주소(동)] · 도착지[고객명 · 회사명 · 주소(동)] · 합계 · 사용내역
+     머리글은 두 줄 — 「출발지」 · 「도착지」 가 세 칸을 덮는다. 사용내역(300자까지)은 글자 크기를 줄이지 않고 줄만 늘린다.
+     끝에 합계 줄(「합계 N건」 · 공급가액 합 · 세액과 청구금액). 합계는 늘 마지막 줄과 같은 쪽에 둔다.
+     doc = { meta, person:{ dept, name }, periodLabel, boxes, boxLabels, total:{ n, supply, vat, claim },
+             items:[{ no, at:'2026-10-21T09:34:42', corp, dept, member, from:{ name, company, addr }, to:{ name, company, addr }, amount, purpose }] } */
+  var QBLUE = [221 / 255, 235 / 255, 247 / 255];                       // 양식 머리글 #DDEBF7
+  var QHEAD = ['번호', '일자', '법인명', '부서명', '회원명', '고객명', '회사명', '주소(동)', '고객명', '회사명', '주소(동)', '합계', '사용내역'];
+  var QCOLS = [22, 53, 52, 46, 38, 46, 56, 80, 46, 56, 80, 54];        // pt — 사용내역은 남는 폭(가장 넓다)
+  QCOLS.push(CCW - QCOLS.reduce(function (a, b) { return a + b; }, 0));
+  function drawQuick(c, d) {
+    var items = d.items || [], rowH = 27, totH = 22, headH = 17, FS = 8;
+    var won = items.reduce(function (s, it) { return s + Math.round(Number(it.amount) || 0); }, 0);
+    var vat = Math.round(won * 0.1), T = d.total;
+    if (T && (Number(T.supply) !== won || Number(T.vat) !== vat || Number(T.claim) !== won + vat)) c.issue('sum', '문서 합계와 줄 합이 다름');   // 찍는 것은 줄 합
+    var sum = function (a, b) { var s = 0; for (var i = a; i <= b; i++) s += QCOLS[i]; return s; };
+    wideHead(c, d, '퀵 사 용 내 역 서');
+    var F = wideFrame(c, d, '퀵 사용내역서', function () {
+      var x = CMX, y = c.y;
+      var put = function (dx, dy, w, h, t) { c.cell(dx, y + dy, w, h, { t: t, size: 8.6, bold: true, align: 'center', fill: QBLUE, padX: 0.6 * MM }); };
+      QHEAD.forEach(function (h, i) {
+        if (i === 5 || i === 8) put(x, 0, sum(i, i + 2), headH, i === 5 ? '출발지' : '도착지');
+        if (i >= 5 && i <= 10) put(x, headH, QCOLS[i], headH, h); else put(x, 0, QCOLS[i], 2 * headH, h);
+        x += QCOLS[i];
+      });
+      c.y += 2 * headH;
+    });
+    var cells = function (it) {
+      if (!it) return QCOLS.map(function (w) { return { w: w, t: '' }; });
+      var a = it.from || {}, b = it.to || {}, tm = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?/.exec(String(it.at || ''));
+      var clock = tm && tm[2] + (tm[3] || '') !== '00:00:00' ? [tm[2]] : [];         // 시각이 없던 줄(0시 0분 0초로 들어온다)은 날짜만
+      return [
+        { t: it.no == null ? '' : String(it.no), align: 'center', padX: 0.5 * MM },
+        { lines: [tm ? tm[1] : String(it.at || '')].concat(clock), align: 'center', padX: 0.6 * MM },
+        { t: it.corp, align: 'center', wrap: true }, { t: it.dept, align: 'center', wrap: true }, { t: it.member, align: 'center', wrap: true, padX: 0.8 * MM },
+        { t: a.name, wrap: true }, { t: a.company, wrap: true, maxLines: 4 }, { t: a.addr, wrap: true, maxLines: 5 },
+        { t: b.name, wrap: true }, { t: b.company, wrap: true, maxLines: 4 }, { t: b.addr, wrap: true, maxLines: 5 },
+        { t: n0(it.amount), align: 'right', padX: 1.4 * MM },
+        { t: it.purpose, wrap: true, maxLines: 99, padX: 1.4 * MM }
+      ].map(function (o, i) { o.w = QCOLS[i]; o.size = FS; return o; });
+    };
+    (items.length ? items : [null]).forEach(function (it, k, rows) {
+      var cs = cells(it), need = c.rowHeight(cs, rowH) + (k === rows.length - 1 ? totH : 0);   // 마지막 줄은 합계와 함께 넘어간다
+      if (c.y + need > c.limit + 0.01) F.brk();
+      if (c.y + need > c.limit + 0.01) c.issue('overflow', '한 쪽에 다 안 들어가는 줄: ' + (it && it.no));
+      c.row(cs, { x: CMX, minH: rowH, onBreak: function () {} });
+    });
+    c.row([{ w: sum(0, 10), t: '합계 ' + n0(items.length) + '건', size: 9, bold: true, align: 'center' },
+      { w: QCOLS[11], t: n0(won), size: 8.6, bold: true, align: 'right', padX: 1.4 * MM },
+      { w: QCOLS[12], t: '세액 ' + n0(vat) + ' · 청구금액 ' + n0(won + vat), size: 8.6, padX: 1.4 * MM }], { x: CMX, minH: totH });
+    F.close();
+    c.bw = null;
+    return { all: won, n: items.length, vat: vat, claim: won + vat };
+  }
+  /** 퀵 사용내역서 PDF 한 권. deps · 돌려주는 것은 buildCard 와 같다(검증 쪽 없음). totals[0] = { all: 합계 칸의 합(공급가액), n, vat, claim, pages }. */
+  function buildQuick(doc, deps) { return buildWide(doc, deps, '퀵 사용내역서', drawQuick); }
 
   // ─────────────────────────── 견적 사내 결재서 (2026-12-08, 세로 A4 1~2쪽) ───────────────────────────
   /* 사내 보관용 — 고객 제출본 엑셀과는 별개(엑셀은 건드리지 않는다). 재료는 보는 사람의 quote-act get 답(보는 사람마다 가려진 것)뿐이다.
@@ -2486,7 +2555,7 @@
   return {
     build: build, basePay: basePay, sheetTotals: sheetTotals, exifOrientation: exifOrientation,
     buildExpense: buildExpense, expenseGroups: expenseGroups, EXPENSE_CATS: X_CATS,
-    buildCard: buildCard, buildQuote: buildQuote, CARD_COLS_W: CCOLS_W,
+    buildCard: buildCard, buildQuick: buildQuick, buildQuote: buildQuote, CARD_COLS_W: CCOLS_W,
     // 근거 흐름(2026-10-23) — 시험·결재 화면(사진 수 세기)이 쓴다
     tollFlow: tollFlow, dayChecks: dayChecks, evTime: evTime, photoSections: photoSections, odoPicks: odoPicks, scanPlan: scanPlan,
     imagePaths: imagePaths, scanPaths: scanPaths, samePhotoFn: samePhotoFn, odoKmOf: odoKmOf, hipassName: hipassName, lateText: lateText, lateNote: lateNote,

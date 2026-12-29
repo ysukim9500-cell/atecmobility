@@ -14,9 +14,9 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SYS = { driving: '운행일지', expense: '개인경비', card: '법인카드' };
-  var CLOSE = { driving: 'a_status', expense: 'xa_close', card: 'ca_close' };
-  var FINAL = { driving: 'a_final', expense: 'xa_final', card: 'ca_final' };
+  var SYS = { driving: '운행일지', expense: '개인경비', card: '법인카드', quick: '퀵 사용내역' };   // 퀵(2026-12-29)은 멈춘 문서 · 못 간 알림에만(마감 줄 period 는 서버가 만들지 않는다)
+  var CLOSE = { driving: 'a_status', expense: 'xa_close', card: 'ca_close', quick: 'ka_items' };
+  var FINAL = { driving: 'a_final', expense: 'xa_final', card: 'ca_final', quick: 'ka_final' };
   // 서버 답 scope(관리자 보는 범위 · 2026-12-03 scope1203) → 칸 제목 옆 작은 글. all 은 글 없음
   var BASIS = { team: '우리 팀 기준', division: '우리 사업부 기준', self: '내 자료 기준' };
   var KEY_RE = /^(\d{4})-(\d{2})(b?)$/;

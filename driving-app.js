@@ -150,12 +150,13 @@
      읽기만 하는 POST(잠금 묻기·출력 기록 요약·검증 계산·길찾기·내 계정 묻기·바뀜 표식)는 쓰기로 치지 않는다 — 모르는 POST 는 쓰기로 친다(덮는 것보다 한 번 더 받는 편이 안전).
      바뀜 표식(approval_live_mark, 2026-11-25)은 10초마다 읽는다 — 쓰기로 세면 그때마다 맡아 둔 조용한 받기(NAV_PEND)가 버려진다.
      의견 칸에서 부를 사람 목록(approval_comment_people, 2026-11-26 묶음 D)도 읽기만 한다.
-     관리자 보는 범위(driving_my_scope · driving_admin_scopes, 2026-12-03 scope1203)도 읽기만 한다 — 조용히 받기마다 범위를 다시 읽는다. */
+     관리자 보는 범위(driving_my_scope · driving_admin_scopes, 2026-12-03 scope1203)도 읽기만 한다 — 조용히 받기마다 범위를 다시 읽는다.
+     퀵 메뉴를 보일지 묻기(quick_mine, 2026-12-29)도 읽기만 한다. */
   var WRITE_N = 0, WRITE_GEN = 0;
   /* 회원 탈퇴 상태(2026-12-02 계획 leave1201 Task 4 — 내 계정 「회원 탈퇴」 구역 · leaveAsk) — busy 묻는 중 · wait 0.6초 넘어 기다림 글이 보임 ·
      sending 탈퇴를 보내고 답을 기다림 · done 성공해서 쪽이 넘어가는 중 · seq 늦게 온 답 가르기 · app 앱 사용 날(확인 칸을 요구) · outLater 미뤄 둔 로그아웃 */
   var LEAVE = { busy: false, wait: false, sending: false, done: false, seq: 0, app: null, outLater: false };
-  var READ_POST = /^\/(rest\/v1\/rpc\/(expense_cycle_locked|card_cycle_locked|card_cycle_fp|approval_print_stats|approval_print_history|toll_accuracy_monthly|approval_live_mark|approval_comment_people|driving_my_scope|driving_admin_scopes)|functions\/v1\/(driving-verify|trip-geo))(\?|$)/;
+  var READ_POST = /^\/(rest\/v1\/rpc\/(expense_cycle_locked|card_cycle_locked|card_cycle_fp|approval_print_stats|approval_print_history|toll_accuracy_monthly|approval_live_mark|approval_comment_people|driving_my_scope|driving_admin_scopes|quick_mine)|functions\/v1\/(driving-verify|trip-geo))(\?|$)/;
   function isWrite(path, opt) {
     var m = String((opt && opt.method) || 'GET').toUpperCase(), p = String(path || '');
     if (m === 'GET' || m === 'HEAD' || READ_POST.test(p)) return false;
@@ -343,8 +344,8 @@
      2026-10-20 연말 마감 설정: 기간 계산은 엔진 CR(cycle-rules.js — 서버 _shared/cycle-rules.ts · DB cycle_key_of 와 같은 규칙)로 모았다.
        기간 c 는 그대로 {y, m} — 12월 추가 기간(「12월분 2차」)만 {y, m: 12, x: 'b'}. 관리자가 설정하지 않으면 위 식과 하루도 다르지 않다.
        아래 함수는 c 를 받는다(cycleRange(CYC)). 옛 꼴 (y, m) 도 받지만, 추가 기간을 보는 중에 그렇게 부르면 x 가 빠지므로 [기간] 오류를 낸다. */
-  /** 갈래 글자(d·x·c) → 엔진 kind. */
-  function kindOfMode(m) { return m === 'x' ? 'expense' : m === 'c' ? 'card' : 'driving'; }
+  /** 갈래 글자(d·x·c·k) → 엔진 kind. 퀵 'k'(2026-12-29)는 늘 21일~20일(연말 설정과 상관없음). */
+  function kindOfMode(m) { return m === 'x' ? 'expense' : m === 'c' ? 'card' : m === 'k' ? 'quick' : 'driving'; }
   /** 그 화면의 기간 kind — 개인경비·법인카드 화면이면 그 갈래, 그 밖(함께 쓰는 화면 포함)은 운행일지(curCyc·defCyc 와 같은 뜻). */
   function kindOfView(v) { var p = periodOf(v || VIEW); return p ? kindOfMode(p.mode) : 'driving'; }
   /** 그 화면에 보이는 기간 규칙의 kind — 함께 쓰는 화면(결재함)은 들어온 갈래의 규칙(paintCycle 의 범위 글자와 같은 뜻). ◀ ▶·목록·추가 기간 확인에 쓴다. */
@@ -520,13 +521,18 @@
   }
   /** 지금 화면이 다른 기간 규칙을 쓰는가 — 그 규칙, 아니면 null. */
   function pv() { return periodOf(VIEW); }
+  /** 모듈이 「지금 다루는 기간」을 스스로 정하는 갈래(퀵, 2026-12-29 — 거래명세서는 달이 끝난 뒤 오므로 19일까지는 앞달)면 그 기간 c, 아니면 null.
+   *  함께 쓰는 화면(결재함)은 들어온 갈래로 본다 — 그 규칙이 없는 갈래(운행일지 · 개인경비 · 법인카드)는 null(예전 그대로). */
+  function modNow(view) { var v = view || VIEW, p = periodOf(v) || ((SHARED_VIEWS || []).indexOf(v) >= 0 ? periodOfMode(NAV_MODE) : null); return p && typeof p.now === 'function' ? p.now() : null; }
   /** 지금 화면 기준 '이번 주기'. 개인경비 화면은 20일에, 법인카드 화면은 1일에 넘어간다. */
   function curCyc(view) {
+    var c = modNow(view); if (c) return c;
     return toC(CR.current(kindOfView(view)));
   }
   /** 그 화면을 처음 열 때(주소에 기간이 없을 때) 보일 기간 — 마감 뒤 GRACE_DAYS 일 동안은 방금 끝난 기간(2026-10-20).
    *  ▶ 의 끝·잠금·새 기록이 들어갈 기간은 여전히 curCyc() 다. */
   function defCyc(view) {
+    var c = modNow(view); if (c) return c;
     return toC(CR.defaultPeriod(kindOfView(view)));
   }
   /** 지금 보는 기간 c 가 「마감 뒤 며칠」 기간인가(오늘이 든 기간 바로 앞 + 끝난 지 GRACE_DAYS 일 안). */
@@ -793,6 +799,8 @@
     if (!RANGE && inGrace(CYC)) return graceBand();
     if (pv() && !RANGE) return pv().band ? pv().band() : '';
     if (RANGE) {
+      // 단추가 가는 곳 = 그 화면의 이번 기간(퀵은 1월 19일까지 12월분 — 운행일지의 이번 기간으로 보내면 빈 달이 열렸다, 2026-12-29)
+      if (NAV_MODE === 'k') cur = curCyc();
       // 닫는 </b> 는 esc 밖에(2026-10-24 검수 — 안에 있어 「</b>」가 글자로 보이고 뒤 문장까지 굵었다)
       return '<div class="cycband multi"><span>' + ic('cal', 15) + '<b>' + esc(cycleName(RANGE.from) + '~' + cycleName(RANGE.to)) + '</b>' +
         ' (' + cyclesInView().length + '개 기간)을 한꺼번에 보고 있어요. 조회만 하고 고칠 수는 없어요.</span>' +
@@ -997,13 +1005,13 @@
     setTimeout(function () { HASH_LOCK = false; }, 0);
   }
   /** 주소에서 화면·기간을 읽는다. 못 읽으면 null.
-   *  끝의 문서 꼬리 「/<driving|expense|card><번호>」(알림 3판 2026-12-02 — 알림 단추가 그 문서로, 서버 approval-act/kinds.ts docTail)는 doc 으로 —
+   *  끝의 문서 꼬리 「/<driving|expense|card|quick><번호>」(알림 3판 2026-12-02 — 알림 단추가 그 문서로, 서버 approval-act/kinds.ts docTail)는 doc 으로 —
    *  #/inbox/driving7 · #/inbox/2026-10/expense12 · #/close/2026-10/driving7. 꼬리는 주소에 남기지 않는다(hashOf 에 없음 · 읽은 뒤 바꿔 씀). */
   function readHash() {
     // 기간 없는 화면의 꼬리(견적 #/q_doc/<번호> — 2026-12-07, 서버 approval-act kinds.ts quoteHash). 모듈이 꼬리를 받는 화면만(EXT.tails)
     var qm = /^#\/([a-z_]+)\/([1-9]\d{0,14})$/.exec(location.hash || '');
     if (qm && EXT.tails[qm[1]]) return { view: qm[1], a: null, b: null, doc: null, tail: qm[2] };
-    var m = /^#\/([a-z_]+)(?:\/(\d{4}-\d{1,2}b?)(?:~(\d{4}-\d{1,2}b?))?)?(?:\/(driving|expense|card)([1-9]\d{0,14}))?$/.exec(location.hash || '');
+    var m = /^#\/([a-z_]+)(?:\/(\d{4}-\d{1,2}b?)(?:~(\d{4}-\d{1,2}b?))?)?(?:\/(driving|expense|card|quick)([1-9]\d{0,14}))?$/.exec(location.hash || '');
     if (!m) return null;
     var a = m[2] ? parseCyc(m[2]) : null, b = m[3] ? parseCyc(m[3]) : null;
     return { view: OLD_VIEWS[m[1]] || m[1], a: a, b: b,           // 예전 관리 화면 주소는 「현황」으로
@@ -1464,7 +1472,8 @@
     // 첫 문장은 할 일(「올려 주세요」 — 결재 중 기간 문구와 갈리는 곳, 시험 r15ui open_evid) · 「알아서 가려 읽어요」는 그림 둘 아래 줄에(폰 390 에서 한 단어만 셋째 줄로 갔다)
     '통행료': '통행료를 낸 날마다 증빙을 하나씩 올려 주세요. 영수증 사진이든 하이패스 이용내역 PDF든 한 곳에 올리면 돼요.',
     '주유': '주유 영수증은 증빙용이에요. 유류비는 거리 × 단가로 따로 계산해요.',
-    '계기판': '월초·월말 계기판 사진을 올려 주세요. 운행 기록의 계기판 숫자와 비교해요.'
+    // 2026-12-29 — 예전 글 「월초·월말」은 규칙과 달랐다(월초 사진은 보지 않는다). 서버 검증 R12(차마다 한 장) · A05(최종 km 와 같거나 커야) · 남은 일 「계기판 사진이 없어요」와 같은 말
+    '계기판': '마지막 운행 후 계기판 사진을 차마다 한 장 올려 주세요. 운행일지 최종 km와 같거나 커야 해요.'
   };
   var EVSUB_FX = '';
   // 지금 차례도 사람마다(2026-10-21 — 같은 탭에서 다른 사람으로 들어오면 앞사람의 차례(계기판 등)에서 열리고 3단계로 넘어갈 수 있었다. evsubmax 와 같은 열쇠 모양)
@@ -5680,7 +5689,7 @@
   /** 조각 열쇠 — 결재함 카드 열쇠(akey)와 같은 꼴 「d:번호」·「expense:번호」·「card:번호」. */
   function cmtKeyOf(a) { return (kindOf(a) || 'd') + ':' + a.id; }
   function cmtParse(key) {
-    var m = /^(d|expense|card|quote):(\d+)$/.exec(String(key || ''));   // quote — 견적 의견(2026-12-07, 서버 approval_comments kind 'quote')
+    var m = /^(d|expense|card|quote|quick):(\d+)$/.exec(String(key || ''));   // quote — 견적 의견(2026-12-07, 서버 approval_comments kind 'quote') · quick — 퀵(2026-12-29)
     return m ? { kind: m[1] === 'd' ? 'driving' : m[1], id: Number(m[2]) } : null;
   }
   function cmtRowsKey(key) { var p = cmtParse(key); return p && CM ? CM.rowsOf(CMT, p.kind, p.id) : []; }
@@ -7337,7 +7346,7 @@
     }
     h += '<div class="frow" style="border:0;padding-bottom:0"><label class="flab" for="subNote">의견</label><div class="fbody">' +
       // 개인경비 예시는 인원 수를 말하지 않는다(2026-11-02 docs/meal-note/SPEC.md — 13,000원 넘는 식비는 줄마다 비고에 함께한 분 이름)
-      '<textarea class="inp" id="subNote" rows="3" maxlength="300" placeholder="결재자에게 남길 말(선택). 예: ' + (SUB_KIND === 'expense' ? '10.05 식비는 현장 점검 후 점심이에요' : SUB_KIND === 'card' ? '10.05 주유는 출장 차량에 넣었어요' : '09.30 통행료 두 장은 왕복이에요') + '">' +
+      '<textarea class="inp" id="subNote" rows="3" maxlength="300" placeholder="결재자에게 남길 말(선택). 예: ' + (KD && KD.noteEx ? esc(KD.noteEx) : SUB_KIND === 'expense' ? '10.05 식비는 현장 점검 후 점심이에요' : SUB_KIND === 'card' ? '10.05 주유는 출장 차량에 넣었어요' : '09.30 통행료 두 장은 왕복이에요') + '">' +
       esc(SUB_NOTE[nk]) + '</textarea>' +
       '<div class="fhint">' + (SUB_NOTE_PREV[nk] ? '지난번 상신 때 남긴 의견을 불러왔어요. 고치거나 지울 수 있어요. ' : '') +
       '결재선의 모든 결재자가 결재함에서 봐요(300자까지).</div></div></div>';
@@ -7363,7 +7372,8 @@
       : '상신한 뒤에 이 기간의 ' +
       // 종류마다 무엇이 잠기는지(lockNoun, 조사까지) — 없으면 예전 그대로 「경비를」(개인경비 글자 그대로). 법인카드 「카드 내역을」.
       (KD ? esc(KD.lockNoun || '경비를') : '운행·영수증을') + ' 고치려면 <b>먼저 회수해야 해요</b>.') + ' ' +
-      '상신을 누르면 먼저 검증하고, 맞지 않는 곳이 있으면 올리기 전에 알려 드려요.</div>';
+      // 검증이 없는 종류(퀵, 2026-12-29)는 무엇을 확인하는지 모듈 글로(submitSay)
+      (KD && KD.submitSay ? esc(KD.submitSay) : '상신을 누르면 먼저 검증하고, 맞지 않는 곳이 있으면 올리기 전에 알려 드려요.') + '</div>';
 
     $('pBody').innerHTML = h;
     // 법인차 계정이 제출자 없이 연 창 — 상신 단추를 끄고 「제출자를 골라 주세요」(누름 처리도 같은 글로 막는다). 일반 계정은 예전 그대로
@@ -7927,7 +7937,8 @@
    *  상태에 바로 적히는 칸(찾기·거르기·법인카드 칸·통행료 채우기·마감 기간 설정 — 다시 그려도 상태에서 그 값으로 그린다)은 셈하지 않는다. */
   var NAV_DIRTY = [];
   //   의견 적는 칸 · 고치기 칸(.cmt-in · .cmt-ed, 2026-11-26 묶음 D)도 — 적던 글은 CMT_DRAFT · CMT_EDIT 에 바로 적힌다(새 판 지킴은 따로 EXT.hold)
-  var NAV_MIRROR = '.cin,#qBox,#ibQ,[data-finq],[data-tfamt],#orgQ,#orgF,#oMailIn,[data-cysf],#cysNote,#dfFrom,#dfTo,#ibD1,#ibD2,.cmt-in,.cmt-ed,#sfQ';
+  //   퀵의 사용내역 칸(.kin, 2026-12-29)도 — 적던 글은 모듈이 맡아 두고 다시 그려도 그 값이다. 빼면 한 번 적은 뒤로 새 줄이 저절로 뜨지 않는다
+  var NAV_MIRROR = '.cin,.kin,#qBox,#ibQ,[data-finq],[data-tfamt],#orgQ,#orgF,#oMailIn,[data-cysf],#cysNote,#dfFrom,#dfTo,#ibD1,#ibD2,.cmt-in,.cmt-ed,#sfQ';
   document.addEventListener('input', function (e) {
     var t = e.target, inner = $('inner');
     if (!t || !t.matches || !inner || !inner.contains(t) || !t.matches('input,textarea') || /^(file|checkbox|radio|hidden|button|submit)$/.test(t.type || '')) return;
@@ -8284,7 +8295,7 @@
             (rcNext ? '다음 결재자 ' + esc(stepWho(rcNext) || rcNext.approver) + ' 님은 결재하지 않아도 돼요. ' : '') +
             '상신자가 고쳐서 다시 상신하면 결재선을 처음부터 다시 거쳐요.'
           : act === 'approve'
-          ? '승인하면 결재란에 <b>이름과 날짜</b>가 찍혀요. 위 금액과 검증 결과는 <b>상신할 때의 값</b>이에요. ' +
+          ? '승인하면 결재란에 <b>이름과 날짜</b>가 찍혀요. 위 금액' + (kind === 'quick' ? '은' : '과 검증 결과는') + ' <b>상신할 때의 값</b>이에요. ' +       // 퀵은 검증이 없다
             '마지막 결재자가 승인하면 결재 완료 문서를 다운로드할 수 있어요.'
           : act === 'reopen'
             ? '결재가 끝난 건을 <b>정정할 수 있게 다시 열어요</b>. 상신자가 고친 뒤 다시 상신하면 결재선을 처음부터 다시 거쳐요. ' +
@@ -8456,7 +8467,7 @@
       brief: brief, chip: chip, chipTag: chip ? /^<button[^>]*>/.exec(chip)[0] : '', pieces: pieces,
       prb: prb, prbTag: prb ? /^<button[^>]*>/.exec(prb)[0] : '', rest: rest,
       lvl: pieces.length ? pieces[0].lvl : '', lvlText: pieces.length ? pieces[0].html : '',
-      load: /<div class="abrief[^>]*>[\s\S]*?검증 결과를 불러오는 중/.test(brief),
+      load: /<div class="abrief[^>]*>[\s\S]*?(?:검증 결과를|퀵 내역을) 불러오는 중/.test(brief),
       old: om ? om[1].replace(/<[^>]*>/g, '') : ''
     };
   }
@@ -8479,7 +8490,7 @@
     if (!kind && v(s.biz_trips)) return '업무 ' + n0(s.biz_trips) + '건';
     if (!kind && v(s.trips)) return '운행 ' + n0(s.trips) + '건';
     if (kind === 'expense' && v(s.n)) return '영수증 ' + n0(s.n) + '건';
-    if (kind === 'card' && v(s.n)) return '내역 ' + n0(s.n) + '건';
+    if ((kind === 'card' || kind === 'quick') && v(s.n)) return '내역 ' + n0(s.n) + '건';
     var p = String(sumLine || '').split(' · ');
     return p.slice(0, -1).join(' · ');
   }
@@ -8516,7 +8527,7 @@
     SP.other.forEach(function (o) { IB_SW.keep[o.mode] = 1; });
     var lost = ibLost();
     lost.forEach(function (m) { IB_SW.keep[m] = 1; });          // 건수를 모른다 — 「없음」으로 숨기지 않는다(2026-12-23)
-    return ['d', 'x', 'c', 'q'].filter(function (m) { return m !== SP.mode && IB_SW.keep[m] && MODE_NAME[m]; }).map(function (m) {
+    return ['d', 'x', 'c', 'q', 'k'].filter(function (m) { return m !== SP.mode && IB_SW.keep[m] && MODE_NAME[m]; }).map(function (m) {
       var o = SP.other.filter(function (x) { return x.mode === m; })[0] || { mode: m, turn: 0 }, oName = MODE_NAME[m];
       return '<button type="button" class="ibswitch' + (o.turn ? ' hot' : '') + '" data-inboxmode="' + m + '">' +
         ic(MODE_ICO[m], 15) + '<span>' + (lost.indexOf(m) >= 0 ? oName + ' 결재 문서를 불러오지 못했어요' : o.turn
@@ -8550,7 +8561,7 @@
     if (t) { try { t.focus({ preventScroll: true }); } catch (e) { } }
   }
   /** 펼침 한 덩이([상신일] 단추 · 상신일 칸 · 조건 초기화) 안인가. */
-  function ibDpopIn(el) { return !!el && !!el.closest && !!el.closest('#inner .ibtb .ibflt > [data-ibdpop], #inner .ibtb .ibflt > .ibdate, #inner .ibtb .ibflt > .ibrs'); }
+  function ibDpopIn(el) { return !!el && !!el.closest && !!el.closest('#inner .ibtb .ibflt > [data-ibdpop], #inner .ibtb .ibflt > .ibdp'); }
   // 펼침 밖을 누르거나 초점이 밖으로 나가면 닫는다 — 날짜를 골라 다시 그리는 사이(초점이 잠깐 body)는 그대로(그린 뒤 초점은 새 날짜 칸)
   document.addEventListener('pointerdown', function (e) { if (IB_DPOP && !ibDpopIn(e.target)) ibDpop(false); }, true);
   document.addEventListener('focusout', function () {
@@ -8588,12 +8599,22 @@
           (dOn ? '상신일로 거르는 중이에요' : '상신일로 걸러 보기') + '" title="' + (dOn ? '상신일로 거르는 중이에요' : '상신일로 걸러 보기') + '"' + dis + '>' + ic('cal', 15) +
           '<span class="ibdbt">상신일</span></button>' +
         // 날짜를 고르면 다시 그린다 — data-fk 로 그 날짜 칸에 초점을 돌려준다(키보드로 이어서 끝 날짜 · 펼침도 그대로, 2026-12-21)
-        '<label class="field ibdate" id="ibDF"><span class="dim">상신일</span>' +
+        //   .ibdp = 상신일 칸 · 조건 초기화를 함께 펼치는 상자(2026-12-29) — 평소에는 없는 셈(display:contents)이라 두 칸이 예전처럼 거르기 줄에 놓인다
+        //     .bar 도 붙인다 — 「.bar > .field · .btn」 규칙(휴대폰 한 줄 다 쓰기 · 높이)이 상자를 끼워도 두 칸에 그대로 닿게
+        '<span class="ibdp bar"><label class="field ibdate" id="ibDF"><span class="dim">상신일</span>' +
           '<input type="date" id="ibD1" data-fk="ibD1" aria-label="상신일 시작" value="' + esc(INBOX_D1) + '"' + dis + '>' +
           '<span class="dim">~</span><input type="date" id="ibD2" data-fk="ibD2" aria-label="상신일 끝" value="' + esc(INBOX_D2) + '"' + dis + '></label>' +
         '<button type="button" class="btn sm ibrs' + (filtered ? '' : ' off') + '" data-ibreset' + (filtered ? '' : ' tabindex="-1" aria-hidden="true"') + dis + '>' +
-          ic('close', 12) + '조건 초기화</button>' +
+          ic('close', 12) + '조건 초기화</button></span>' +
       '</div></div>';
+  }
+  /** 결재함 표 맨 오른쪽 칸 머리 — 보통 「검증」. 검증이 없는 종류는 모듈이 정한 이름(kd.vfHead — 퀵 「사용내역」, 2026-12-29). */
+  function ibVfHead(kind) { var kd = kind ? kindDef(kind) : null; return kd && kd.vfHead ? esc(kd.vfHead) : '검증'; }
+  /** 그 칸의 글 — 모듈이 { t, sub } 를 주면(kd.vfText) 다른 칸처럼 두 줄(첫 줄은 넘치면 …), 아니면 검증 딱지 그대로. */
+  function ibVfCell(a, kd, E) {
+    var v = kd && typeof kd.vfText === 'function' ? kd.vfText(a) : null;
+    if (!v) return ibChip(E);
+    return '<span class="ib1 ibvt" title="' + esc(v.title || v.t) + '">' + esc(v.t) + '</span> <span class="ib2">' + esc(v.sub || '') + '</span>';
   }
   var IB_COLS = '<colgroup><col class="c-who"><col class="c-per"><col class="c-amt"><col class="c-prog"><col class="c-st"><col class="c-vf"></colgroup>';
   /** 표 하나(내 차례 상자 · 그 밖의 건 상자) — 묶음마다 tbody. head 거짓이면 머리 줄은 화면에서만 숨김(읽어 주기에는 남김). */
@@ -8602,7 +8623,7 @@
     var th = function (cls, t) { return '<th scope="col" class="' + cls + '">' + t + '</th>'; };
     var h = '<div class="ibl ' + (o.cls || '') + (o.box ? ' ' + o.box : '') + '"><table class="ibt">' + IB_COLS +
       '<thead' + (o.head ? '' : ' class="ibsrh"') + '><tr>' + th('ibc-who', '상신자') + th('ibc-per', o.kind === 'card' ? '기간 · 카드' : o.kind === 'quote' ? '견적' : '기간') +
-      th('ibc-amt n', o.kind === 'quote' ? '견적가' : '금액') + th('ibc-prog', '결재 진행') + th('ibc-st', '상태') + th('ibc-vf', '검증') + '</tr></thead>';
+      th('ibc-amt n', o.kind === 'quote' ? '견적가' : '금액') + th('ibc-prog', '결재 진행') + th('ibc-st', '상태') + th('ibc-vf', ibVfHead(o.kind)) + '</tr></thead>';
     (groups || []).forEach(function (g) {
       var turn = g.key === 'turn' || g.key === 'ndturn';
       h += '<tbody' + (turn ? ' class="ibturn"' : '') + ' data-ibg="' + g.key + '"' + (g.busy ? ' aria-busy="true"' : '') + '>' +
@@ -8653,7 +8674,7 @@
         '<span class="ib2 ibwho2">' + esc(ibTurnText(a, me)) + '</span></td>' +
       '<td class="ibc-st"><span class="ib1 st ibst' + (S.cls ? ' ' + S.cls : '') + '"><span>' + esc(S.t) + '</span></span>' +
         '<span class="ib2 ibst2">' + ibPrint(kind || 'driving', a, E) + '</span>' + vm + '</td>' +
-      '<td class="ibc-vf">' + ibChip(E) + '</td></tr>';
+      '<td class="ibc-vf">' + ibVfCell(a, kd, E) + '</td></tr>';
   }
   /** 상태 칸 둘째 줄 — 결재 완료가 아니면 「12.10 상신」. 결재 완료면 출력 짧은 딱지(모듈 딱지 여는 태그 그대로 + 짧은 글) ·
    *  출력 요약을 받는 중이면 빈 글(자리는 그대로 — 「완료」로 그렸다가 바뀌지 않게) · 못 보면(실패 · 딱지 숨김) 「12.11 완료」. */
@@ -8698,7 +8719,7 @@
       (bar ? ibToolbar([], INBOX_F, { sk: true }) : '') +
       '<div class="ibl ibl-sk"><table class="ibt">' + IB_COLS + '<thead><tr><th scope="col" class="ibc-who">상신자</th><th scope="col" class="ibc-per">' +
         (mode === 'c' ? '기간 · 카드' : mode === 'q' ? '견적' : '기간') + '</th><th scope="col" class="ibc-amt n">금액</th><th scope="col" class="ibc-prog">결재 진행</th>' +
-        '<th scope="col" class="ibc-st">상태</th><th scope="col" class="ibc-vf">검증</th></tr></thead>' +
+        '<th scope="col" class="ibc-st">상태</th><th scope="col" class="ibc-vf">' + ibVfHead(kindOfMode(mode)) + '</th></tr></thead>' +
         '<tbody aria-busy="true">' + ibSkel(6) + '</tbody></table></div>' +
       (IB_HOLD ? '<section class="ibdoc" id="ibDoc" data-hold aria-label="고른 문서"></section>' : '') + '</div>';
   }
@@ -8734,7 +8755,7 @@
     var lost = ibLost().indexOf(SP.mode) >= 0;        // 이 갈래 결재 목록을 모른다 — 「없어요」 글 · 빈 표 · 거르기 줄을 보이지 않는다(2026-12-23)
     var h = head(SP.split ? MODE_NAME[SP.mode] + ' 결재함' : '결재함', nTurn ? '내 차례 ' + nTurn + '건' : lost ? '' : '내 차례인 건이 없어요');
     h += ibSwLines(SP) + (lost ? ibLostBand(SP.mode) : '');
-    var kindN = SP.mode === 'c' ? 'card' : SP.mode === 'x' ? 'expense' : SP.mode === 'q' ? 'quote' : '';
+    var kindN = SP.mode === 'c' ? 'card' : SP.mode === 'x' ? 'expense' : SP.mode === 'q' ? 'quote' : SP.mode === 'k' ? 'quick' : '';
     var akey = function (a) { return (kindOf(a) || 'd') + ':' + a.id; };
     var selK = INBOX_SEL && ibFind(INBOX_SEL) ? INBOX_SEL : '';          // 고른 문서(문서 칸) — 그 줄 .on
     // 내 차례 묶음 — 확인 필요 → 이상 없음(turnOrder 차례). 검증 요약을 받는 중이면(조용히 다시 그리는 중이 아니면) 문서 수만큼 뼈대 줄
@@ -8744,7 +8765,8 @@
       if (busy) { g.rows = ibSkel(list.length); return g; }
       var ok = 0, byKey = {};
       l.forEach(function (a) { byKey[akey(a)] = a; if (apprLevel(a) === 'ok') ok++; });
-      if (key === 'turn') g.sub = '확인 필요 ' + n0(l.length - ok) + ' · 이상 없음 ' + n0(ok);
+      // 검증이 없는 종류(퀵 — noVerify, 2026-12-29)의 결재함이면 비운다
+      if (key === 'turn' && !(SP.split && (kindDef(kindN) || {}).noVerify)) g.sub = '확인 필요 ' + n0(l.length - ok) + ' · 이상 없음 ' + n0(ok);
       g.rows = turnOrder(l).map(function (k) { return byKey[k] ? ibRow(byKey[k], { turn: true, lead: INBOX_ORDER[0] === k, on: selK === k }) : ''; }).join('');
       if (!g.rows) g.empty = ibEmpty('결재할 문서가 없어요.', '다른 분 차례이거나 아직 상신 전이에요.');
       return g;
@@ -8812,6 +8834,7 @@
     else if (!kind && v(sn.trips)) { cnt = ['운행', n0(sn.trips) + '건']; cntT = snapTrips(sn); }
     else if (kind === 'expense' && v(sn.n)) cnt = ['영수증', n0(sn.n) + '건'];
     else if (kind === 'card' && v(sn.n)) cnt = ['카드 내역', n0(sn.n) + '건'];
+    else if (kind === 'quick' && v(sn.n)) cnt = ['퀵 내역', n0(sn.n) + '건'];      // 퀵(2026-12-29)
     else if (kind === 'quote' && v(sn.ver)) cnt = ['판', '판 ' + n0(sn.ver)];      // 견적(2026-12-07) — 상신한 판
     var subT = a.submitted_at ? Date.parse(a.submitted_at) : NaN;
     var dd = function (k, val, t) { return '<div><dt>' + esc(k) + '</dt><dd' + (t ? ' title="' + esc(t) + '"' : '') + '>' + esc(val) + '</dd></div>'; };
@@ -8829,7 +8852,7 @@
     if (load) {
       // 받는 동안 — 딱지 · 단추 · 판정 상자 · 의견 · 문서 보기 자리는 높이 고정 뼈대 한 덩이(받으면 한 번에 온다 — 위 조각 · 아래 줄은 안 움직인다)
       //   의견을 쓸 수 있으면 아래에 붙는 적는 칸 자리도 뼈대(.ibcsk — 1280 이상에서만 보인다 · 받으면 그 자리에 적는 칸이 온다)
-      body += '<div class="ibdsk" aria-busy="true"><span class="sr" role="status">검증 결과를 받는 중…</span>' +
+      body += '<div class="ibdsk" aria-busy="true"><span class="sr" role="status">' + (kd && kd.noVerify ? '내역을' : '검증 결과를') + ' 받는 중…</span>' +
         '<span class="sk" style="width:46%"></span><span class="sk" style="width:100%;height:96px"></span><span class="sk" style="width:72%"></span>' +
         (pin ? '<span class="ibcsk" aria-hidden="true"><span class="sk"></span></span>' : '') + '</div>';
     } else {
@@ -8840,7 +8863,8 @@
         (canFix ? '<button class="btn pri sm" data-fixgo="' + esc(kd ? (kd.mode || 'x') + '_month' : 'close') + '" data-fixcyc="' + esc(a.cycle) + '">수정 후 다시 상신 →</button>' : '') +
         (reopen ? '<button class="btn sm" data-appr="reopen" data-id="' + a.id + '"' + kattr + '>정정 열기</button>' : '') +
         (canWithdraw ? '<button class="btn sm" data-appr="withdraw" data-id="' + a.id + '"' + kattr + '>회수</button>' : '');
-      body += '<div class="ibdchips">' + E.chip + E.prb + '</div>' + (acts ? '<div class="ibdacts">' + acts + '</div>' : '') +
+      // 검증이 없는 종류(퀵, noVerify)는 딱지 줄을 두지 않는다(빈 줄만 남는다) — 결재 완료만 늦게 오는 출력 딱지 자리를 둔다
+      body += (kd && kd.noVerify && a.status !== 'approved' && !(E.chip + E.prb) ? '' : '<div class="ibdchips">' + E.chip + E.prb + '</div>') + (acts ? '<div class="ibdacts">' + acts + '</div>' : '') +
         // 상자 제목 — 모듈이 briefHead 를 주면 그 글(견적 「결재 전에 볼 것」, 2026-12-09 견적 추가 묶음 Task 9), 아니면 검증 결과
         (E.brief ? '<h3 class="ibsub">' + esc(kd && kd.briefHead ? kd.briefHead : '검증 결과') + '</h3>' + E.brief : '') + opinionsHtml(a) + apvIfPdf(kind, a, ext, { ops: false });
     }
@@ -9201,7 +9225,7 @@
       '.ibtb .ibchips button .c{display:inline-block;min-width:3ch;text-align:left;font-variant-numeric:tabular-nums}',
       '.ibtb .ibchips button:disabled,.ibtb .ibchips button:disabled:hover{color:var(--ink-400);cursor:default}',
       '.ibtb .bar.ibflt{margin:0;flex:0 1 auto}',
-      '.ibtb .ibflt > label.field{flex:none}',
+      '.ibtb .ibflt > label.field,.ibtb .ibdp > label.field{flex:none}.ibtb .ibdp{display:contents}',
       '.ibtb .ibrs.off{visibility:hidden}',
       // [상신일] 작은 단추(달력 그림 · 높이 40 — 옆 이름 칸과 같게) — 1280~1799 덮기에서 문서 칸이 열린 동안만(아래 덩이) · 펼침이 열렸으면 눌린 모양 · 상신일로 거르는 중이면 빨간 테두리 · 글.
       //   1366 아래는 그림만(폭 34): 1280 에서 이름 칸 뒤부터 문서 칸 앞까지 66px — 연말 「12월분 2차」 기간이면 기간 칸이 넓어져 40px 남짓만 남는다. 1366 이상은 그림 + 「상신일」
@@ -9374,8 +9398,12 @@
       //   상신일 칸이 빠져 거르기 덩이가 짧아지면 1366 이상에서는 칩 줄 끝에 올라붙을 수 있어 — 열린 동안은 늘 둘째 줄 한 줄 다(닫았을 때도 둘째 줄 왼쪽 끝부터라 같은 자리)
       '.ibwrap.has-doc .ibtb .bar.ibflt{flex-basis:100%}',
       '.ibwrap.has-doc .ibtb .ibdbtn{display:inline-flex}',
-      '.ibwrap.has-doc .ibtb .ibflt:not(.dpop) > .ibdate{display:none}.ibwrap.has-doc .ibtb .ibflt:not(.dpop) > .ibrs{visibility:hidden}',
-      '.ibwrap.has-doc .ibtb .ibflt.dpop > .ibdate,.ibwrap.has-doc .ibtb .ibflt.dpop > .ibrs:not(.off){position:relative;z-index:4;box-shadow:var(--pop)}',
+      //   3차(2026-12-29): 펼치면 문서 칸 위에 떠서 결재선을 가렸다 → 거르기 줄 바로 아래(목록 위)에 상자 하나로 내려온다 — 오른쪽 끝은 문서 칸 왼쪽 앞 8px.
+      //   조건 초기화는 걸러 둔 것이 없어도 흐리게 자리에 둔다(날짜를 고르는 순간 상자 폭 · 날짜 칸이 움직이지 않게)
+      '.ibwrap.has-doc .ibtb .ibflt:not(.dpop) > .ibdp > .ibdate{display:none}.ibwrap.has-doc .ibtb .ibflt:not(.dpop) > .ibdp > .ibrs{visibility:hidden}',
+      '.ibwrap.has-doc .ibtb .ibflt.dpop{position:relative}',
+      '.ibwrap.has-doc .ibtb .ibflt.dpop > .ibdp{display:flex;flex-wrap:nowrap;width:max-content;align-items:center;gap:8px;margin:0;position:absolute;z-index:4;top:calc(100% + 6px);right:calc(var(--ibdw,484px) + 8px);padding:8px;background:var(--surface);border:1px solid var(--ink-200);border-radius:var(--r-sm);box-shadow:var(--pop)}',
+      '.ibwrap.has-doc .ibtb .ibflt.dpop > .ibdp > .ibrs.off{visibility:visible;opacity:.45;pointer-events:none}',
       '.ibt tr.ibg th > *,.ibt tr.ibfh td > *{max-width:calc(100% - var(--ibdw,484px))}}',
       /* 열자마자 한눈에(2026-12-21 2차 — 1280 이상 · 덮기 · 옆 칸 같게). 꼭 볼 것 = 이름(머리) · 기간 · 금액 요약 · 결재선 · 검증 딱지 · 의견 적는 곳 · [반려][승인] —
          크롬 창이 낮은 PC(FHD 150% 최대화 창 1280×587)에서도 칸 안을 내리지 않고 모두 보이게.
@@ -9988,7 +10016,7 @@
   /* ── 결재함 갈래 나누기(2026-10-08 · 2026-10-09 세 갈래) ──
      'd' 운행일지 = 운행일지 결재 건(종류 없음) · 확장 종류는 그 모듈이 정한 갈래(개인경비 'x' · 법인카드 'c').
      확장 모듈이 없으면 나누지 않는다. 운전 안 하는 사람은 'd' 갈래가 없다(운행일지 건은 아래 따로 모은다). */
-  var MODE_NAME = { d: '운행일지', x: '개인경비', c: '법인카드', q: '견적' }, MODE_ICO = { d: 'car', x: 'won', c: 'card', q: 'receipt' };   // 견적 q(2026-12-07)
+  var MODE_NAME = { d: '운행일지', x: '개인경비', c: '법인카드', q: '견적', k: '퀵 사용내역' }, MODE_ICO = { d: 'car', x: 'won', c: 'card', q: 'receipt', k: 'truck' };   // 견적 q(2026-12-07) · 퀵 k(2026-12-29)
   function modeOfAppr(a) { var kd = kindDef(kindOf(a)); return kd ? (kd.mode || 'x') : 'd'; }
   function inboxMode() { var m = navModeOf(VIEW); return noDriving() && m === 'd' ? 'x' : m; }
   function inMode(a, mode) { return modeOfAppr(a) === mode; }
@@ -10216,6 +10244,13 @@
           men: Array.isArray(c.mentions) && c.mentions.length ? c.mentions : undefined, ck: cmtRowKey(c) });
       });
     }
+    // 모듈이 스스로 내는 알림(퀵 「작성 요청」, 2026-12-29) — kinds[종류].bell() → [{ k 열쇠, ms 때, doc 윗줄, txt 글, go 갈 주소 '#/…' }]. 할 일이 남은 동안만 낸다(기한 없음)
+    Object.keys(EXT.kinds).forEach(function (kn) {
+      var kb = EXT.kinds[kn];
+      (kb && typeof kb.bell === 'function' ? kb.bell() || [] : []).forEach(function (e) {
+        if (e && e.k && isFinite(e.ms)) out.push({ k: e.k, ms: e.ms, sys: kb.mode || 'x', tag: kb.tag, doc: e.doc, txt: e.txt, why: '', turn: true, go: e.go });
+      });
+    });
     // 공지 한 줄(2026-10-15 2차) — 운행일지를 쓰는 사람에게만
     if (usesDriving(me)) NOTICES.forEach(function (n) {
       if (n.ms >= lo) out.push({ k: n.k, ms: n.ms, sys: 'd', tag: '공지', doc: n.doc, txt: n.title, why: '', turn: false, notice: n });
@@ -10349,6 +10384,12 @@
         '<span style="flex:1"></span><button class="btn pri" data-close>확인</button>');
       return;
     }
+    if (e.go) {
+      // 결재 문서가 아닌 할 일(퀵 작성 요청) — 그 화면으로
+      paintBell();
+      if (location.hash === e.go) render(); else location.hash = e.go;
+      return;
+    }
     if (!noDriving() || e.sys !== 'd') NAV_MODE = e.sys;          // 운전 안 하는 사람도 개인경비·법인카드 갈래는 오간다
     INBOX_F = 'all';
     INBOX_ALLCYC = true;   // 알림 문서가 다른 달 것이어도 결재함에 보이게(2026-10-14 기간 거르기)
@@ -10396,7 +10437,7 @@
     };
     setTimeout(align, 40);
   }
-  /** 알림 주소의 문서 꼬리(알림 3판 2026-12-02 더한 범위 ① — readHash 의 doc { kind: driving|expense|card, id })로 그 문서를 연다.
+  /** 알림 주소의 문서 꼬리(알림 3판 2026-12-02 더한 범위 ① — readHash 의 doc { kind: driving|expense|card|quick, id })로 그 문서를 연다.
    *  결재함이면 그 문서의 갈래 결재함에서 그 카드로 가고(알림 종 noteOpen 과 같은 길 — 갈래 · 전체 기간 · NOTE.focus) 「문서 보기」를 펼친다.
    *  결재함에 그 카드가 없으면(없는 번호 · 볼 수 없는 문서 · 그 갈래 모듈이 없음) 한 줄 안내와 결재함만.
    *  결재함이 아닌 화면(#/close/2026-10/driving7 — 반려된 내 운행일지)은 그 기간 그 화면이 곧 그 문서 자리라 화면 · 기간만(applyHash).
@@ -10486,7 +10527,7 @@
    *  끝(「입니다」·「이에요」·「…」)은 보지 않는다 — 세 모듈(drv-verify·drv-expense·drv-card)이 말투를 바꿔도 같이 잡히게(2026-10-24 해요체). */
   function apprLoading(a) {
     var kd = kindDef(kindOf(a)), ext = kd ? (kd.extra ? kd.extra(a) : '') : (EXT.apprExtra ? EXT.apprExtra(a) : '');
-    return /<div class="abrief[^>]*>[\s\S]*?검증 결과를 불러오는 중/.test(String(ext || ''));
+    return /<div class="abrief[^>]*>[\s\S]*?(?:검증 결과를|퀵 내역을) 불러오는 중/.test(String(ext || ''));
   }
   /** 내 차례 묶음의 보이는 차례(종류:id) — 확인 필요 → 이상 없음(turnGroups 와 같은 차례). 판정을 받는 중이면 [](묶지 않고 뼈대만, V3 B7). */
   function turnOrder(list) {
@@ -10600,7 +10641,7 @@
     // 폰 「⋯」(2026-10-24 사용자 「결재함 한 건 높이 줄이기」) — 엑셀 받기·승인 취소·정정 열기·회수는 폰(≤600)에서 「⋯」 메뉴 하나로.
     //   PC·태블릿은 지금처럼 줄에 펼친다(.amx 단추). 메뉴 항목은 같은 data-* 를 가진 단추라 같은 처리기가 받는다(kmenu).
     var moreIt = [], recall = canRecall(a), reopen = canReopen(a);
-    var xm = /<button class="btn sm" (data-(?:fz|xfz|cfz)xlsx="[^"]*")>/.exec(tail);
+    var xm = /<button class="btn sm" (data-(?:fz|xfz|cfz|kfz)xlsx="[^"]*")>/.exec(tail);
     if (xm) { moreIt.push([xm[1], '엑셀 다운로드']); tail = tail.replace(xm[0], xm[0].replace('class="btn sm"', 'class="btn sm amx"')); }
     // 승인 취소 항목도 줄 단추와 같은 풀이(title · 화면 읽기 안내 — 안내 글 span 은 줄 단추 쪽에 하나)
     if (recall) moreIt.push(['data-appr="recall_reject" data-id="' + a.id + '"' + kattr + ' title="' + recallTip + '" aria-describedby="arc-' +
@@ -10684,7 +10725,7 @@
        · 실패해도 카드는 그대로 — 짧은 안내만. 서버에서 더 받는 것은 단추가 받는 그 고정본뿐이다(RLS 그대로). */
   var APV = { cache: {}, q: [], busy: 0, io: null, MAX: 1, big: [] };
   var APV_FAIL = '미리보기를 만들지 못했어요. ‘PDF\u00a0다운로드’로 열어 보세요.';
-  var APV_PDFATTR = { '': 'data-fzpdf', expense: 'data-xfzpdf', card: 'data-cfzpdf' };
+  var APV_PDFATTR = { '': 'data-fzpdf', expense: 'data-xfzpdf', card: 'data-cfzpdf', quick: 'data-kfzpdf' };
   function apvProv(kind) { return kind ? (EXT.kinds[kind] || {}).previewBytes : EXT.previewBytes; }
   // 그림 열쇠 — 결재란이 바뀌면 열쇠도 바뀐다(2026-10-21 매뉴얼 로봇: 중간 승인은 상태·상신·완료 시각이 그대로라
   //   승인한 뒤 「그 밖의 건」 카드에 승인 전 그림이 남았다). 지금 차례(cur_seq)와 칸마다 결과·시각을 넣는다.
@@ -12212,16 +12253,21 @@
     if (!RMD.ask[kind]) remindLoad(kind);
     return null;
   }
-  function remindLoad(kind) {
-    var day = RMD.day || ymd(Date.now());
-    RMD.ask[kind] = true;
+  /** 그날(한국 날짜) 보낸 기록을 서버에서 읽는다 → { 아이디: { at, result, cycle } }. 못 읽으면 던진다(부르는 쪽이 정한다). */
+  function remindFetch(kind, day) {
     // cycle 도 받는다 — 다른 기간 안내를 보낸 날이면 그 기간 이름으로 보인다(2026-10-20 V3 U8 — 10월분 보낸 날 9월분 현황도 「오늘 보냄」이었다)
     return fetchAll('/rest/v1/approval_remind_log?select=target,created_at,result,cycle&kind=eq.' + encodeURIComponent(kind) + '&day=eq.' + day + '&order=created_at.asc')
       .then(function (rows) {
         var m = {};
         (rows || []).forEach(function (x) { m[x.target] = { at: Date.parse(x.created_at || '') || 0, result: String(x.result || ''), cycle: String(x.cycle || '') }; });
-        RMD.by[kind] = m;
-      }, function () { RMD.by[kind] = {}; })        // 표가 아직 없는 서버(마이그레이션 전) 등 — 「오늘 보냄」 표시만 빠진다
+        return m;
+      });
+  }
+  function remindLoad(kind) {
+    var day = RMD.day || ymd(Date.now());
+    RMD.ask[kind] = true;
+    return remindFetch(kind, day)
+      .then(function (m) { RMD.by[kind] = m; }, function () { RMD.by[kind] = {}; })        // 표가 아직 없는 서버(마이그레이션 전) 등 — 「오늘 보냄」 표시만 빠진다
       .then(function () { delete RMD.ask[kind]; if (FOLLOW_VIEWS.indexOf(VIEW) >= 0 && LOADED) render(); });
   }
   function followCard(kind, cyc, people, opt) {
@@ -12324,15 +12370,20 @@
     var job = RMD.job = { kind: kind, cyc: L.cyc, users: [] };
     openPanel('팀즈 알림 보내기', sub, '<div class="pdfwait"><div class="spin"></div><div role="status">받는 사람과 보낼 글을 확인하는 중…</div></div>',
       '<span style="flex:1"></span><button class="btn" data-close>취소</button>');
-    remindCall({ action: 'remind', kind: kind, cycle: L.cyc, users: users, dry: true }).then(function (res) {
+    // 서버(dry)는 회사 메일이 없는 분이면 오늘 이미 앱 알림이 갔어도 nomail 이라 답한다(메일을 먼저 본다) — 오늘 기록을 함께 새로 읽어 견준다(못 읽으면 견주지 않는다)
+    Promise.all([remindCall({ action: 'remind', kind: kind, cycle: L.cyc, users: users, dry: true }), remindFetch(kind, ymd(Date.now())).catch(function () { return {}; })]).then(function (rr) {
+      var res = rr[0], seen = rr[1];
       if (RMD.job !== job || !$('panel').classList.contains('open')) return;
       if (!res.ok) { RMD.job = null; closePanel(); toast((res.j && res.j.error) || '받는 사람을 확인하지 못했어요. 잠시 후 다시 해 주세요.', true); return; }
-      var list = res.j.results || [], ready = list.filter(function (x) { return x.r === 'ready'; }), skip = list.filter(function (x) { return x.r !== 'ready'; });
+      // 회사 메일이 없는 분(nomail)도 받는 사람이다 — 팀즈 · 메일은 못 받아도 서버가 앱 알림을 보낸다(push_only). 예전엔 창에 「앱 알림만」이라 적고도 뺀 채 보내
+      //   앱 알림도 못 받았다(2026-12-29 매뉴얼을 따라 해 보던 로봇).
+      var list = (res.j.results || []).map(function (x) { return x.r === 'nomail' && remindSent(seen[x.u]) ? { u: x.u, r: 'today', st: x.st } : x; }),
+        ready = list.filter(function (x) { return x.r === 'ready'; }), appOnly = list.filter(function (x) { return x.r === 'nomail'; }),
+        to = ready.concat(appOnly), skip = list.filter(function (x) { return x.r !== 'ready' && x.r !== 'nomail'; });
       var flow = res.j.flow !== false;
-      job.users = ready.map(function (x) { return x.u; });
+      job.users = to.map(function (x) { return x.u; });
       var stName = { none: '상신 전', withdrawn: '상신 전(회수됨)', rejected: '반려' };
-      // nomail — 회사 메일이 없어도 앱 알림은 간다(알림 3판 2026-12-02 · 서버 notifyRoute) — 까닭 이름에 그것을 적는다
-      var why = { today: '오늘 이미 보냄', nomail: '회사 메일 없음(앱 알림만)', left: '조직도에 없음', submitted: '이미 상신', nodata: '이 기간 자료 없음', error: '확인하지 못함', limit: '시간당 상한', scope: '내 관리 범위 밖', optout: '결재 차례 알림만 받음' };
+      var why = { today: '오늘 이미 보냄', left: '조직도에 없음', submitted: '이미 상신', nodata: '이 기간 자료 없음', error: '확인하지 못함', limit: '시간당 상한', scope: '내 관리 범위 밖', optout: '결재 차례 알림만 받음' };
       var whoOf = function (u) { var o = orgPath(u); return [orgName(o), o.unit].filter(Boolean).join(' · '); };
       var groups = {};
       skip.forEach(function (x) { (groups[x.r] = groups[x.r] || []).push(nameOf(x.u)); });
@@ -12340,11 +12391,13 @@
       var body = '<div class="anote" style="margin-top:0">팀즈와 앱 알림을 <b>한 사람씩</b> 보내고(팀즈로 못 받는 분은 회사 메일로), 한 사람에게는 <b>하루 한 번</b>만 가요. ' +
         (hourly ? '한 시간에 ' + n0(hourly) + '건까지 보낼 수 있어요.' : '한 시간에 보낼 수 있는 수가 정해져 있어요.') + '</div>' +
         (flow ? '' : '<div class="awarn">' + ic('alert', 15) + '<span>팀즈 알림이 설정되지 않아 지금은 보낼 수 없어요. 관리자에게 문의해 주세요.</span></div>') +
-        '<div class="d2rmh">받는 사람 <b>' + n0(ready.length) + '명</b></div>' +
-        (ready.length ? '<ul class="d2rmlist">' + ready.map(function (x) {
+        '<div class="d2rmh">받는 사람 <b>' + n0(to.length) + '명</b></div>' +
+        (to.length ? '<ul class="d2rmlist">' + to.map(function (x) {
+          var ao = x.r === 'nomail';
           return '<li><div class="d2rmrow"><span class="d2rmn"><b>' + esc(nameOf(x.u)) + '</b><small>' + esc(whoOf(x.u)) + '</small></span>' +
-            '<span class="d2chip ' + (x.st === 'rejected' ? 'bad' : 'neu') + '">' + esc(stName[x.st] || '') + '</span></div>' +
-            '<details><summary>보낼 글 보기</summary><pre class="d2rmtext">' + esc(x.text || '') + '</pre></details></li>';
+            '<span class="d2rmc">' + (ao ? '<span class="d2chip neu">앱 알림만</span>' : '') + '<span class="d2chip ' + (x.st === 'rejected' ? 'bad' : 'neu') + '">' + esc(stName[x.st] || '') + '</span></span></div>' +
+            (ao ? '<div class="d2rmapp">회사 메일이 없어요. 앱을 쓰면 앱 알림만 가요.</div>'
+              : '<details><summary>보낼 글 보기</summary><pre class="d2rmtext">' + esc(x.text || '') + '</pre></details>') + '</li>';
         }).join('') + '</ul>' : '<div class="d2empty">보낼 사람이 없어요.</div>') +
         (skip.length ? '<div class="d2rmskip"><b>보내지 않는 사람 ' + n0(skip.length) + '명</b>: ' + Object.keys(groups).map(function (k) {
           return esc((why[k] || k) + ' ' + groups[k].length + '명(' + groups[k].join(', ') + ')');
@@ -12353,10 +12406,21 @@
         (ready.length ? '<div class="d2rmh">보낼 글 <span class="dim">' + esc(nameOf(ready[0].u)) + ' 님에게 갈 글이에요. 사람마다 이유와 건수만 달라요. 팀즈 카드와 메일에는 이 내용이 칸으로 들어가요.</span></div>' +
           '<pre class="d2rmtext" id="d2rmFirst">' + esc(ready[0].text || '') + '</pre>' : '');
       openPanel('팀즈 알림 보내기', sub, body, '<span style="flex:1"></span><button class="btn" data-close>취소</button>' +
-        '<button class="btn pri" id="btnRemindGo"' + (ready.length && flow ? '' : ' disabled') + '>' + sendIco(15) + (ready.length ? n0(ready.length) + '명에게 보내기' : '보낼 사람 없음') + '</button>');
+        '<button class="btn pri" id="btnRemindGo"' + (to.length && flow ? '' : ' disabled') + '>' + sendIco(15) + (to.length ? n0(to.length) + '명에게 보내기' : '보낼 사람 없음') + '</button>');
     }).catch(function () {
       if (RMD.job === job) { RMD.job = null; closePanel(); toast('서버에 연결하지 못했어요. 잠시 후 다시 해 주세요.', true); }
     });
+  }
+  /** 보낸 뒤 알림 글 — 서버 글(message) 그대로 · 회사 메일이 없는 분은 앱 알림만 간다는 말로 바꾼다(서버 글은 「회사 메일이 없어요」까지만).
+   *  「보냈어요」라고 하지 않는다 — 서버는 앱을 안 쓰는 분 · 그 사이 다른 관리자가 먼저 보낸 분도 같은 nomail 로 돌려준다.
+   *  앱 알림만 간 사람뿐이면 앞의 「보내지 않았어요」도 뗀다. ok = 한 사람에게라도 보냈나(팀즈 · 메일 · 앱). */
+  function remindSaid(j) {
+    var n = (j.results || []).filter(function (x) { return x.r === 'nomail'; }).length, sent = Number(j.sent) || 0, t = String(j.message || '보냈어요');
+    if (n) {
+      t = t.replace(n + '명은 회사 메일이 없어요', n + '명은 회사 메일이 없어 앱 알림만 가요');
+      if (!sent) t = t.replace(/^보내지 않았어요\. /, '');
+    }
+    return { t: endDot(t), ok: sent > 0 || n > 0 };
   }
   function sendRemind() {
     var job = RMD.job, b = $('btnRemindGo');
@@ -12367,7 +12431,7 @@
       RMD.job = null;
       closePanel();
       if (!res.ok) { toast((res.j && res.j.error) || '보내지 못했어요. 잠시 후 다시 해 주세요.', true); }
-      else toast(endDot(res.j.message || '보냈어요'), !(res.j.sent > 0));
+      else { var sd = remindSaid(res.j); toast(sd.t, !sd.ok); }
       delete RMD.by[job.kind];
       remindLoad(job.kind);
     }).catch(function () {
@@ -13352,7 +13416,7 @@
     if (!t) return;
     openPanel(dayDow(ymd(t.start_time)) + ' ' + hm(t.start_time), dong(t.start_address) + ' → ' + dong(t.end_address),
       '<div class="tpbigmap" id="kmBig" data-km-big="' + esc(k) + '"><span>' + esc(KMAP_MSG.load) + '</span></div>',
-      '<button type="button" class="btn" data-close>닫기</button>', true);
+      '<span style="flex:1"></span><button type="button" class="btn" data-close>닫기</button>', true);
     var box = $('kmBig');
     if (!box) return;
     var ph = document.querySelector('#pSheet .ph'), pf = $('pFoot'), pb = $('pBody'), ps = pb ? getComputedStyle(pb) : null;
@@ -15536,7 +15600,7 @@
   // 화면을 옮기면(주소가 바뀌면) 도는 받기는 멈춘다 — 갔다가 바로 돌아와도(세대 번호가 달라진다)
   window.addEventListener('hashchange', function () { FB_GEN++; });
   /** 줄 하나. r = 모듈 줄 자료 — { id, doc(결재 줄 · 없으면 상신 전 사람), sel(결재 완료 · 고를 수 있음), x(이름·자리), st: ok|going|rej|wd|pre,
-   *  name, sub(HTML), amt, cnt, stTxt · stCls · st2(상태 둘째 줄 — 결재 완료 아니면), prog2(상신 전 둘째 줄), acts(HTML), menu([속성, 글, 위험, 칸]), menuLabel, box(옛 고르기 속성 이름) } */
+   *  name, sub(HTML), amt, cnt(금액 아래 짧은 글 — 칸이 좁다) · cntTip(그 전체 글 title), stTxt · stCls · st2(상태 둘째 줄 — 결재 완료 아니면), prog2(상신 전 둘째 줄), acts(HTML), menu([속성, 글, 위험, 칸]), menuLabel, box(옛 고르기 속성 이름) } */
   function fbRow(kind, r) {
     var a = r.doc, D = a ? finDoc(a, kind) : null, ok = r.st === 'ok', p = xPath(r.x), pr = ok && a ? fbPr(kind, a) : null;
     var st0 = a && a.submitted_at ? Date.parse(a.submitted_at) : NaN, sub = isFinite(st0) ? ymd(st0) + ' ' + hm(st0) : '';   // 상태 둘째 줄 「MM.DD HH:MM 상신」의 전체 시각(title)
@@ -15557,7 +15621,7 @@
       '<div class="tpg"' + (D && D.line ? ' title="' + esc(D.line) + '"' : '') + '>' +
         (D ? '<span class="l1 fsq" aria-hidden="true">' + D.sq + '</span><span class="sr">' + esc(D.sr) + '</span><span class="l2">' + esc(D.turn) + '</span>'
           : '<span class="l1"><span class="st ' + esc(r.stCls || '') + '">' + esc(r.stTxt || '') + '</span></span><span class="l2">' + esc(r.prog2 || '') + '</span>') + '</div>' +
-      '<div class="tamt"><span class="l1">' + (r.amt == null ? '—' : esc(n0(r.amt))) + '</span><span class="l2">' + esc(r.cnt != null ? r.cnt : D ? D.cnt : '') + '</span></div>' +
+      '<div class="tamt"><span class="l1">' + (r.amt == null ? '—' : esc(n0(r.amt))) + '</span><span class="l2"' + (r.cntTip ? ' title="' + esc(r.cntTip) + '"' : '') + '>' + esc(r.cnt != null ? r.cnt : D ? D.cnt : '') + '</span></div>' +
       '<div class="tst">' + (pr ? '<span class="l1">' + pr.l1 + '</span><span class="l2"' + (pr.tip ? ' title="' + esc(pr.tip) + '"' : '') + '>' + esc(pr.l2) + '</span>'
         : '<span class="l1"><span class="st ' + esc(r.stCls || '') + '">' + esc(r.stTxt || '') + '</span></span><span class="l2"' + (r.st2 && sub ? ' title="상신 ' + esc(sub) + '"' : '') + '>' + esc(r.st2 || '') + '</span>') + '</div>' +
       '<div class="tact">' + (r.acts || '') + '</div>' +
@@ -19068,12 +19132,26 @@ window.EduGuard = {
     var wasOpen = false;
     new MutationObserver(function () {
       var open = panel.classList.contains('open');
+      if (open && !wasOpen) PANEL_AT = Date.now();
       if (open && !wasOpen && !sheet.contains(document.activeElement)) {
         try { sheet.focus({ preventScroll: true }); } catch (e) { }
       }
       wasOpen = open;
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   })();
+  /* ── 두 번 누름이 막 열린 창에 닿지 않게(2026-12-29 퀵) ──
+     여는 단추를 두 번 누르면 둘째 누름이 그 자리에 열린 창의 [상신] · [돌려보내기] · [승인]에 닿아, 창을 못 본 채 일이 끝났다.
+     앞에 누른 자리 가까이를 다시 누른 것만 버린다 — 손이 빠른 분이 창의 다른 단추를 곧바로 누른 것은 그대로 듣는다.
+     글자(label)를 누르면 같은 누름이 그 칸으로 한 번 더 전해진다 — 거의 같은 때(30ms 안)의 것은 두 번 누른 것이 아니다.
+     퀵 갈래에서만(다른 갈래는 예전 그대로) · 마우스 · 손가락 누름만(글쇠로 누른 것은 detail 이 0). 창이 열린 채 내용만 바뀐 것은 셈하지 않는다. */
+  var PANEL_AT = 0, PRESS = { x: -999, y: -999, t: 0 };
+  document.addEventListener('click', function (e) {
+    if (!e.detail) return;
+    var now = Date.now(), again = now - PRESS.t > 30 && Math.abs(e.clientX - PRESS.x) < 48 && Math.abs(e.clientY - PRESS.y) < 48;
+    PRESS = { x: e.clientX, y: e.clientY, t: now };
+    if (!again || NAV_MODE !== 'k' || now - PANEL_AT >= 600 || !$('panel').contains(e.target)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
   /** 창 안에서 Tab 으로 갈 수 있는 것들(보이는 것만). */
   function panelFocusables() {
     var sh = $('pSheet');
@@ -19099,7 +19177,8 @@ window.EduGuard = {
   /** 관리자만 열 수 있는 화면. */
   /** 예전 관리 화면 주소 → 새 화면(북마크·알림 링크가 깨지지 않게, 2026-10-15 2차). readHash·go 가 쓴다. */
   //   2026-12-07 사람·설정 A — 직원 현황(people) · 권한 관리(perm)는 사람 탭(org)으로(서버 메일 · 팀즈 알림이 #/perm 을 연다)
-  var OLD_VIEWS = { a_close: 'a_status', a_verify: 'a_status', a_settle: 'a_status', people: 'org', perm: 'org' };
+  //   2026-12-29 퀵 — 알림 단추 주소 #/quick/<달> 은 받은 사람 화면(k_month)
+  var OLD_VIEWS = { a_close: 'a_status', a_verify: 'a_status', a_settle: 'a_status', people: 'org', perm: 'org', quick: 'k_month' };
   /** 권한 관리자(can_manage_admin)만 여는 화면 — 사람 · 가입 신청 · 마감 기간.
    *  옛 권한 관리 주소 perm 은 화면을 지웠고 부르는 곳마다 OLD_VIEWS 로 사람 탭(org)으로 먼저 바꾼다 — 목록에 두지 않는다(2026-12-07 Task 3 · 2026-12-09 F8). */
   var MGR_VIEWS = ['org', 'signup', 'cycset'];
@@ -19308,15 +19387,15 @@ window.EduGuard = {
     return ME.uses_driving === false || !!(u && u.uses_driving === false);
   }
   // 운전 안 하는 사람이 들어갈 수 있는 화면 — 결재함 · 내 계정 · 개인경비(2026-10-07)
-  var NODRV_VIEWS = ['inbox', 'account', 'x_month', 'x_verify', 'c_month', 'c_verify',   // 법인카드도 모든 직원(2026-10-09)
+  var NODRV_VIEWS = ['inbox', 'account', 'x_month', 'x_verify', 'c_month', 'c_verify', 'k_month',   // 법인카드도 모든 직원(2026-10-09) · 퀵 내역도(2026-12-29 — 부탁받은 분만 줄이 있다)
     'q_list', 'q_doc', 'q_new', 'q_price', 'q_fin', 'q_customer', 'q_board'];   // 견적도 모든 직원(2026-12-07 — 단가표 · 결재 끝난 견적도 · 2026-12-09 견적 게시판도)
   /** 운전 안 하는 사람의 첫 화면 — 결재할 것이 있으면 결재함, 아니면 개인경비. */
   function ndLanding() {
     if (inbox().length) return 'inbox';
     return VIEWS.x_month ? 'x_month' : 'inbox';
   }
-  // 메뉴 갈래(2026-10-08): 'd' 운행일지 · 'x' 개인경비 · 'c' 법인카드(2026-10-09). 함께 쓰는 화면에서는 앞 갈래를 그대로 둔다.
-  var NAV_MODE = (function () { try { var v = sessionStorage.getItem('drv_navmode'); return v === 'x' || v === 'c' || v === 'q' ? v : 'd'; } catch (e) { return 'd'; } })();
+  // 메뉴 갈래(2026-10-08): 'd' 운행일지 · 'x' 개인경비 · 'c' 법인카드(2026-10-09) · 'k' 퀵(2026-12-29). 함께 쓰는 화면에서는 앞 갈래를 그대로 둔다.
+  var NAV_MODE = (function () { try { var v = sessionStorage.getItem('drv_navmode'); return v === 'x' || v === 'c' || v === 'q' || v === 'k' ? v : 'd'; } catch (e) { return 'd'; } })();
   var SHARED_VIEWS = ['inbox', 'account', 'org', 'signup', 'cycset',   // 직원 현황은 갈래마다 따로(xa_people · ca_people, 2026-10-08)
     'q_list', 'q_doc', 'q_new', 'q_price', 'q_fin', 'q_customer', 'q_board'];   // 견적(2026-12-07) — 기간이 없어 기간 규칙을 당기지 않는다(갈래는 navModeOf 가 'q' 로)
   //   옛 권한 관리 perm 은 지운 화면 — 읽는 곳은 모두 VIEW 나 OLD_VIEWS 로 바꾼 뒤의 이름과 견준다(2026-12-09 F8 마무리. NOCYC_VIEWS · 메뉴 data-alt 도)
@@ -19326,7 +19405,9 @@ window.EduGuard = {
     x: { name: '개인경비 지출결의', ico: '#i-won', home: 'x_month', homeLabel: '개인경비 지출결의 첫 화면으로', cyc: '경비 기간' },
     c: { name: '법인카드 지출결의', ico: '#i-card', home: 'c_month', homeLabel: '법인카드 지출결의 첫 화면으로', cyc: '카드 기간' },
     // 견적(2026-12-07 drv-quote.js) — 기간이 없다(기간 단추는 숨김 — NOCYC_VIEWS)
-    q: { name: '견적', ico: '#i-receipt', home: 'q_list', homeLabel: '견적 목록으로', cyc: '기간' }
+    q: { name: '견적', ico: '#i-receipt', home: 'q_list', homeLabel: '견적 목록으로', cyc: '기간' },
+    // 퀵 사용내역(2026-12-29 drv-quick.js) — 21일~20일. 명세서가 온 뒤 다루므로 처음 보일 달은 모듈이 정한다(period.now)
+    k: { name: '퀵 사용내역', ico: '#i-truck', home: 'k_month', homeLabel: '퀵 사용내역 첫 화면으로', cyc: '퀵 기간' }
   };
   /** 그 갈래의 모듈이 실려 있는가 — 첫 화면이 있어야 한다(drv-card.js 가 없으면 'c' 는 없다. 운행일지 'd' 는 늘 있다). */
   function modeOk(m) { return m === 'd' || !!(MODE_SYS[m] && VIEWS[MODE_SYS[m].home]); }
@@ -19334,6 +19415,7 @@ window.EduGuard = {
     if (/^xa?_/.test(v)) return 'x';
     if (/^ca?_/.test(v)) return 'c';                 // 법인카드(2026-10-09) — c_month·ca_close …('cars' 는 밑줄이 없어 걸리지 않는다)
     if (/^q_/.test(v)) return 'q';                   // 견적(2026-12-07) — q_list · q_doc · q_new(함께 쓰는 화면 목록에도 있지만 갈래는 견적)
+    if (/^ka?_/.test(v)) return 'k';                 // 퀵(2026-12-29) — k_month · ka_items · ka_final
     // 함께 쓰는 화면은 앞 갈래 그대로 — 단 그 갈래 모듈이 없으면(세션에 남은 'c' 인데 drv-card.js 가 안 실림) 운행일지로.
     if (SHARED_VIEWS.indexOf(v) >= 0) return modeOk(NAV_MODE) ? NAV_MODE : 'd';
     return 'd';
@@ -19342,10 +19424,11 @@ window.EduGuard = {
     var m0 = navModeOf(VIEW);
     NAV_MODE = noDriving() && m0 === 'd' ? 'x' : m0;   // 운전 안 하는 사람은 운행일지 갈래가 없다
     try { sessionStorage.setItem('drv_navmode', NAV_MODE); } catch (e) { }
-    ['d', 'x', 'c', 'q'].forEach(function (m) { document.body.classList.toggle('mode-' + m, NAV_MODE === m); });
+    ['d', 'x', 'c', 'q', 'k'].forEach(function (m) { document.body.classList.toggle('mode-' + m, NAV_MODE === m); });
     // 법인카드 모듈(drv-card.js)이 없으면 그 메뉴는 숨긴다(누를 곳이 없는 메뉴를 남기지 않게).
     document.body.classList.toggle('no-c', !modeOk('c'));
     document.body.classList.toggle('no-q', !modeOk('q'));     // 견적 모듈(drv-quote.js)이 없으면 그 메뉴도(2026-12-07)
+    document.body.classList.toggle('no-k', !modeOk('k'));     // 퀵 모듈(drv-quick.js)이 없으면 그 메뉴도(2026-12-29)
     var M = MODE_SYS[NAV_MODE] || MODE_SYS.d;
     var nm = $('navSysName'), ni = $('navSysIco');
     if (nm) nm.textContent = M.name;
@@ -20188,7 +20271,7 @@ window.EduGuard = {
           ? '아직 기간이 끝나지 않았어요. 이 기간은 ' + esc(endD) + '까지예요. 상신하면 회수하기 전에는 이 기간의 ' + (subKD.earlyNoun || '영수증을 더 올리거나') + ' 고칠 수 없어요.'
           : '아직 기간이 끝나지 않았어요. 이 기간은 ' + esc(endD) + '까지예요. 지금 상신하면 이후 운행과 영수증은 결재 문서에 들어가지 않아요.';
       }
-      sb.disabled = true; sb.textContent = '검증하는 중…';
+      sb.disabled = true; sb.textContent = subKD && subKD.checkWord ? subKD.checkWord : '검증하는 중…';
       var cyc0 = CYCKEY();
       // 누른 순간의 상신 대상 — 넣다 만 결재선·의견 열쇠(draftKey, 대상 표시 포함)와 상신 본문에 더할 칸(모듈 submitExtra — 법인카드 {card_no, approval_id}).
       //   검증(beforeSubmit)이 도는 사이 화면이 바뀌어도 검증한 그 대상으로 올린다. 갈고리가 없으면 예전 그대로(열쇠 = 종류:기간 · 더하는 칸 없음).
@@ -20545,7 +20628,8 @@ window.EduGuard = {
     if (e.target.id === 'sfQ' && !e.isComposing && e.keyCode !== 229 && (e.key === 'Escape' ? !!e.target.value : e.key === 'Enter')) { e.preventDefault(); if (e.key === 'Enter') e.target.blur(); else sfClear(false); return; }
     if (e.key === 'Escape') {
       // 결재함 상신일 펼침 — 그 안(단추 · 날짜 칸 · 조건 초기화)에서 Esc 면 펼침만 닫고 초점은 [상신일] 단추로(문서 칸은 그대로)
-      if (IB_DPOP && !e.isComposing && e.target.closest && e.target.closest('#inner .ibtb .ibflt')) { e.preventDefault(); ibDpop(false, true); return; }
+      //   펼침의 빈 여백을 누른 뒤에는 초점이 아무 데도 없다(body) — 그때도 펼침부터 닫는다(문서 칸까지 닫히지 않게)
+      if (IB_DPOP && !e.isComposing && (e.target === document.body || (e.target.closest && e.target.closest('#inner .ibtb .ibflt')))) { e.preventDefault(); ibDpop(false, true); return; }
       // 결재 완료 출력 이름 찾기 — Esc 로 비운다(비어 있으면 아래 원래 동작, 2026-10-23)
       if (e.target.matches && e.target.matches('input[data-finq]') && e.target.value) { e.preventDefault(); finClear(e.target.dataset.finq, false); return; }
       if (!$('cycPop').hidden) { openCyclePop(false); return; }
