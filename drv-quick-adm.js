@@ -279,7 +279,7 @@
       var W = rowsAt(g, 'wait'), f = W.filter(function (it) { return !R.blank({ purpose: K.textOf(it) }); }).length, ks = W.map(function (it) { return K.stateOf(it).k; });
       var ask = W.map(function (it) { return it.requested_at || ''; }).sort().pop(), now = told(g);
       t = C.dnJoin([ks.indexOf('rej') >= 0 ? '반려' : ks.indexOf('wd') >= 0 ? '회수' : '', '적음 ' + n0(f) + '/' + n0(W.length), now ? '오늘 알림' : ask ? md(ask) + ' 요청' : '']);
-      if (!now) b = btn('data-kqaagain', '다시 알리기');
+      if (!now && wayOf(g.who.id) !== 'none') b = btn('data-kqaagain', '다시 알리기');      // 알릴 길이 없는 분은 눌러도 보낼 수 없다(위 「다음 할 일」도 이분은 뺀다)
     } else {
       var d = K.docById(g.rows[0].approval_id), at = d ? (g.st === 'done' ? d.closed_at || d.submitted_at : d.submitted_at) : '';
       t = C.dnJoin([g.st === 'done' ? '결재 완료' : '결재 중', at ? md(at) + (g.st === 'done' ? '' : ' 상신') : '']);
@@ -510,7 +510,8 @@
     var over = Math.max(0, L.length - ASK_MAX); L = L.slice(0, ASK_MAX);
     var A = AK = { again: !!again, c: c, list: L, due0: old, due: again ? old : old && old >= today() ? old : R.dueDefault(c, Date.now()), seq: 0, st: 'dry' };
     A.w = show(again ? '다시 알리기' : '작성 요청 보내기', R.label(c) + ' · ' + n0(L.length) + '명 · ' + n0(L.reduce(function (s, x) { return s + x.n; }, 0)) + '건',
-      '<div class="kqa-w"><div class="kqa-due"><label class="kqa-lb" for="kqaDue">마감일</label><input type="date" class="inp" id="kqaDue" min="' + today() + '" value="' + esc(A.due) + '"><span id="kqaDueT"></span></div>' +
+      '<div class="kqa-w"><div class="kqa-due"><label class="kqa-lb" for="kqaDue">마감일</label><input type="date" class="inp" id="kqaDue" min="' + today() + '" value="' + esc(A.due) + '"><span id="kqaDueT"></span>' +
+      (old ? '<p class="kqa-due1">' + ln('마감일은 이 달 모두에게 하나예요. 바꾸면 먼저 받은 분도 함께 바뀌어요.') + '</p>' : '') + '</div>' +
       (over ? note('', 'users', ln('한 번에 ' + ASK_MAX + '명까지 보낼 수 있어요. 남은 ' + n0(over) + '명은 보낸 뒤 다시 열어 보내 주세요.')) : '') +
       '<div class="kqa-lh"><label><input type="checkbox" id="kqaAskAll" checked><span>받는 분</span></label><span id="kqaAskN"></span></div><div class="kqa-list" id="kqaAskL">' + L.map(function (x, i) {
         return '<label class="kqa-br" data-i="' + i + '"><input type="checkbox" data-kqak="' + i + '" checked><span class="t"><b>' + esc(x.g.name) + '</b> ' + kind('가입 전') + ' <span class="dim" title="' + esc(x.g.path) + '">' + esc(x.g.path) + '</span></span><span class="v">' + n0(x.n) + '건 · ' + esc(won(x.amount)) + '</span><span class="u how"></span></label>';
@@ -1055,7 +1056,7 @@
       '.kqa-mi{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:38px;padding:0 12px;border-top:1px solid var(--ink-100);font-size:13px;color:var(--ink-700)}.kqa-mi:first-child{border-top:0}',
       '.kqa-mi .r{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-900)}.kqa-mi .a{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-900)}',
       // 작성 요청 창
-      '.kqa-due{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:12px;margin-bottom:14px}.kqa-due .kqa-lb{grid-column:1 / -1}.kqa-due .inp{width:164px;height:40px;padding:0 11px}',
+      '.kqa-due{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:12px;margin-bottom:14px}.kqa-due .kqa-lb,.kqa-due1{grid-column:1 / -1}.kqa-due1{margin:4px 0 0;font-size:13px;line-height:1.5;color:var(--ink-600);word-break:keep-all}.kqa-due .inp{width:164px;height:40px;padding:0 11px}',
       '#kqaDueT{display:flex;align-items:center;min-height:42px;font-size:13px;line-height:1.5;color:var(--ink-600);word-break:keep-all}#kqaDueT.bad{color:var(--red-700)}',
       '.kqa-lh{display:flex;align-items:center;justify-content:space-between;min-height:36px;padding:0 13px;font-size:13px;color:var(--ink-600);font-variant-numeric:tabular-nums}.kqa-lh label{display:inline-flex;align-items:center;gap:13px;font-weight:600;color:var(--ink-700);cursor:pointer}.kqa-lh input{width:17px;height:17px;margin:0;accent-color:var(--red)}',
       '.kqa-br .how{display:block;grid-column:2 / -1;white-space:normal;word-break:keep-all;line-height:1.6;min-height:1.6em}.kqa-br .how.ok{color:var(--ok)}.kqa-br .how.warn{color:var(--warn)}.kqa-br .how.bad{color:var(--red-700)}.kqa-br:has(input:disabled){cursor:default}.kqa-br:has(input:disabled) .t{opacity:.75}',
