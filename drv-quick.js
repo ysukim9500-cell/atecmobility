@@ -670,6 +670,7 @@
       '.kq-txt textarea.need:focus{box-shadow:inset 0 0 0 1px var(--red),0 0 0 3px var(--red-50)}',
       '.kq-txt p{margin:0;font-size:14px;line-height:1.5;color:var(--ink-900);overflow-wrap:anywhere}',
       '.kq-txt .kq-err{height:20px;padding:2px 2px 0;font-size:13px;line-height:1.4;color:var(--red);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.kq-txt .kq-err.by{color:var(--ink-600)}',
       '.kq-act{display:grid;gap:4px;align-content:start}',
       '.kq-act .btn{width:100%;padding:0 6px;justify-content:center}',
       '.kq-off{visibility:hidden;transition:none}',
@@ -840,7 +841,7 @@
       return !itemsOf(a.cycle) || targetsOf(a.cycle).some(function (t) { return t.doc && same(t.doc.id, a.id); });
     },
     lockText: '상신한 뒤에 사용내역을 고치려면 먼저 회수해야 해요.', lockNoun: '사용내역을',
-    submitSay: '상신을 누르면 빈 사용내역이 없는지 먼저 확인해요.', checkWord: '확인하는 중…', noteEx: '10.21 건은 급하게 부른 퀵이에요',
+    submitSay: '상신을 누르면 빈 사용내역이 없는지 먼저 확인해요.', checkWord: '확인하는 중…', noteEx: '10.21 건은 급하게 보낸 퀵이에요',
     docShort: function (a) { return a ? R.short(a.cycle) + seqText(a.seq) : ''; },
     /** 서버가 상신을 막았다(그 사이 바뀜) — 다시 받고, 대상이 바뀌었으면 창을 닫는다. 글은 본체가 이미 띄웠다. */
     onSubmitFail: function (ej, st) {
@@ -925,18 +926,24 @@
   }
   function dayHtml(it) { return '<div class="kq-day"><b>' + esc(R.day(it.used_at) || '날짜 없음') + '</b> <span>' + esc(R.time(it.used_at)) + '</span></div>'; }
   function amtHtml(v) { return '<div class="kq-amt"><b>' + won(v) + '</b></div>'; }
-  /** 칸의 지금 — 비었는가 · 칸 아래 글(저장 못 한 까닭 > 빈칸 알림) · 빨간 테두리. */
+  /** 칸의 지금 — 비었는가 · 칸 아래 글(저장 못 한 까닭 > 빈칸 알림 > 남이 적은 글) · 빨간 테두리. */
   function mark(id, v) {
-    var b = R.norm(v) === '', why = badOf(id), need = b && !!SEEN[id];
-    return { blank: b, need: need, full: why, say: why ? why.split(/\.\s+/)[0] : need ? MISS : '' };
+    var b = R.norm(v) === '', why = badOf(id), need = b && !!SEEN[id], who = why || b ? '' : byOther(id, v);
+    return { blank: b, need: need, by: !!who, full: why || (who ? '맞는지 보고, 다르면 고쳐 주세요.' : ''), say: why ? why.split(/\.\s+/)[0] : need ? MISS : who ? '앞서 ' + who + '이 적은 글이에요' : '' };
+  }
+  /** 칸의 글이 남이 적은 그대로면 그분(「서무원님」) — 사람을 바꾸거나 돌려받아 다시 맡긴 줄, 명세서에 적혀 온 줄, 담당자가 대신 적은 줄. 안 읽고 상신하지 않게 말해 준다. 내가 고치면 사라진다. */
+  function byOther(id, v) {
+    var it = itemById(id), u = it && it.purpose_by, n;
+    if (!u || u === me() || R.norm(v) !== R.norm(it.purpose)) return '';
+    n = C.nameOf(u); return n && n !== u && n !== '—' ? n + '님' : '다른 분';
   }
   function rowHtml(it, i, up) {
     var id = String(it.id), v = textOf(it), m = mark(id, v), x = frozenItem(it), name = R.day(it.used_at) + ' ' + route(x);
     return '<li class="kq-row" data-kqr="' + esc(id) + '">' + dayHtml(it) + wayHtml(x) + '<div class="kq-who"><span>부른 분</span> <b>' + esc(R.norm(it.member) || '없음') + '</b></div>' + amtHtml(it.amount) +
       '<div class="kq-txt"><textarea class="inp kin' + (m.need ? ' need' : '') + '" id="kq' + esc(id) + '" data-fk="kq' + esc(id) + '" rows="2" maxlength="' + MAX_LEN + '" enterkeyhint="next" autocomplete="off"' +
         (m.need ? ' aria-invalid="true"' : '') + ' aria-label="' + esc(name) + ' 사용내역" aria-describedby="kqe' + esc(id) + '" placeholder="예) 시험교통공사에 단말기 예비품을 급히 보냄">' + esc(v) + '</textarea>' +
-        '<p class="kq-err" id="kqe' + esc(id) + '" title="' + esc(m.full) + '">' + esc(m.say) + '</p></div>' +
-      '<div class="kq-act"><button type="button" class="btn sm" id="kqb' + esc(id) + '" data-kqback="' + esc(id) + '" aria-label="' + esc(name) + ', 내 것이 아니에요">내 것이 아니에요</button>' +
+        '<p class="kq-err' + (m.by ? ' by' : '') + '" id="kqe' + esc(id) + '" title="' + esc(m.full) + '">' + esc(m.say) + '</p></div>' +
+      '<div class="kq-act"><button type="button" class="btn sm" id="kqb' + esc(id) + '" data-kqback="' + esc(id) + '" aria-label="' + esc(name) + ', 모르는 퀵이에요, 돌려보내기" title="내가 적을 퀵이 아니면 퀵 담당자에게 돌려보내요">모르는 퀵이에요</button>' +
         (i ? '<button type="button" class="btn sm' + (m.blank && up ? '' : ' kq-off') + '" data-kqsame="' + esc(id) + '">위와 같게</button>' : '') + '</div></li>';
   }
   /** 읽기만 하는 줄(상신한 문서) — 사용내역은 서버 글만. 저장되지 않은 글(textOf)을 보이면 문서와 다른 글이 문서에 든 것처럼 읽힌다. */
@@ -980,6 +987,7 @@
         if (!m.blank) { fill++; delete SEEN[id]; }
         if (er.textContent !== m.say) er.textContent = m.say;
         if (er.title !== m.full) er.title = m.full;
+        er.classList.toggle('by', m.by);
         ta.classList.toggle('need', m.need);
         if (m.need) ta.setAttribute('aria-invalid', 'true'); else ta.removeAttribute('aria-invalid');
         if (sm) sm.classList.toggle('kq-off', !(m.blank && up));
@@ -1128,7 +1136,7 @@
     });
   }
 
-  /* ── 내 것이 아니에요 — 담당자에게 돌려보내기 ── */
+  /* ── 돌려보내기 — 내가 적을 퀵이 아니면 담당자에게(부른 분은 다른 분이어도 된다. 누가 적을지는 담당자가 정한다) ── */
   var BACK = null;                                   // { cyc, busy } — 열린 창
   function askBack(id) {
     var cyc = C.state().CYCKEY, L = (mineOf(cyc) || []).filter(function (it) { return !locked(it); });
@@ -1137,7 +1145,7 @@
     C.openPanel('돌려보낼 퀵을 골라 주세요', '돌려보내면 내 목록에서 빠지고, 퀵 담당자가 맞는 분을 다시 정해요.',
       '<ul class="kq-picks">' + L.map(function (it) {
         return '<li><label class="kq-pick"><input type="checkbox" data-kqck="' + esc(it.id) + '"' + (same(it.id, id) ? ' checked' : '') + '>' + dayHtml(it) + amtHtml(it.amount) + wayHtml(frozenItem(it)) + '</label></li>';
-      }).join('') + '</ul><label class="kq-nl" for="kqNote">담당자에게 남길 말 <span>(선택)</span></label><textarea class="inp" id="kqNote" rows="3" maxlength="200" placeholder="예) 옆 팀에서 부른 퀵 같아요"></textarea>',
+      }).join('') + '</ul><label class="kq-nl" for="kqNote">퀵 담당자에게 남길 말 <span>(선택)</span></label><textarea class="inp" id="kqNote" rows="3" maxlength="200" placeholder="예) 옆 팀 일이라 내용을 몰라요"></textarea>',
       '<span style="flex:1"></span><button type="button" class="btn pri" id="kqBackGo">1건 돌려보내기</button><button type="button" class="btn" data-close>취소</button>');
     showPick();
   }

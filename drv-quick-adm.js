@@ -55,13 +55,13 @@
     if (ids && ids.length && ids.length <= 60 && C.markJust) C.markJust(ids.map(function (id) { return '.kqa-r[data-id="' + id + '"]'; }));
   }
   var STALE = null;         // 고친 뒤 새 목록을 못 받았을 때 화면에 남은 옛 줄(바탕이 들고 있는 바로 그 배열) — 그것을 보이는 동안 위에 알린다
-  /** 고친 뒤 새로 받아 다시 그린다. n = 그린 뒤 누름을 버리는 동안 — 한 번 더 누른 것이 그 자리에 올라온 다음 묶음의 단추로 떨어지지 않게(열린 창의 단추는 막지 않는다). */
-  function refresh(ids, n) {
+  /** 고친 뒤 새로 받아 다시 그린다. 그린 바로 뒤의 누름은 버린다 — 한 번 더 누른 것이 그 자리에 올라온 다음 묶음의 단추로 떨어지지 않게(열린 창의 단추는 막지 않는다). */
+  function refresh(ids) {
     var c = cyc();
     return Promise.all([K.reload(c), mgr() ? loadLog(true) : null]).then(function (o) {
       STALE = o[0] && o[0][1] === null ? K.itemsOf(c) : null;
       repaint(ids);
-      if (!$('panel').classList.contains('open')) hush(n || 350);
+      if (!$('panel').classList.contains('open')) hush(350);
       if (STALE && c === cyc() && onView('ka_items')) C.toast('새 목록을 받지 못했어요. 위에서 다시 불러와 주세요.', true);
     });
   }
@@ -73,7 +73,7 @@
   function busy() { if (SENDING) C.toast('앞서 누른 일을 하고 있어요. 잠시 후 다시 해 주세요.', true); return SENDING > 0; }
   /** 창 아랫줄 — 다른 창들처럼 단추는 오른쪽 끝에. l = 왼쪽에 둘 단추(지우기) */
   function foot(b, l) { return (l || '') + '<span style="flex:1"></span>' + b; }
-  /** 창을 열고 닫은 바로 뒤의 누름은 버린다 — 두 번 누른 둘째 누름이 그 자리에 새로 드러난 단추(목록의 [이분으로 정하기] · 창 밖)로 떨어지지 않게. */
+  /** 창을 열고 닫은 바로 뒤의 누름은 버린다 — 두 번 누른 둘째 누름이 그 자리에 새로 드러난 단추(목록의 [사람 정하기] · 창 밖)로 떨어지지 않게. */
   var HUSH = 0;
   function hush(n) { HUSH = Date.now() + n; }
   document.addEventListener('click', function (e) { if (e.detail && Date.now() < HUSH) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
@@ -95,55 +95,48 @@
   }
 
   /* ══════════════════ 셈 ══════════════════ */
-  // 줄 상태(바탕 stateOf) → 다섯 걸음. 반려 · 회수는 다시 상신해야 하니 「작성 중」
-  var STAGE = { none: 'none', back: 'back', set: 'set', ask: 'wait', fill: 'wait', rej: 'wait', wd: 'wait', ing: 'ing', done: 'done' };
-  var SEQ = { back: 0, none: 1, set: 2, wait: 3, ing: 4, done: 5 };
+  // 줄 상태(바탕 stateOf) → 걸음. 반려 · 회수는 다시 상신해야 하니 「작성 중」
+  var STAGE = { back: 'back', set: 'set', ask: 'wait', fill: 'wait', rej: 'wait', wd: 'wait', ing: 'ing', done: 'done' };
+  /* 안 정한 줄은 셋으로 가른다(2026-12-30 사용자): none 우리 사업부(R.DIV) — 맡겨야 할 일 · unk 소속을 모름 · oth 다른 부서. 뒤의 둘은 안 맡겨도 할 일이 남지 않는다(다음 할 일 · 건수에 안 센다) —
+     부서가 잘못 적힌 우리 사업부 퀵이 섞여 있을 때만 골라서 맡긴다. FREE = 묶음 이름 · 머리 아래 글 */
+  var SIDE = { ours: 'none', unknown: 'unk', other: 'oth' };
+  var FREE = { none: [R.DIV, ''], unk: ['확인이 필요한 퀵', R.DIV + ' 퀵이면 골라서 맡겨 주세요.'], oth: ['다른 부서', '부서가 잘못 적힌 퀵이 있으면 펼쳐서 골라 주세요.'] };
+  var SEQ = { back: 0, none: 1, unk: 2, set: 3, wait: 4, ing: 5, done: 6, oth: 7 };
   var FIL = [['all', '전체'], ['need', '사람 정하기 전'], ['set', '요청 전'], ['ask', '작성 중'], ['ing', '결재 중'], ['done', '결재 완료']];
-  function stage(it) { return STAGE[K.stateOf(it).k]; }
+  function stage(it) { var k = K.stateOf(it).k; return k === 'none' ? SIDE[HOMES.of(it).side] : STAGE[k]; }
+  /** 줄 상태 딱지 — 바탕 것 그대로. 안 맡겨도 되는 줄(unk · oth)만 「맡기지 않음」 — 「사람 정하기 전」 건수에 안 세는 줄이 그 이름을 달고 있지 않게. */
+  function stateOf(it) { var s = K.stateOf(it); return s.k === 'none' && stage(it) !== 'none' ? { k: s.k, t: '맡기지 않음', cls: 'dim' } : s; }
   function inFil(f, st) { return f === 'all' || (f === 'need' ? st === 'none' || st === 'back' : f === 'ask' ? st === 'wait' : st === f); }
   function orgSort(id) { var o = K.orgRow(id), n = o && o.sort != null && o.sort !== '' ? Number(o.sort) : NaN; return isFinite(n) ? n : 1e9; }
-  /** 이 이름으로 조직도에서 찾은 분들 { sure, list } — 돌려보낸 본인(not = 아이디)은 다시 권하지 않는다. 이름이 없으면 빈 것. */
-  function suggest(member, not) {
-    if (!tight(member || '') || member === '부른 분 없음') return { sure: null, list: [] };
-    var L = R.suggest(member, org()).list.filter(function (o) { return !(not && o.username === not); });
-    return { sure: L.length === 1 && !not ? L[0] : null, list: L };
-  }
-  /** 줄들에 적힌 부서 [{ t 이름(안 적혔으면 빈 글), n 건수 }] — 적힌 차례 */
-  function depts(rows) {
-    var by = {}, out = [];
-    rows.forEach(function (it) { var t = dash(it.dept), k = tight(t); if (!by[k]) out.push(by[k] = { t: t, n: 0 }); by[k].n++; });
-    return out;
-  }
-  function named(D) { return D.filter(function (d) { return d.t; }); }
-  /** 줄들 → 묶음. 안 정한 줄은 부른 분마다(돌려받은 줄은 따로 — 돌려보낸 분 · 말마다), 정한 줄은 담당자마다.
-   *  { k 열쇠, st 걸음(가장 이른 것), name, path, rows, sug(안 정한 묶음), who(담당자), by · note(돌려받음), mix(이름은 같은데 부서가 여럿 — 다른 분일 수 있다) · tip(그 부서들) }.
-   *  차례 = 돌려받음 · 안 정함 · 요청 전 · 작성 중 · 결재 중 · 완료 */
+  /* 부른 분의 소속(rules.homes) — 안 정한 줄을 가르고 줄에 부서를 적는 데만 쓴다. 누가 적을지는 부른 분과 상관없이 담당자가 조직도에서 고른다(2026-12-30). */
+  var HOMES = R.homes([]);      // 그릴 때마다 지금 조직도로 다시 만든다(viewItems · viewFinal)
+  /** 줄들 → 묶음. 안 정한 줄은 셋(FREE), 돌려받은 줄은 돌려보낸 분 · 남긴 말마다, 정한 줄은 담당자마다. 묶음 안은 받은 차례(때) 그대로.
+   *  { k 열쇠, st 걸음(가장 이른 것), name, path, rows, who(담당자), by · at · note(돌려받음), say(머리 아래 글) }.
+   *  차례 = 돌려받음 · 우리 사업부 · 소속 모름 · 요청 전 · 작성 중 · 결재 중 · 완료 · 다른 부서(맨 아래에 접어 둔다) */
   function groupsOf(rows) {
-    var free = [], by = {}, out = [];
+    var by = {}, out = [];
     rows.forEach(function (it) {
-      var k = K.stateOf(it).k, back = k === 'back', key;
-      if (k === 'none') { free.push(it); return; }
-      key = back ? 'b:' + [tight(it.member || ''), it.returned_by || '', it.return_note || ''].join('|') : 'p:' + it.org_id;
-      var g = by[key];
+      var st = stage(it), back = st === 'back', key = FREE[st] ? 'n:' + st : back ? 'b:' + [it.returned_by || '', it.return_note || ''].join('|') : 'p:' + it.org_id, g = by[key];
       if (!g) {
-        g = by[key] = { k: key, st: STAGE[k], rows: [], i: out.length };
-        if (back) { g.name = dash(it.member) || '부른 분 없음'; g.path = dash(it.dept); g.by = it.returned_by || ''; g.at = it.returned_at; g.note = it.return_note || ''; g.sug = suggest(it.member, g.by); }
+        g = by[key] = { k: key, st: st, rows: [], i: out.length };
+        if (FREE[st]) { g.name = FREE[st][0]; g.say = FREE[st][1]; g.path = ''; }
+        else if (back) { g.by = it.returned_by || ''; g.name = C.nameOf(g.by); g.path = pathOf(g.by); g.at = it.returned_at; g.note = it.return_note || ''; }
         else { g.who = K.whoOf(it); g.name = g.who.name; g.path = g.who.path; }
         out.push(g);
       }
       g.rows.push(it);
-      if (SEQ[STAGE[k]] < SEQ[g.st]) g.st = STAGE[k];
+      if (SEQ[st] < SEQ[g.st]) g.st = st;
     });
-    R.groups(free).forEach(function (x) { out.push({ k: 'n:' + x.key, st: 'none', name: x.member, path: x.dept, rows: x.rows, sug: suggest(x.key ? x.member : ''), blank: !x.key, i: out.length }); });
-    out.forEach(function (g) {
-      var D = g.who ? [] : named(depts(g.rows));
-      if (D.length > 1) { g.mix = true; g.path = '부서가 ' + n0(D.length) + '곳이에요'; g.tip = D.map(function (d) { return d.t; }).join(', '); }
-    });
-    var ease = function (g) { return g.st !== 'none' ? 0 : g.sug.sure ? 0 : g.sug.list.length ? 1 : g.blank ? 3 : 2; };      // 쉬운 것(한 번에 정할 수 있는 것)부터
     return out.sort(function (a, b) {
-      return SEQ[a.st] - SEQ[b.st] || ease(a) - ease(b) || (a.who && b.who ? orgSort(a.who.id) - orgSort(b.who.id) || String(a.name).localeCompare(String(b.name), 'ko') : 0) || a.i - b.i;
+      return SEQ[a.st] - SEQ[b.st] || (a.who && b.who ? orgSort(a.who.id) - orgSort(b.who.id) || String(a.name).localeCompare(String(b.name), 'ko') : 0) || a.i - b.i;
     });
   }
+  /** 아이디 → 조직도의 소속 「팀 파트」 */
+  function pathOf(u) { var o = org().filter(function (x) { return !!u && x.username === u; })[0]; return o ? K.whoOf({ org_id: o.id }).path : ''; }
+  /** 묶음 이름 뒤의 작은 글 — 안 정한 묶음은 지금 보이는 줄을 부른 분 수, 나머지는 소속 */
+  function under(g, vis) { var n = FREE[g.st] ? R.callers(vis) : 0; return FREE[g.st] ? (n ? '부른 분 ' + n0(n) + '명' : '') : g.path || (g.who && g.who.div) || ''; }
+  /** 휴대폰은 이름 줄이 좁아 그 글을 둘째 줄에 — 담당자는 센터 · 파트만(팀까지 적으면 잘린다), 안 정한 셋은 건수까지(사업부 이름이 잘리지 않게) */
+  function under2(g, vis) { return FREE[g.st] ? [under(g, vis), n0(vis.length) + '건'].filter(Boolean).join(' · ') : (g.who && (g.who.unit || g.who.team || g.who.div)) || under(g, vis); }
   /** 걸음마다 줄 수 — { all, need, set, ask, ing, done } */
   function counts(rows) { var n = {}; FIL.forEach(function (f) { n[f[0]] = rows.filter(function (it) { return inFil(f[0], stage(it)); }).length; }); return n; }
   function rowsAt(g, st) { return g.rows.filter(function (it) { return stage(it) === st; }); }
@@ -181,17 +174,19 @@
   /** 다음 할 일 하나 — { k, t 글, b 단추 글(없으면 단추 없음) }. ed = 담당자 */
   function nextOf(G, ed, due) {
     var at = function (st) { return G.filter(function (g) { return g.st === st; }); }, cnt = function (L) { return L.reduce(function (s, g) { return s + g.rows.length; }, 0); };
-    var back = at('back'), none = at('none'), sure = none.filter(function (g) { return g.sug.sure; }), set = people(G, 'set'), wait = people(G, 'wait');
-    if (ed && back.length) return { k: 'back', t: '돌려받은 퀵이 ' + n0(cnt(back)) + '건 있어요. 맞는 분을 다시 정해 주세요.', b: '사람 정하기' };
-    if (ed && sure.length) return { k: 'sure', t: '이름이 조직도와 맞는 퀵 ' + n0(cnt(sure)) + '건은 한 번에 정할 수 있어요.', b: '한 번에 정하기' };
-    if (ed && none.length) return { k: 'none', t: '사람을 정하지 않은 퀵이 ' + n0(cnt(none)) + '건 있어요. 줄을 고른 뒤 ‘사람 정하기’를 눌러 주세요.', b: '그 줄만 보기' };
+    var back = at('back'), none = at('none'), set = people(G, 'set'), wait = people(G, 'wait');
+    if (ed && back.length) return { k: 'back', t: '돌려받은 퀵이 ' + n0(cnt(back)) + '건 있어요. ' + (back.length > 1 ? nim(back[0].name) + '이 돌려보낸 ' + n0(back[0].rows.length) + '건부터 ' : '') + '맞는 분을 다시 정해 주세요.', b: '사람 정하기' };      // 단추는 첫 묶음만 연다(돌려보낸 말이 묶음마다 다르다)
+    if (ed && none.length) return { k: 'none', t: R.DIV + ' 퀵 ' + n0(cnt(none)) + '건에 맡길 분을 정해 주세요. 줄을 고르고 조직도에서 고르면 돼요.', b: none.length < G.length ? '그 줄만 보기' : '' };      // 모두 그런 줄이면 걸러 볼 것이 없다
     if (set.length) return ed ? { k: 'set', t: '작성 요청을 보낼 분이 ' + n0(set.length) + '명 있어요.', b: '작성 요청 보내기' } : { k: 'set', t: '퀵 담당자가 아직 작성 요청을 보내지 않은 분이 ' + n0(set.length) + '명 있어요.', b: '' };
     if (wait.length) {
       var can = ed && wait.some(function (g) { return !told(g) && wayOf(g.who.id) !== 'none'; }), late = due && due < today();
       return { k: 'wait', b: can ? '다시 알리기' : '', t: n0(wait.length) + '명이 아직 상신하지 않았어요.' + (due ? ' 마감은 ' + dueText(due) + (late ? '이었어요.' : '이에요.') : '') + (!ed || can ? '' : wait.some(told) ? ' 오늘 알려서 내일부터 다시 알릴 수 있어요.' : ' 알릴 길이 없어 직접 알려 주셔야 해요.') };
     }
-    if (at('ing').length) return { k: 'ing', t: '모두 상신했어요. 결재가 끝나기를 기다리고 있어요.', b: '' };
-    return at('done').length ? { k: 'done', t: '모두 결재가 끝났어요.', b: '결재 완료 문서 보기' } : null;
+    // 확인이 필요한 퀵은 안 맡겨도 되는 줄이라 할 일로 세지 않지만, 「모두 끝났다」고 할 때는 남아 있다고 말한다 — 우리 사업부 것이 섞였는데 지나치지 않게
+    var unk = ed ? cnt(at('unk')) : 0, rest = unk ? ' ' + FREE.unk[0] + ' ' + n0(unk) + '건이 남아 있어요.' : '', our = unk ? '맡긴 퀵은 ' : '';
+    if (at('ing').length) return { k: 'ing', t: our + '모두 상신했어요. 결재가 끝나기를 기다리고 있어요.' + rest, b: '' };
+    if (at('done').length) return { k: 'done', t: our + '모두 결재가 끝났어요.' + rest, b: '결재 완료 문서 보기' };
+    return unk ? { k: 'unk', t: FREE.unk[0] + '만 ' + n0(unk) + '건 있어요. ' + R.DIV + ' 퀵이면 골라서 맡길 분을 정해 주세요.', b: '' } : null;
   }
 
   /* ══════════════════ 퀵 관리 · 퀵 현황(ka_items) ══════════════════ */
@@ -214,13 +209,13 @@
   }
   function words() { return Q.split(/\s+/).map(tight).filter(Boolean); }
   function hayOf(it) {
-    var w = K.whoOf(it) || {};
-    return tight([it.member, it.dept, w.name, w.path, w.div, K.routeFull(K.asItem(it)), it.order_no, K.textOf(it), R.day(it.used_at)].join(' '));
+    var w = K.whoOf(it) || {}, h = HOMES.of(it);
+    return tight([it.member, it.dept, h.div, h.at, w.name, w.path, w.div, K.routeFull(K.asItem(it)), it.order_no, K.textOf(it), R.day(it.used_at)].join(' '));
   }
   function hit(hay, fw) { return fw.every(function (w) { return hay.indexOf(w) >= 0; }); }
   function wide() { return window.innerWidth >= 1200; }
-  /** 처음 펼침 — 손볼 것(안 정함 · 돌려받음)은 늘, 요청 전 · 작성 중은 넓은 화면만, 결재에 올라간 것은 접어 둔다. */
-  function isOpen(g) { var v = OPEN[cyc() + '|' + g.k]; return v != null ? v : g.st === 'back' || g.st === 'none' || (wide() && (g.st === 'set' || g.st === 'wait')); }
+  /** 처음 펼침 — 손볼 것(돌려받음 · 우리 사업부 · 소속 모름)은 늘, 요청 전 · 작성 중은 넓은 화면만, 결재에 올라간 것과 다른 부서는 접어 둔다. */
+  function isOpen(g) { var v = OPEN[cyc() + '|' + g.k]; return v != null ? v : g.st === 'back' || g.st === 'none' || g.st === 'unk' || (wide() && (g.st === 'set' || g.st === 'wait')); }
 
   function viewItems() {
     var title = mgr() ? '퀵 관리' : '퀵 현황';
@@ -229,7 +224,7 @@
     var w = K.waitView(title); if (w) return w;
     css();
     if (K.mine() === null && !K.off() && !ASKED_MINE) { ASKED_MINE = true; K.loadMine().then(function () { repaint(); }); }
-    LIST = seen(K.itemsOf(cyc()) || []); tidy(); GR = groupsOf(LIST); EL = null; SIG = toldSig();
+    HOMES = R.homes(org()); LIST = seen(K.itemsOf(cyc()) || []); tidy(); GR = groupsOf(LIST); EL = null; SIG = toldSig();
     var c = cyc(), ed = mgr(), T = R.totals(LIST), n = counts(LIST), P = K.period(c), nx = nextOf(GR, ed, P.due);
     Promise.resolve().then(settle);
     var acts = (LIST.length ? '<button type="button" class="btn" data-kqax>' + ic('dl', 15) + '한 달 엑셀</button>' : '') + (ed && LIST.length ? '<button type="button" class="btn pri" data-kqaup>' + ic('upload', 15) + '거래명세서 올리기</button>' : '');
@@ -238,41 +233,38 @@
     if (K.mine() === null && !K.off()) h += '<div class="hpnote kqa-next">' + ic('alert', 16) + '<span>퀵 담당자인지 확인하지 못해 보기만 할 수 있어요.</span><button type="button" class="btn sm" data-kqamine>다시 확인</button></div>';
     var old = !!STALE && STALE === K.itemsOf(c);      // 옛 목록이면 「다음 할 일」도 옛것이라 그 자리에 이것을
     if (old) h += '<div class="hpnote kqa-next warn" id="kqaOld">' + ic('alert', 16) + '<span>' + ln('새 목록을 받지 못했어요. 아래는 바뀌기 전 목록이에요.') + '</span><button type="button" class="btn sm pri" data-kqare>다시 불러오기</button></div>';
-    if (!LIST.length) return h + (ed ? firstUp() : C.blank('이 기간에 우리 팀이 쓴 퀵이 없어요.', '퀵 담당자가 명세서를 올리고 쓴 사람을 정하면 여기에 보여요.', 'truck')) + '</div>';
-    if (nx && !old) h += '<div class="hpnote kqa-next' + (nx.k === 'done' ? ' ok' : nx.k === 'back' ? ' warn' : '') + '" id="kqaNext" data-k="' + nx.k + '">' + ic({ back: 'alert', wait: 'bell', ing: 'stamp', done: 'check', sure: 'users', none: 'users', set: 'users' }[nx.k], 16) +
+    if (!LIST.length) return h + (ed ? firstUp() : C.blank('이 기간에 우리 팀이 맡은 퀵이 없어요.', '퀵 담당자가 명세서를 올리고 맡길 분을 정하면 여기에 보여요.', 'truck')) + '</div>';
+    if (nx && !old) h += '<div class="hpnote kqa-next' + (nx.k === 'done' ? ' ok' : nx.k === 'back' ? ' warn' : '') + '" id="kqaNext" data-k="' + nx.k + '">' + ic({ back: 'alert', wait: 'bell', ing: 'stamp', done: 'check', none: 'users', set: 'users', unk: 'users' }[nx.k], 16) +
       '<span>' + ln(nx.t) + '</span>' + (nx.b ? '<button type="button" class="btn sm' + (nx.k === 'done' ? '' : ' pri') + '" data-kqanb="' + nx.k + '">' + nx.b + '</button>' : '') + '</div>';
     h += '<div class="kqa-bar"><div class="seg" role="group" aria-label="단계로 거르기">' + FIL.map(function (f) {
       return '<button type="button" data-kqaf="' + f[0] + '" class="' + (F === f[0] ? 'on' : '') + '" aria-pressed="' + (F === f[0]) + '">' + f[1] + ' <span class="c">' + n0(n[f[0]]) + '</span></button>';
     }).join('') + '</div>' + (ed && n.set && !(nx && nx.k === 'set') ? '<button type="button" class="btn" data-kqareq>작성 요청 보내기</button>' : '') +
-      '<label class="field kqa-q">' + ic('search', 15) + '<input id="kqaQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="부른 분, 담당자, 구간 찾기" aria-label="부른 분, 담당자, 구간으로 찾기" value="' + esc(Q) + '"></label></div>';
+      '<label class="field kqa-q">' + ic('search', 15) + '<input id="kqaQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="부른 분, 맡은 분, 구간 찾기" aria-label="부른 분, 맡은 분, 구간으로 찾기" value="' + esc(Q) + '"></label></div>';
     h += '<div id="kqaWrap"' + (HOLD ? ' style="min-height:' + HOLD + '"' : '') + '><div class="panel kqa-t' + (ed ? '' : ' ro') + '" id="kqaT">' + headHtml(ed) + GR.map(function (g, i) { return groupHtml(g, i, ed); }).join('') + '</div>' +
-      '<div class="panel" id="kqaNone" hidden><div class="blank" style="padding:36px 20px"><div class="t">찾는 퀵이 없어요.</div><div class="d">찾는 말이나 단계를 바꿔 보세요.</div><button type="button" class="btn" style="margin-top:14px" data-kqareset>조건 지우기</button></div></div></div>';
+      '<div class="panel" id="kqaNone" hidden><div class="blank" style="padding:36px 20px"><div class="t"></div><div class="d"></div><button type="button" class="btn" style="margin-top:14px" data-kqareset></button></div></div></div>';
     return h + (ed ? barHtml() : '') + '</div>';
   }
   function headHtml(ed) {
-    return '<div class="kqa-h">' + (ed ? '<label class="kqa-c" title="고를 수 있는 줄 모두 고르기"><input type="checkbox" id="kqaAll" aria-label="고를 수 있는 줄 모두 고르기"><span class="n">모두 고르기</span></label>' : '') +
+    return '<div class="kqa-h">' + (ed ? '<label class="kqa-c" title="펼쳐 둔 줄 모두 고르기(접어 둔 묶음은 빼고)"><input type="checkbox" id="kqaAll" aria-label="펼쳐 둔 줄 모두 고르기(접어 둔 묶음은 빼고)"><span class="n">모두 고르기</span></label>' : '') +
       '<button type="button" class="kqa-ta" id="kqaTa" aria-pressed="false">' + ic('down', 16) + '<span class="w">일시</span><span class="n" data-lb>모두 펼치기</span></button>' +
       '<span class="w">구간</span><span class="w">부른 분</span><span class="w kqa-ra">합계</span><span class="w p">사용내역</span><span class="w">상태</span></div>';
   }
   function lockWhy(it) { return stage(it) === 'done' ? '결재가 끝난 내역이라 바꿀 수 없어요' : '결재 중인 내역이라 바꿀 수 없어요'; }
-  /** mix = 부서가 섞인 묶음 — 이름은 묶음 머리에 있으니 부른 분 칸에 부서를 적어 줄마다 가른다 */
-  function rowHtml(it, ed, mix) {
-    var s = K.stateOf(it), lk = K.locked(it), tx = K.textOf(it), no = R.blank({ purpose: tx }), rt = K.route(K.asItem(it)), when = R.day(it.used_at) + ' ' + R.time(it.used_at);
-    var nm = dash(it.member) || '이름 없음', dp = mix ? dash(it.dept) || '부서 없음' : '';
+  function rowHtml(it, ed) {
+    var s = stateOf(it), lk = K.locked(it), tx = K.textOf(it), no = R.blank({ purpose: tx }), rt = K.route(K.asItem(it)), when = R.day(it.used_at) + ' ' + R.time(it.used_at);
+    var nm = dash(it.member) || '이름 없음', dp = HOMES.of(it)[stage(it) === 'oth' ? 'div' : 'at'], by = '부른 분: ' + nm + (dp ? ', ' + dp : '');
     return '<div class="kqa-r" data-id="' + esc(it.id) + '">' +
       (ed ? '<label class="kqa-c"' + (lk ? ' title="' + esc(lockWhy(it)) + '"' : '') + '><input type="checkbox" data-kqas="' + esc(it.id) + '"' + (lk ? ' disabled' : '') + ' aria-label="' + esc(when + ' ' + rt + ' 고르기') + '"></label>' : '') +
-      '<button type="button" class="kqa-o" data-kqao="' + esc(it.id) + '" title="' + esc(K.routeFull(K.asItem(it)) + (dp ? '\n부른 분: ' + nm + ', ' + dp : '') + (no ? '' : '\n사용내역: ' + tx)) + '" aria-label="' + esc([when, rt, dp, won(it.amount), s.t].filter(Boolean).join(', ') + ' 자세히 보기') + '"></button>' +
-      '<span class="d">' + esc(R.day(it.used_at)) + ' <i>' + esc(R.time(it.used_at)) + '</i></span><span class="r">' + esc(way(K.asItem(it))) + '</span><span class="m">' + esc(dp || nm) + '</span>' +
+      '<button type="button" class="kqa-o" data-kqao="' + esc(it.id) + '" title="' + esc(K.routeFull(K.asItem(it)) + '\n' + by + (no ? '' : '\n사용내역: ' + tx)) + '" aria-label="' + esc([when, rt, by, won(it.amount), s.t].join(', ') + ' 자세히 보기') + '"></button>' +
+      '<span class="d">' + esc(R.day(it.used_at)) + ' <i>' + esc(R.time(it.used_at)) + '</i></span><span class="r">' + esc(way(K.asItem(it))) + '</span><span class="m">' + esc(nm) + (dp ? ' <small>' + esc(dp) + '</small>' : '') + '</span>' +
       '<span class="a kqa-a">' + esc(won(it.amount)) + '</span><span class="p' + (no ? ' no' : '') + '">' + esc(no ? '사용내역 없음' : tx) + '</span><span class="s">' + chip(s) + '</span></div>';
   }
   /** 묶음 머리 오른쪽 — 어디까지 왔는지 + 그 묶음에서 할 일 하나 */
-  function progress(g, ed) {
-    var t = '', tip = '', b = '', i = GR.indexOf(g), btn = function (a, s) { return '<button type="button" class="btn sm" ' + a + '="' + i + '">' + s + '</button>'; };
-    if (g.st === 'none' || g.st === 'back') {
-      var o = g.sug.sure, L = g.sug.list;
-      if (o) { t = '조직도 <b>' + esc(o.name) + '</b> ' + esc(o.unit || o.team || o.division || ''); tip = [o.name, o.division, o.team, o.unit].filter(Boolean).join(' '); b = btn('data-kqasure', '이분으로 정하기'); }
-      else { t = L.length > 1 ? '같은 이름이 ' + n0(L.length) + '명이에요' : L.length ? '' : g.blank ? '부른 분이 적혀 있지 않아요' : g.st === 'back' ? '' : '조직도에 없는 이름이에요'; b = btn('data-kqapick', L.length > 1 ? '고르기' : '사람 정하기'); }
-    } else if (g.st === 'set') {
+  function progress(g, ed, vis) {
+    var t = '', b = '', i = GR.indexOf(g), btn = function (a, s) { return '<button type="button" class="btn sm" ' + a + '="' + i + '">' + s + '</button>'; };
+    if (g.st === 'back' || g.st === 'none' || g.st === 'unk') b = btn('data-kqapick', '사람 정하기');
+    else if (g.st === 'oth') b = '';      // 다른 부서는 한꺼번에 맡길 일이 없다 — 펼쳐서 고른 줄만
+    else if (g.st === 'set') {
       var ns = rowsAt(g, 'set').length;
       t = '요청 전' + (ns < g.rows.length ? ' ' + n0(ns) + '건' : ''); b = btn('data-kqaask', '작성 요청');
     } else if (g.st === 'wait') {
@@ -284,20 +276,19 @@
       var d = K.docById(g.rows[0].approval_id), at = d ? (g.st === 'done' ? d.closed_at || d.submitted_at : d.submitted_at) : '';
       t = C.dnJoin([g.st === 'done' ? '결재 완료' : '결재 중', at ? md(at) + (g.st === 'done' ? '' : ' 상신') : '']);
     }
-    // 휴대폰은 이름 줄이 좁아 소속을 여기(둘째 줄)에 — 담당자는 센터 · 파트만(팀까지 적으면 잘린다)
-    return '<div class="kqa-gp"><span class="tx"' + (tip ? ' title="' + esc(tip) + '"' : '') + '><span class="pp">' + esc((g.who && (g.who.unit || g.who.team || g.who.div)) || g.path || '') + '</span><span class="pr">' + t + '</span></span>' + (ed ? b : '') + '</div>';
+    return '<div class="kqa-gp"><span class="tx"><span class="pp">' + esc(under2(g, vis)) + '</span><span class="pr">' + t + '</span></span>' + (ed ? b : '') + '</div>';
   }
-  /** 그 묶음에서 지금 보이는 줄 — 거르기 · 찾기로 일부만 보이면 묶음의 [이분으로 정하기] · [고르기]도 이 줄들만. (작성 요청은 서버가 그분의 그 달 줄 모두에 보낸다 — 창이 그 수를 말한다) */
+  /** 그 묶음에서 지금 보이는 줄 — 거르기 · 찾기로 일부만 보이면 묶음의 [사람 정하기]도 이 줄들만(그 가운데 고른 줄이 있으면 그 줄만 — ticked). (작성 요청은 서버가 그분의 그 달 줄 모두에 보낸다 — 창이 그 수를 말한다) */
   function inView(g) { var fw = words(); return g.rows.filter(function (it) { return inFil(F, stage(it)) && hit(hayOf(it), fw); }); }
   function groupHtml(g, i, ed) {
-    var vis = inView(g), on = isOpen(g) || words().length > 0, free = g.st === 'none' || g.st === 'back';
+    var vis = inView(g), on = isOpen(g) || words().length > 0, sub = under(g, vis);
     return '<section class="kqa-g' + (on ? ' open' : '') + '" data-i="' + i + '" data-k="' + g.st + '"' + (vis.length ? '' : ' hidden') + '><div class="kqa-gh">' +
       (ed ? '<label class="kqa-c"><input type="checkbox" data-kqag="' + i + '" aria-label="' + esc(g.name + ' 묶음 고르기') + '"></label>' : '') +
       '<button type="button" class="kqa-tg" data-kqatog="' + i + '" aria-expanded="' + on + '" aria-controls="kqaB' + i + '">' + ic('down', 16) +
-        (free ? kind(g.st === 'back' ? '돌려받음' : '부른 분', g.st === 'back' ? 'bad' : '') : '') + '<b>' + esc(g.name) + '</b>' + (g.who && !g.who.joined && !g.who.gone ? kind('가입 전') : '') + '<span class="pt" title="' + esc(g.tip || g.path || '') + '">' + esc(g.path || (g.who && g.who.div) || '') + '</span><span class="ct">' + n0(vis.length) + '건</span></button>' +
-      '<b class="kqa-a">' + esc(won(sum(vis))) + '</b>' + progress(g, ed) + '</div>' +
-      (g.st === 'back' ? '<div class="kqa-gn">' + ln([esc(nim(C.nameOf(g.by))) + '이 ' + esc(md(g.at)) + '에 돌려보냈어요.', g.note ? '<q>' + esc(g.note) + '</q>' : '']) + '</div>' : '') +
-      '<div class="kqa-gb" id="kqaB' + i + '">' + g.rows.map(function (it) { return rowHtml(it, ed, g.mix); }).join('') + '</div></section>';
+        (g.st === 'back' ? kind('돌려받음', 'bad') : g.st === 'none' ? kind('정하기 전') : '') + '<b>' + esc(g.name) + '</b>' + (g.who && !g.who.joined && !g.who.gone ? kind('가입 전') : '') + '<span class="pt" title="' + esc(sub) + '">' + esc(sub) + '</span><span class="ct">' + n0(vis.length) + '건</span></button>' +
+      '<b class="kqa-a">' + esc(won(sum(vis))) + '</b>' + progress(g, ed, vis) + '</div>' +
+      (g.st === 'back' ? '<div class="kqa-gn">' + ln([esc(md(g.at)) + '에 돌려보냈어요.', g.note ? '<q>' + esc(g.note) + '</q>' : '']) + '</div>' : g.say ? '<div class="kqa-gn">' + ln(g.say) + '</div>' : '') +
+      '<div class="kqa-gb" id="kqaB' + i + '">' + g.rows.map(function (it) { return rowHtml(it, ed); }).join('') + '</div></section>';
   }
   function barHtml() {
     return '<div class="kqa-sel" id="kqaSel" role="region" aria-label="고른 줄"><span class="kqa-sn" id="kqaSn" aria-live="polite"></span>' +
@@ -314,7 +305,7 @@
     if (EL && EL.T === T) return EL;
     var by = {}; LIST.forEach(function (it) { by[it.id] = it; });
     EL = { T: T, by: by, all: $('kqaAll'), ta: $('kqaTa'), none: $('kqaNone'), bar: $('kqaSel'), g: all('.kqa-g', T).map(function (e) {
-      return { el: e, g: GR[Number(e.dataset.i)], tg: e.querySelector('.kqa-tg'), ct: e.querySelector('.ct'), am: e.querySelector('.kqa-gh .kqa-a'), cb: e.querySelector('[data-kqag]'), rows: all('.kqa-r', e).map(function (r) {
+      return { el: e, g: GR[Number(e.dataset.i)], tg: e.querySelector('.kqa-tg'), ct: e.querySelector('.ct'), pt: e.querySelector('.pt'), pp: e.querySelector('.pp'), am: e.querySelector('.kqa-gh .kqa-a'), cb: e.querySelector('[data-kqag]'), rows: all('.kqa-r', e).map(function (r) {
         var it = by[r.dataset.id]; return { el: r, it: it, cb: r.querySelector('[data-kqas]'), st: stage(it), hay: hayOf(it) };
       }) };
     }) };
@@ -324,27 +315,33 @@
   /** 거르기 · 찾기 · 고르기 · 펼치기를 화면에 맞춘다(다시 그리지 않고). */
   function sync() {
     var E = grab(); if (!E) return;
-    var fw = words(), nv = 0, can = 0, got = 0, open = 0, shown = 0, vis = {};
+    var fw = words(), nv = 0, can = 0, got = 0, any = 0, open = 0, shown = 0, vis = {};
     E.g.forEach(function (x) {
-      var n = 0, w = 0, c = 0, s = 0;
+      var n = 0, w = 0, c = 0, s = 0, L1 = [], o = isOpen(x.g) || fw.length > 0;
       x.rows.forEach(function (r) {
         var ok = inFil(F, r.st) && hit(r.hay, fw), on = !!SEL[r.it.id];
         r.el.hidden = !ok; r.el.classList.toggle('on', on);
         if (r.cb) r.cb.checked = on;
         if (!ok) return;
-        n++; w += Number(r.it.amount) || 0; vis[r.it.id] = 1;
+        n++; w += Number(r.it.amount) || 0; L1.push(r.it); if (o) vis[r.it.id] = 1;
         if (r.cb && !r.cb.disabled) { c++; if (on) s++; }
       });
-      x.el.hidden = !n; nv += n; can += c; got += s;
+      x.el.hidden = !n; nv += n; any += s;
+      if (o) { can += c; got += s; }      // 접어 둔 묶음은 「모두 고르기」에 들지 않는다(누를 때도 — change) — 안 보이는 줄까지 함께 맡기지 않게(남의 부서 것도, 이미 다른 분께 맡긴 것도)
       x.ct.textContent = n0(n) + '건'; x.am.textContent = won(w);
+      if (FREE[x.g.st]) { x.pt.textContent = x.pt.title = under(x.g, L1); x.pp.textContent = under2(x.g, L1); }
       tick(x.cb, s, c);
-      var o = isOpen(x.g) || fw.length > 0;
       x.el.classList.toggle('open', o); x.tg.setAttribute('aria-expanded', String(o));
       if (n) { shown++; if (o) open++; }
     });
-    tick(E.all, got, can);
+    tick(E.all, got, can); if (E.all && any && !E.all.checked) E.all.indeterminate = true;      // 고른 것이 접힌 묶음에만 있어도 「일부」
     if (E.ta) { var full = shown > 0 && open === shown; E.ta.setAttribute('aria-pressed', String(full)); E.ta.title = full ? '모두 접기' : '모두 펼치기'; E.ta.setAttribute('aria-label', E.ta.title); E.ta.querySelector('[data-lb]').textContent = E.ta.title; }
     E.T.hidden = !nv; E.none.hidden = nv > 0;
+    if (!nv) {      // 찾은 말이 없으면 「찾는 퀵이 없어요」라고 하지 않는다 — 퀵이 사라진 줄 안다. 「모두 정했다」는 담당자에게만, 확인이 필요한 퀵이 안 남았을 때만
+      var need = F === 'need' && !!E.bar, rest = need ? E.g.reduce(function (n, x) { return n + (x.g.st === 'unk' ? x.rows.length : 0); }, 0) : 0, put = E.g.some(function (x) { return x.g.st !== 'back' && !FREE[x.g.st]; });
+      var none = fw.length ? ['찾는 퀵이 없어요.', '찾는 말이나 단계를 바꿔 보세요.', '조건 지우기'] : rest ? ['맡길 분을 정할 퀵이 없어요.', FREE.unk[0] + ' ' + n0(rest) + '건은 전체에서 볼 수 있어요.', '전체 보기'] : need && put ? ['맡길 분을 모두 정했어요.', '정한 퀵은 전체에서 볼 수 있어요.', '전체 보기'] : ['이 단계에는 퀵이 없어요.', '다른 퀵은 전체에서 볼 수 있어요.', '전체 보기'];
+      ['.t', '.d', '.btn'].forEach(function (s, i) { E.none.querySelector(s).textContent = none[i]; });
+    }
     all('[data-kqaf]').forEach(function (b) { var on = b.dataset.kqaf === F; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     if (!E.bar) return;
     var L = picked(), hid = L.filter(function (it) { return !vis[it.id]; }).length;
@@ -369,98 +366,84 @@
   }
   function picked() { return LIST.filter(function (it) { return SEL[it.id] && !K.locked(it); }); }
   function unpick(ids) { ids.forEach(function (id) { delete SEL[id]; }); }
+  /** 묶음의 [사람 정하기]로 맡길 줄 — 그 가운데 고른 줄이 있으면 그 줄만, 없으면 모두. 두 건을 골랐는데 네 건이 넘어가지 않게. */
+  function ticked(L) { var on = L.filter(function (it) { return SEL[it.id]; }); return on.length ? on : L; }
 
-  /* ══════════════════ 사람 정하기 ══════════════════ */
-  var PK = null;            // 사람 정하기 창 { ids, on 고른 조직도 번호, q }
+  /* ══════════════════ 사람 정하기 ══════════════════
+     고른 줄을 조직도에서 고른 한 분께 맡긴다. 명세서에 적힌 부른 분은 권하지 않는다 — 누가 적을지는 담당자가 고른다(2026-12-30 사용자).
+     창 = 찾기 칸 + 조직도 나무(사업부 → 팀 → 센터·파트 → 사람) + 고른 분을 적는 줄. 찾는 말이 있으면 나무 대신 맞는 분만 소속과 함께 한 줄씩. */
+  var PK = null;            // { ids, on 고른 조직도 번호, q 찾는 말, open 펼친 부서 { 열쇠: 참 } }
+  var GIVEN = '*';          // 나무 맨 위 「이 달에 정한 분」의 열쇠
   function openable(ids) { var by = {}; ids.forEach(function (id) { by[id] = 1; }); return LIST.filter(function (it) { return by[it.id] && !K.locked(it); }); }
+  /** 이 달에 이미 맡긴 분들(조직도 차례) — 같은 분께 더 맡길 때 다시 찾지 않게. */
+  function given() { var by = {}; LIST.forEach(function (it) { if (it.org_id != null) by[it.org_id] = 1; }); return org().filter(function (o) { return by[o.id] && o.active !== false; }); }
+  function seat(o) { return [o.team || o.division, o.unit].filter(Boolean).join(' '); }
   function openPick(L) {
     if (!mgr()) return;
     L = openable(L.map(idOf));
     if (!L.length) { C.toast('결재 중이거나 결재가 끝난 내역이라 바꿀 수 없어요.', true); return; }
-    var names = L.map(function (it) { return dash(it.member); }).filter(function (v, i, a) { return a.indexOf(v) === i; }), asked = L.filter(function (it) { return it.requested_at; }).length;
-    var back = L.filter(function (it) { return it.org_id == null && it.returned_at; })[0], one = names.length === 1 ? suggest(names[0], back && back.returned_by).list : [];
-    var D = names.length === 1 ? depts(L) : [], mix = named(D).length > 1;      // 이름은 하나인데 부서가 여럿이면 다른 분일 수 있다
-    PK = { ids: L.map(idOf), on: null, q: '' };
-    show('사람 정하기', '',
-      '<div class="kqa-w">' + (back ? note('', 'left', ln([esc(nim(C.nameOf(back.returned_by))) + '이 돌려보냈어요.', back.return_note ? '<q>' + esc(back.return_note) + '</q>' : ''])) : '') +
-      (mix ? note('warn', 'users', ln('부서가 ' + n0(named(D).length) + '곳이에요. ' + D.map(function (d) { return (d.t || '부서 없음') + ' ' + n0(d.n) + '건'; }).join(', ') + '이에요. 다른 분이면 줄을 나눠 정해 주세요.')) : '') +
-      (asked ? note('warn', 'alert', ln('이미 요청을 보낸 퀵이 ' + n0(asked) + '건 있어요. 사람을 바꾸면 다시 요청해야 해요.')) : '') +
-      (one.length ? '<div class="kqa-lb">이 퀵을 부른 분</div><div class="kqa-cand" id="kqaSug" role="radiogroup" aria-label="이 퀵을 부른 분">' + one.map(candHtml).join('') + '</div>' : '') +
-      '<label class="kqa-lb" for="kqaPq">조직도에서 찾기</label><label class="field kqa-pq">' + ic('search', 15) + '<input id="kqaPq" type="search" autocomplete="off" placeholder="이름이나 팀"></label>' +
-      '<div class="kqa-cand big" id="kqaCand" role="radiogroup" aria-label="조직도"></div><div class="kqa-hint" id="kqaHint" role="status"></div></div>',
+    var had = L.filter(function (it) { return it.org_id != null; }), asked = had.filter(function (it) { return it.requested_at; }).length, back = L.filter(function (it) { return it.org_id == null && it.returned_at; })[0];
+    PK = { ids: L.map(idOf), on: null, q: '', open: {} };
+    PK.open[GIVEN] = given().length <= 5;                      // 많으면 접어 둔다 — 조직도가 창 아래로 밀려나지 않게
+    PK.open[R.DIV] = true;                                     // 맡기는 분은 거의 우리 사업부 분이라, 고른 줄이 어느 부서 것이든 이 사업부만 펼쳐 둔다(고르지는 않는다). 조직도에 없으면 모두 접힌다
+    show('사람 정하기', n0(L.length) + '건 · ' + won(sum(L)),
+      '<div class="kqa-w kqa-pk">' + (back ? note('', 'users', ln([esc(nim(C.nameOf(back.returned_by))) + '이 돌려보냈어요.', back.return_note ? '<q>' + esc(back.return_note) + '</q>' : ''])) : '') +
+      (asked && asked === had.length ? note('warn', 'alert', ln('이미 요청을 보낸 퀵이 ' + n0(asked) + '건 있어요. 사람을 바꾸면 다시 요청해야 해요.'))
+        : had.length && L.length > 1 ? note('warn', 'alert', ln('이미 맡길 분을 정한 퀵이 ' + n0(had.length) + '건 있어요. ' + (asked ? '요청을 보낸 ' + n0(asked) + '건은 사람을 바꾸면 다시 요청해야 해요.' : '고른 분으로 바뀌어요.'))) : '') +
+      '<label class="field kqa-pq">' + ic('search', 15) + '<input id="kqaPq" type="search" autocomplete="off" enterkeyhint="search" placeholder="이름이나 팀 찾기" aria-label="조직도에서 이름이나 팀으로 찾기"></label>' +
+      '<div class="kqa-cand" id="kqaCand" role="radiogroup" aria-label="조직도"></div><div class="kqa-hint" id="kqaHint" role="status"></div></div>',
       foot('<button type="button" class="btn pri" id="kqaPut" disabled>이분으로 정하기</button><button type="button" class="btn" data-close>취소</button>'));
-    $('pSub').innerHTML = C.dnJoin([n0(L.length) + '건', won(sum(L)), '부른 분 ' + (names.length > 1 ? n0(names.length) + '명' : names[0] || '없음'), mix || !named(D).length ? '' : named(D)[0].t].filter(Boolean).map(esc));      // 좁은 화면에서 줄이 바뀌어도 「·」가 끝에 홀로 남지 않게
     candPaint(); pickPaint();
     if (window.innerWidth > 900) setTimeout(function () { var i = $('kqaPq'); if (i && PK) i.focus({ preventScroll: true }); }, 60);
   }
-  function candHtml(o) {
-    var on = PK && same(PK.on, o.id), pos = o.role || o.rank || '', at = [o.division, o.team, o.unit].filter(Boolean).join(' ');
-    return '<button type="button" class="acand-i" role="radio" aria-checked="' + on + '" data-kqap="' + esc(o.id) + '"><b>' + esc(o.name) + '</b><span title="' + esc(at) + '">' + esc([pos, [o.team || o.division, o.unit].filter(Boolean).join(' ')].filter(Boolean).join(' · ')) + '</span>' +
-      (o.username ? '' : kind('가입 전')) + '<em aria-hidden="true">' + ic('check', 16) + '</em></button>';
+  /** 사람 한 줄 — at = 소속도 적는다(찾은 분 · 이 달에 정한 분). 나무 안에서는 윗줄이 소속이라 직책이나 직급만. */
+  function candHtml(o, at) {
+    return '<button type="button" class="acand-i" role="radio" aria-checked="' + (!!PK && same(PK.on, o.id)) + '" data-kqap="' + esc(o.id) + '"><b>' + esc(o.name) + '</b><span title="' + esc([o.division, o.team, o.unit].filter(Boolean).join(' ')) + '">' +
+      esc([o.role || o.rank || '', at ? seat(o) : ''].filter(Boolean).join(' · ')) + '</span>' + (o.username ? '' : kind('가입 전')) + '<em aria-hidden="true">' + ic('check', 16) + '</em></button>';
+  }
+  /** 조직도 나무 — 접힌 곳도 미리 그려 두고 누르면 보이기만 한다(다시 그리면 보던 자리를 잃는다). */
+  function treeHtml() {
+    var mine = given();
+    var node = function (key, cls, name, n, inner) {
+      var on = !!PK.open[key];
+      return '<div class="kqa-nd ' + cls + (on ? ' open' : '') + '"><button type="button" class="kqa-nb" data-kqan="' + esc(key) + '" aria-expanded="' + on + '">' + ic('down', 16) + '<b>' + esc(name) + '</b><span>' + n0(n) + '명</span></button><div class="kqa-ni">' + inner + '</div></div>';
+    };
+    var walk = function (d) { return function (x) { return node(x.key, 'd' + d, x.name, x.n, x.people.map(function (o) { return candHtml(o); }).join('') + x.kids.map(walk(d + 1)).join('')); }; };
+    return (mine.length ? node(GIVEN, 'd1 gv', '이 달에 정한 분', mine.length, mine.map(function (o) { return candHtml(o, true); }).join('')) : '') + R.orgTree(org()).map(walk(1)).join('');
+  }
+  /** 부서 줄을 누름 — 펼치고 접는다. 긴 부서를 내려 보다가 접으면 그 부서 줄이 맨 위에 남게. */
+  function fold(b) {
+    var g = b.parentNode, box = $('kqaCand'), on = PK.open[b.dataset.kqan] = !PK.open[b.dataset.kqan];
+    g.classList.toggle('open', on); b.setAttribute('aria-expanded', String(on));
+    if (!on && box.scrollTop > g.offsetTop) box.scrollTop = g.offsetTop;
   }
   var CAND_MAX = 40;
   function candPaint() {
-    var box = $('kqaCand'); if (!box || !PK) return;
-    var L = window.Filer.candidates(org(), { isCar: C.isCar, q: PK.q }).map(function (x) { return x.row; });
-    box.innerHTML = L.length ? L.slice(0, CAND_MAX).map(candHtml).join('') + (L.length > CAND_MAX ? '<div class="kqa-more" id="kqaMore">더 찾으려면 이름을 적어 주세요.</div>' : '') : '<div class="kqa-more" id="kqaMore">조직도에서 찾지 못했어요. 이름이나 팀을 다시 확인해 주세요.</div>';
+    var box = $('kqaCand'), L; if (!box || !PK) return;
+    if (!R.norm(PK.q)) box.innerHTML = treeHtml() || '<div class="kqa-more">조직도를 불러오지 못했어요. 새로고침한 뒤 다시 해 주세요.</div>';
+    else {
+      L = window.Filer.candidates(org(), { isCar: C.isCar, q: PK.q }).map(function (x) { return x.row; });
+      box.innerHTML = L.length ? L.slice(0, CAND_MAX).map(function (o) { return candHtml(o, true); }).join('') + (L.length > CAND_MAX ? '<div class="kqa-more" id="kqaMore">더 찾으려면 이름을 적어 주세요.</div>' : '') : '<div class="kqa-more" id="kqaMore">조직도에서 찾지 못했어요. 이름이나 팀을 다시 확인해 주세요.</div>';
+    }
     box.scrollTop = 0;
   }
   function pickPaint() {
     var o = PK && K.orgRow(PK.on), h = $('kqaHint'), b = $('kqaPut'); if (!h) return;
     all('#pBody [data-kqap]').forEach(function (e) { e.setAttribute('aria-checked', String(!!o && same(e.dataset.kqap, o.id))); });
-    h.innerHTML = o ? '<b>' + esc(o.name) + '</b>' + esc([o.role || o.rank || '', [o.team || o.division, o.unit].filter(Boolean).join(' ')].filter(Boolean).map(function (s) { return ' · ' + s; }).join('')) +
+    h.innerHTML = o ? '<div class="t"><b>' + esc(o.name) + '</b>' + esc([o.role || o.rank || '', seat(o)].filter(Boolean).map(function (s) { return ' · ' + s; }).join('')) + '</div>' +
       (o.username ? '' : '<p>' + ln('아직 포털에 가입하지 않은 분이에요. ' + (o.email || !('email' in o) ? '요청을 보내면 회사 메일로 가입하는 길을 함께 알려 드려요.' : '회사 메일도 없어서 직접 알려 주셔야 해요.')) + '</p>') : '<span class="dim">정할 분을 골라 주세요.</span>';
     if (b) b.disabled = !o || b.dataset.was != null;      // was = 정하는 중이라 막아 둠(lock)
   }
-  /** 줄들을 그분으로 — 끝나면 창을 닫고 새로 받는다. b = 목록에서 바로 누른 단추(창이 없다 — 못 했으면 다시 누를 수 있게). */
-  function put(ids, o, b) {
-    var w = b ? null : WIN;
-    if (b) b.disabled = true; else lock(true);
+  /** 줄들을 그분으로 — 끝나면 창을 닫고 새로 받는다. */
+  function put(ids, o) {
+    var w = WIN;
+    lock(true);
     sending(K.rpc('quick_assign', { p_ids: ids, p_org_id: Number(o.id) })).then(function (n) {
       unpick(ids);
       if (live(w)) { PK = null; shut(w); }
       C.toast(nim(o.name) + '으로 ' + n0(Number(n) || ids.length) + '건을 정했어요.');
-      return refresh(ids, b ? 700 : 0);      // 목록에서 바로 정하면 다음 묶음의 같은 단추가 그 자리로 올라온다
-    }, function (e) { if (b) b.disabled = false; fail(e, w); });
-  }
-
-  /* ── 한 번에 정하기 — 이름이 조직도의 한 분과만 맞는 줄 ── */
-  var BK = null;            // { list:[{ g, o, ids, amount, off }], n 정한 줄 수, bad:[…] }
-  function openBulk() {
-    var L = GR.filter(function (g) { return g.st === 'none' && g.sug.sure; });
-    if (!mgr() || !L.length) return;
-    BK = { list: L.map(function (g) { return { g: g, o: g.sug.sure, ids: g.rows.map(idOf), amount: sum(g.rows), off: false }; }) };
-    show('한 번에 정하기', '이름이 조직도의 한 분과만 맞는 퀵이에요', '<div class="kqa-w"><p class="kqa-p">' + ln('부른 분과 정할 분을 확인해 주세요. 다른 분이면 체크를 빼 주세요.') + '</p><div class="kqa-list">' + BK.list.map(function (x, i) {
-      return '<label class="kqa-br"><input type="checkbox" data-kqab="' + i + '" checked><span class="t"><b>' + esc(x.g.name) + '</b>' + (x.g.path ? ' <span class="dim" title="' + esc(x.g.tip || x.g.path) + '">' + esc(x.g.path) + '</span>' : '') + '</span><span class="kqa-bm">' + esc(won(x.amount)) + '</span>' +
-        '<span class="u"><i aria-hidden="true">→</i> <span class="x" title="' + esc(whoLine(x.o)) + '">' + C.dn(whoLine(x.o)) + '</span>' + (x.o.username ? '' : ' ' + kind('가입 전')) + '</span><span class="v">' + n0(x.ids.length) + '건</span></label>';
-    }).join('') + '</div></div>', foot('<button type="button" class="btn pri" id="kqaBulk"></button><button type="button" class="btn" data-close>취소</button>'));
-    bulkPaint();
-  }
-  function whoLine(o) { return [o.name + (o.role || o.rank ? ' ' + (o.role || o.rank) : ''), [o.team || o.division, o.unit].filter(Boolean).join(' ')].filter(Boolean).join(' · '); }
-  function bulkPaint() {
-    var b = $('kqaBulk'), n = BK ? BK.list.reduce(function (s, x) { return s + (x.off ? 0 : x.ids.length); }, 0) : 0; if (!b) return;
-    b.textContent = n0(n) + '건 정하기'; b.disabled = !n;
-  }
-  /** 사람마다 하나씩 — 하나가 막혀도 나머지는 간다. 끝에 몇 건 됐는지와 못 한 까닭을 보인다. */
-  function runBulk() {
-    var J = BK, w = WIN; if (!J || J.busy || busy()) return;
-    var go = J.list.filter(function (x) { return !x.off; }), done = [], bad = [], ids = [];
-    J.busy = true; lock(true);
-    all('#pBody input').forEach(function (e) { e.disabled = true; });
-    sending(go.reduce(function (p, x) {
-      return p.then(function () { return K.rpc('quick_assign', { p_ids: x.ids, p_org_id: Number(x.o.id) }).then(function () { done.push(x); ids = ids.concat(x.ids); }, function (e) { bad.push({ x: x, why: K.say(e) }); }); });
-    }, Promise.resolve())).then(function () {
-      if (BK === J) BK = null;
-      unpick(ids);
-      var mine = live(w), say = done.length ? n0(ids.length) + '건을 정했어요.' : '정하지 못했어요.';
-      if (!bad.length) { shut(w); C.toast(say); }
-      else if (mine) {
-        $('pBody').innerHTML = '<div class="kqa-w">' + note(done.length ? 'warn' : 'bad', 'alert', '<b>' + say + '</b>' + (done.length ? ' ' + n0(bad.reduce(function (s, b) { return s + b.x.ids.length; }, 0)) + '건은 정하지 못했어요.' : '')) +
-          '<div class="kqa-list">' + bad.map(function (b) { return '<div class="kqa-br no"><span class="t"><b>' + esc(b.x.g.name) + '</b></span><span class="kqa-bm">' + n0(b.x.ids.length) + '건</span><span class="u">' + esc(C.endDot(b.why)) + '</span></div>'; }).join('') + '</div></div>';
-        $('pFoot').innerHTML = foot('<button type="button" class="btn" data-close>닫기</button>');
-      } else C.toast(say + ' 정하지 못한 퀵이 있어요.', true);
       return refresh(ids);
-    });
+    }, function (e) { fail(e, w); });
   }
 
   /* ── 사람 빼기 · 지우기 — 확인 창 ── */
@@ -633,7 +616,7 @@
   var DT = null;            // { id, v0 처음 사용내역 }
   function openRow(id) {
     var it = LIST.filter(function (x) { return same(x.id, id); })[0]; if (!it) return;
-    var s = K.stateOf(it), lk = K.locked(it), ed = mgr() && !lk, w = K.whoOf(it), d = K.docById(it.approval_id), x = K.asItem(it), tx = K.textOf(it), a = R.place(x.from), b = R.place(x.to);
+    var s = stateOf(it), lk = K.locked(it), ed = mgr() && !lk, w = K.whoOf(it), d = K.docById(it.approval_id), x = K.asItem(it), tx = K.textOf(it), a = R.place(x.from), b = R.place(x.to);
     var kv = function (k, v) { return v ? '<div class="kv"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>' : ''; };
     var at = function (p) { return p.who || p.addr ? '<b>' + esc(p.who || p.addr) + '</b>' + (p.who && p.addr ? '<br><span class="dim">' + esc(p.addr) + '</span>' : '') : ''; };
     var opts = [dash(it.cargo), dash(it.delivery)].filter(Boolean).map(esc), extra = Number(it.actual) ? ' <span class="dim">고객요금 ' + esc(won(it.fare)) + ', 실비 ' + esc(won(it.actual)) + '</span>' : '';
@@ -643,7 +626,7 @@
       (lk ? note('', 'stamp', esc(lockWhy(it)) + '.') : '') +
       (ed ? '<label class="kqa-lb" for="kqaPu">사용내역</label><textarea class="inp kin" id="kqaPu" rows="3" maxlength="' + K.MAX_LEN + '" placeholder="무엇을 왜 보냈는지 적어 주세요">' + esc(tx) + '</textarea><div class="kqa-cnt"><span>받은 분 대신 적을 수 있어요.</span><span id="kqaPuN">' + n0(tx.length) + '/' + K.MAX_LEN + '</span></div>'
         : '<div class="kqa-lb">사용내역</div><div class="kqa-tx' + (R.blank({ purpose: tx }) ? ' no' : '') + '">' + esc(R.blank({ purpose: tx }) ? '아직 적지 않았어요.' : tx) + '</div>') +
-      kv('담당자', (w ? '<b>' + esc(w.name) + '</b>' + (w.rank ? ' ' + esc(w.rank) : '') + (w.joined || w.gone ? '' : ' ' + kind('가입 전')) + (w.path ? '<br><span class="dim">' + esc(w.path) + '</span>' : '') : '<span class="dim">아직 정하지 않았어요.</span>') +
+      kv('맡은 분', (w ? '<b>' + esc(w.name) + '</b>' + (w.rank ? ' ' + esc(w.rank) : '') + (w.joined || w.gone ? '' : ' ' + kind('가입 전')) + (w.path ? '<br><span class="dim">' + esc(w.path) + '</span>' : '') : '<span class="dim">아직 정하지 않았어요.</span>') +
         (ed ? '<button type="button" class="btn sm kqa-chg" data-kqachg>' + (w ? '사람 바꾸기' : '사람 정하기') + '</button>' : '')) +
       kv('돌려보냄', it.returned_at ? ln([esc(nim(C.nameOf(it.returned_by || ''))) + '이 ' + esc(md(it.returned_at)) + '에 돌려보냈어요.', it.return_note ? '<q>' + esc(it.return_note) + '</q>' : '']) : '') +
       kv('작성 요청', it.requested_at ? esc(stamp(it.requested_at)) + (it.requested_by ? ' <span class="dim">' + esc(nim(C.nameOf(it.requested_by))) + '</span>' : '') : w ? '<span class="dim">아직 보내지 않았어요.</span>' : '') +
@@ -678,7 +661,7 @@
 
   /* ══════════════════ 거래명세서 올리기 ══════════════════
      고르기 → 읽기(이 컴퓨터 안에서) → 미리 셈(서버, 쓰지 않음) → [n건 올리기]. 못 읽은 줄은 까닭과 함께 늘 보인다. */
-  var UP = null;            // { seq, step:'pick'|'read'|'bad'|'view', name, book, s 시트, c 달, rows, filled, dry, st:'dry'|'ok'|'bad', err }
+  var UP = null;            // { seq, step:'pick'|'read'|'bad'|'view', name, book, s 시트, c 달, rows, filled, fill · fillD 빈 칸만 채울 수(사용내역 · 부서명), dry, st:'dry'|'ok'|'bad', err }
   var XL_P = null;
   /** SheetJS 는 올리기 창에서만 싣는다. 못 받으면 다음에 다시(세션 동안 막히지 않게). */
   function ensureXlsx() {
@@ -699,7 +682,7 @@
     return '<div class="drop" id="' + id + '"><div class="dico">' + ic('upload', 22) + '</div><div class="dt">퀵 거래명세서를 올려 주세요</div><div class="dd">' + (window.innerWidth <= 900 ? '퀵 회사에서 받은 엑셀 파일을 골라 주세요.' : '퀵 회사에서 받은 엑셀을 여기에 끌어 놓거나 파일을 골라 주세요.') + '</div>' + fileBtn('파일 고르기', 'pri') + '</div>';
   }
   function firstUp() {
-    return '<div class="kqa-first">' + dropHtml('kqaDrop') + '<ol class="kqa-steps">' + [['명세서 올리기', '언제, 어디로, 얼마인지 줄마다 저절로 읽어요.'], ['사람 정하기', '이름이 조직도와 맞으면 한 번에 정할 수 있어요.'], ['작성 요청 보내기', '쓴 분에게 사용내역을 적어 달라고 알려요.']].map(function (s, i) {
+    return '<div class="kqa-first">' + dropHtml('kqaDrop') + '<ol class="kqa-steps">' + [['명세서 올리기', '언제, 어디로, 얼마인지 줄마다 저절로 읽어요.'], ['사람 정하기', '줄을 고르고 조직도에서 맡길 분을 정해요.'], ['작성 요청 보내기', '정한 분에게 사용내역을 적어 달라고 알려요.']].map(function (s, i) {
       return '<li><i>' + (i + 1) + '</i><div><b>' + s[0] + '</b><span>' + s[1] + '</span></div></li>';
     }).join('') + '</ol></div>';
   }
@@ -734,10 +717,10 @@
       U.step = 'bad'; U.err = /[가-힣]/.test(String((e && e.message) || '')) ? e.message : '파일을 읽지 못했어요. 파일이 열려 있으면 닫고 다시 해 주세요'; upShow();
     });
   }
-  /** 시트를 고름 — 다른 시트에 적힌 사용내역을 얹고, 그 시트의 달로 맞춘 뒤 미리 센다. */
+  /** 시트를 고름 — 다른 시트에 적힌 사용내역을 얹고 빈 부서명(「-」)을 채운 뒤, 그 시트의 달로 맞춰 미리 센다. */
   function upSheet(i) {
     var U = UP, s = U.book.sheets[i], m = R.mergePurposes(U.book.sheets, i);
-    U.s = i; U.rows = m.rows; U.filled = m.filled; U.c = s.cycle || cyc();
+    U.s = i; U.rows = R.fillDepts(m.rows, U.book.sheets, i, R.homes(org())); U.own = R.fillDepts(m.rows, U.book.sheets, i, R.homes([])); U.filled = m.filled; U.c = s.cycle || cyc();      // own = 파일에 적힌 부서명만(조직도로 짐작한 것 빼고)
     if (U.step === 'view') upView();      // 다른 시트로 바꿈 — 처음이면 셈이 올 때까지 「읽고 있어요」를 둔다(upReady)
     upDry();
   }
@@ -749,9 +732,10 @@
     var s = U.book.sheets[U.s], P = R.period(U.c) || {};
     return s.dFrom === 'head' && s.cycle === U.c && s.d0 && s.d1 ? { lo: s.d0, hi: s.d1 } : { lo: P.lo, hi: P.hi };
   }
-  function upArgs(U, dry) { var p = upSpan(U); return { p_cycle: U.c, p_d0: p.lo, p_d1: p.hi, p_file: U.name, p_rows: U.rows, p_dry: dry }; }
+  /** 올릴 때는 — 값이 바뀐 줄에서 조직도로 짐작한 부서명을 뺀다(U.keep). 서버는 바뀐 줄을 보낸 값으로 고쳐, 이미 적혀 있는 부서명을 짐작이 덮는다. */
+  function upArgs(U, dry) { var p = upSpan(U); return { p_cycle: U.c, p_d0: p.lo, p_d1: p.hi, p_file: U.name, p_rows: dry || !U.keep ? U.rows : U.rows.map(function (x, i) { return U.keep[i] ? Object.assign({}, x, { dept: '' }) : x; }), p_dry: dry }; }
   function upDry() {
-    var U = UP, n = ++U.seq; U.dry = null; U.st = 'dry'; U.err = '';
+    var U = UP, n = ++U.seq; U.dry = null; U.keep = null; U.st = 'dry'; U.err = '';
     if (U.rows.length > (R.MAX_ROWS || 1000)) { U.st = 'bad'; U.stop = true; U.err = '한 번에 ' + n0(R.MAX_ROWS || 1000) + '줄까지 올릴 수 있어요. 파일을 나눠 주세요'; upReady(U); upPaint(); return; }
     if (U.step === 'view') upPaint(); else setTimeout(function () { if (upLive(U, n) && U.step !== 'view') { upReady(U); upPaint(); } }, UP_WAIT);
     // 그 달 줄은 늘 새로 받아 그 답으로만 센다 — 「이 명세서에 없는 줄」을 옛 자료로 세면 두 번 들어간 퀵을 놓친다. 못 받으면(null) 바탕에는 옛 줄이 남아 있으므로 itemsOf 로 세지 않는다
@@ -762,8 +746,11 @@
       if (!have) { U.st = 'bad'; U.stop = false; U.err = R.short(U.c) + '에 이미 있는 퀵을 확인하지 못했어요. 잠시 후 다시 해 주세요'; upPaint(); return; }
       have.forEach(function (it) { by[it.id] = it; });
       U.dry = o[0]; U.st = 'ok'; U.gone = upGone(U, have); U.out = upOut(U);
-      // 이미 있는 줄 가운데 사용내역이 비어 있어 이 파일로 채울 수 있는 것
-      U.fill = (o[0].rows || []).filter(function (r) { var it = r.r === 'same' && by[r.id], x = U.rows[r.i]; return it && x && !K.locked(it) && R.blank(it) && !R.blank(x); }).length;
+      // 부른 분이 다른 분으로 바뀐 줄은 빼고(callers = 다른 분의 수) — 적혀 있던 부서명은 앞사람 것이라 새 분의 부서로 고친다
+      U.keep = {}; (o[0].rows || []).forEach(function (r) { var it = r.r === 'changed' && by[r.id]; if (it && dash(it.dept) && !dash((U.own[r.i] || {}).dept) && R.callers([it, U.rows[r.i]]) < 2) U.keep[r.i] = 1; });
+      // 이미 있는 줄 가운데 비어 있어 이 파일로 채울 수 있는 것 — 사용내역 · 부서명(서버도 이미 있는 줄은 빈 칸만 채운다)
+      var can = function (f) { return (o[0].rows || []).filter(function (r) { var it = r.r === 'same' && by[r.id], x = U.rows[r.i]; return it && x && !K.locked(it) && f(it, x); }).length; };
+      U.fill = can(function (it, x) { return R.blank(it) && !R.blank(x); }); U.fillD = can(function (it, x) { return !dash(it.dept) && !!dash(x.dept); });
       upPaint();
     }, function (e) { if (!upLive(U, n)) return; upReady(U); U.st = 'bad'; U.stop = false; U.err = upSay(U, e); upPaint(); });
   }
@@ -820,15 +807,17 @@
       '<div id="kqaUpMore"></div><details class="kqa-pv" id="kqaUpPv"><summary>읽은 줄 ' + n0(s.rows.length) + '건 보기</summary><div class="kqa-list" id="kqaUpL"></div></details></div>';
     $('pFoot').innerHTML = foot('<button type="button" class="btn pri" id="kqaUpGo" disabled>올리기</button><button type="button" class="btn" data-close>취소</button>');
   }
+  /** 새 줄 없이 빈 칸만 채울 때의 말 — 「사용내역 2건」 · 「부서명 3건」 · 「사용내역 2건, 부서명 3건」. 채울 것이 없으면 ''. */
+  function upFills(U) { return [U.fill ? '사용내역 ' + n0(U.fill) + '건' : '', U.fillD ? '부서명 ' + n0(U.fillD) + '건' : ''].filter(Boolean).join(', '); }
   function upCount(d) { return d ? { add: Number(d.added) || 0, chg: Number(d.changed) || 0, same: Number(d.same) || 0, lock: Number(d.locked) || 0, other: Number(d.other) || 0 } : null; }
   function upLock(c) { return '결재에 올라간 ' + n0(c.lock) + '건은 이 명세서와 값이 달라요. 고치지 않고 그대로 둬요.'; }
   var UTAG = { 'new': ['새 줄', 'ok'], changed: ['바뀐 줄', 'warn'], same: ['이미 있음', 'dim'], locked: ['결재에 올라감', 'warn'], other: ['다른 달에 있음', 'dim'] };
   function upPaint() {
     var U = UP, m = $('kqaUpMsg'), b = $('kqaUpGo'); if (!U || !m || !b) return;
-    var c = upCount(U.dry), put1 = function (k) { $('kqaU_' + k).textContent = c ? n0(c[k]) : '–'; }, fill = (c && U.fill) || 0, n = c ? c.add + c.chg : 0;
+    var c = upCount(U.dry), put1 = function (k) { $('kqaU_' + k).textContent = c ? n0(c[k]) : '–'; }, fill = c ? upFills(U) : '', n = c ? c.add + c.chg : 0;
     ['add', 'chg', 'same'].forEach(put1);
     var say = U.st === 'dry' ? [' ', '', 'check'] : U.st === 'bad' ? [C.endDot(U.err), 'bad', 'alert']
-      : n ? [(c.add ? n0(c.add) + '건을 새로 넣어요.' : '') + (c.chg ? (c.add ? ' ' : '') + '바뀐 ' + n0(c.chg) + '건은 이 명세서 값으로 고쳐요.' : ''), 'ok', 'check'] : fill ? ['새 줄은 없고, 비어 있던 사용내역 ' + n0(fill) + '건을 채워요.', 'ok', 'check']
+      : n ? [(c.add ? n0(c.add) + '건을 새로 넣어요.' : '') + (c.chg ? (c.add ? ' ' : '') + '바뀐 ' + n0(c.chg) + '건은 이 명세서 값으로 고쳐요.' : ''), 'ok', 'check'] : fill ? ['새 줄은 없고, 비어 있던 ' + fill + '을 채워요.', 'ok', 'check']
       : c.lock ? [upLock(c) + (c.same || c.other ? ' 나머지는 이미 올린 내역이에요.' : ''), 'warn', 'stamp'] : ['모두 이미 올린 내역이에요.', 'warn', 'alert'];      // 올릴 것이 없는 진짜 까닭부터
     m.className = 'kqa-no kqa-msg' + (say[1] ? ' ' + say[1] : '') + (U.st === 'dry' ? ' wait' : ''); m.innerHTML = ic(say[2], 16) + '<span>' + ln(say[0]) + '</span>' + (U.st === 'bad' && !U.stop ? '<button type="button" class="btn sm" data-kqaupre>다시 확인</button>' : '');
     var by = {}; ((U.dry && U.dry.rows) || []).forEach(function (r) { by[r.i] = r; });
@@ -839,21 +828,21 @@
     more.innerHTML = !c ? '' : (out.length ? note('warn', 'cal', ln('고른 달(' + R.span(U.c) + ')이 아닌 날짜가 ' + n0(out.length) + '건 있어요. 넣을 달이 맞는지 확인해 주세요.'), 'kqaUpOut') : '') +
       (gone.length ? '<div class="kqa-no warn kqa-gone" id="kqaUpGone">' + ic('alert', 16) + '<span>' + ln(R.short(U.c) + '에 이미 있는 ' + n0(gone.length) + '건(' + won(sum(gone.map(function (g) { return g.it; }))) + ')은 이 명세서에 없어요. 나눠 올린 것이면 그대로 두고, 취소된 퀵이면 ' + (n || fill ? '올린 뒤 ' : '') + '목록에서 지워 주세요.' +
         (tw ? ' 그 가운데 ' + n0(tw) + '건은 같은 분이 같은 때 부른 새 줄이 있어요. 요금만 고친 같은 퀵이면 두 번 들어가니 하나만 남겨 주세요.' : '')) + '</span><details class="kqa-pv"><summary>그 ' + n0(gone.length) + '건 보기</summary><div class="kqa-list">' +
-        gone.map(function (g) { return upLi(g.it, chip(K.stateOf(g.it)), false, g.twin ? '같은 때 새로 들어올 줄은 ' + won(g.twin.amount) + '이에요.' : ''); }).join('') + '</div></details></div>' : '') +
+        gone.map(function (g) { return upLi(g.it, chip(stateOf(g.it)), false, g.twin ? '같은 때 새로 들어올 줄은 ' + won(g.twin.amount) + '이에요.' : ''); }).join('') + '</div></details></div>' : '') +
       (c.lock && (n || fill) ? note('warn', 'stamp', ln(upLock(c))) : '') + (c.other ? note('', 'cal', n0(c.other) + '건은 이미 ' + (cs.length ? esc(cs.map(R.label).join(', ')) : '다른 달') + '에 들어 있어 그대로 둬요.') : '');
     $('kqaUpL').innerHTML = U.rows.map(function (x, i) { var t = by[i] && UTAG[by[i].r]; return upLi(x, t ? '<span class="st ' + t[1] + '">' + t[0] + '</span>' : '', far[i]); }).join('');
-    b.textContent = c && c.add ? n0(n) + '건 올리기' : c && c.chg ? '바뀐 ' + n0(c.chg) + '건 올리기' : fill ? '사용내역 ' + n0(fill) + '건 채우기' : '올리기';
+    b.textContent = c && c.add ? n0(n) + '건 올리기' : c && c.chg ? '바뀐 ' + n0(c.chg) + '건 올리기' : fill ? fill + ' 채우기' : '올리기';
     b.disabled = U.st !== 'ok' || !(n || fill);
   }
   function upGo() {
     var U = UP; if (!U || U.st !== 'ok' || $('kqaUpGo').disabled || busy()) return;
-    var c = U.c, fill = U.fill || 0;
+    var c = U.c, fill = upFills(U);
     lock(true); all('#pBody input,#pBody select').forEach(function (e) { e.disabled = true; });
     sending(K.rpc('quick_upload', upArgs(U, false))).then(function (j) {
       var x = upCount(j), ids = (j.rows || []).filter(function (r) { return r.id != null && (r.r === 'new' || r.r === 'changed'); }).map(function (r) { return r.id; });
       if (UP === U) UP = null;
       var here = live(U.w); shut(U.w);
-      C.toast((x.add || x.chg ? [x.add ? n0(x.add) + '건을 올렸어요.' : '', x.chg ? '바뀐 ' + n0(x.chg) + '건을 고쳤어요.' : ''].filter(Boolean).join(' ') : fill ? '사용내역 ' + n0(fill) + '건을 채웠어요.' : (x.same ? n0(x.same) + '건이 ' : '') + '이미 들어 있어요.'));      // 앞서 누른 것이 들어갔는데 답만 끊긴 때
+      C.toast((x.add || x.chg ? [x.add ? n0(x.add) + '건을 올렸어요.' : '', x.chg ? '바뀐 ' + n0(x.chg) + '건을 고쳤어요.' : ''].filter(Boolean).join(' ') : fill ? fill + '을 채웠어요.' : (x.same ? n0(x.same) + '건이 ' : '') + '이미 들어 있어요.'));      // 앞서 누른 것이 들어갔는데 답만 끊긴 때
       if (c === cyc() || !here || !onView('ka_items')) return refresh(c === cyc() ? ids : null);
       return K.loadMonth(c, true).then(function () { location.hash = '#/ka_items/' + c; });      // 다른 달에 넣었으면 그 달로 — 그 사이 창을 닫고 딴 일을 하면 데려가지 않는다
     }, function (e) {
@@ -870,7 +859,7 @@
     L.forEach(function (it) { var k = R.norm(it.corp || ''); if (!k || k === '-') return; n[k] = (n[k] || 0) + 1; if (!corp || n[k] > n[corp]) corp = k; });
     try {
       var x = window.QuickSheet.monthBytes({ cycle: c, d0: P.d0, d1: P.d1, corp: corp, rows: L.map(function (it) {
-        var w = K.whoOf(it); return Object.assign({}, it, { owner: w ? w.name : '', div: w ? w.div : '', team: w ? w.path : '', st: K.stateOf(it).t, purpose: K.textOf(it) });
+        var w = K.whoOf(it); return Object.assign({}, it, { owner: w ? w.name : '', div: w ? w.div : stage(it) === 'oth' ? HOMES.of(it).div : stage(it) === 'unk' ? FREE.unk[0] : '', team: w ? w.path : '', st: stateOf(it).t, purpose: K.textOf(it) });      // 다른 부서 것은 그 부서 시트로 · 소속을 모르는 것도 따로
       }) }, window.Xlsx);
       C.saveBlob(x.bytes, '퀵_사용내역_' + c + (mgr() ? '_전체' : '') + '.xlsx');
       C.toast('엑셀을 다운로드해요.');
@@ -925,10 +914,11 @@
     if (C.isMulti()) return C.singleOnly(title, '퀵');
     var w = K.waitView(title); if (w) return w;
     css();
+    HOMES = R.homes(org());
     var c = cyc(), items = seen(K.itemsOf(c) || []), P = K.period(c), byName = function (x, y) { return C.ownerLabel(x).localeCompare(C.ownerLabel(y), 'ko') || (Number(x.seq) || 1) - (Number(y.seq) || 1) || x.id - y.id; };
     var docs = finDocs().filter(function (a) { return C.orgMatch(a); }).sort(byName), at = function (st) { return docs.filter(function (a) { return a.status === st; }); };
     var done = at('approved'), going = at('submitted'), rej = at('rejected'), wd = at('withdrawn');
-    var pre = notYet(items).filter(function (x) { return C.orgMatch(x.w.gone ? '' : asFiler(x.w)); }), free = mgr() ? items.filter(function (it) { return it.org_id == null; }).length : 0;
+    var pre = notYet(items).filter(function (x) { return C.orgMatch(x.w.gone ? '' : asFiler(x.w)); }), free = mgr() ? counts(items).need : 0;
     // 「상신 전」은 사람 수 — 회수한 문서와 아직 안 올린 줄이 함께 있는 분을 두 번 세지 않는다
     var late = {}, back = {}; wd.forEach(function (a) { late[a.username] = back[a.username] = 1; }); pre.forEach(function (x) { late[x.w.username || 'o:' + x.w.id] = 1; });
     var nLate = Object.keys(late).length, nWd = Object.keys(back).length;
@@ -941,7 +931,7 @@
       fact('결재 중', n0(going.length) + '<small>건</small>', '결재자 차례를 기다리는 중', going.length > 0) + fact('반려', n0(rej.length) + '<small>건</small>', '고쳐서 다시 상신해야 함', rej.length > 0) +
       fact('상신 전', n0(nLate) + '<small>명</small>', '받은 퀵이 있는데 상신 전' + (nWd ? '(회수 ' + n0(nWd) + '명 포함)' : ''), nLate > 0) +
       (prt ? fact('출력', n0(prt.p) + '<small>/ ' + n0(prt.n) + '건</small>', prt.n - prt.p ? '미출력 ' + n0(prt.n - prt.p) + '건' : prt.n ? '모두 출력함' : '결재 완료 없음') : '') + '</div></div>';
-    if (free) h += '<div class="hpnote kqa-next">' + ic('users', 16) + '<span>사람을 정하지 않은 퀵이 ' + n0(free) + '건 있어요.</span><button type="button" class="btn sm" data-kqago>퀵 관리로 가기</button></div>';
+    if (free) h += '<div class="hpnote kqa-next">' + ic('users', 16) + '<span>맡길 분을 정해야 할 퀵이 ' + n0(free) + '건 있어요.</span><button type="button" class="btn sm" data-kqago>퀵 관리로 가기</button></div>';
     var unit = function (p) { return (p && (p.unit || p.team)) || '팀 직속'; }, when = function (iso, tail) { var v = ms(iso); return isFinite(v) ? C.md(v) + ' ' + C.hm(v) + ' ' + tail : ''; };
     var sub = function (a) { var u = esc(unit(C.ownerPath(a))), s = K.seqText(a.seq).replace(/^\s*·\s*/, ''); return s ? '<span class="fsub"><span class="fun" title="' + u + '">' + u + '</span><span class="ftl"><i class="dsep" aria-hidden="true"> · </i>' + esc(s) + '</span></span>' : u; };
     var rows = [], base = function (a, o) { var nm = C.ownerLabel(a), sx = K.seqText(a.seq).replace(/^\s*·\s*/, ''); return Object.assign({ id: String(a.id), doc: a, x: a, name: nm, boxLabel: nm + (sx ? ' ' + sx : ''), amt: (a.snapshot || {}).supply, sub: sub(a), menuLabel: nm + ' 님 ' + (sx ? sx + ' ' : '') + '퀵 결재 문서' }, o); };
@@ -963,12 +953,12 @@
     return h + '<div class="anote"><b>PDF 받기</b>는 고른 문서를 한 파일로 묶지 않고 문서마다 따로 받아요(한 번에 ' + n0(window.FinDl ? window.FinDl.MAX : 20) + '건까지). ' +
       '처음 받을 때 브라우저가 여러 파일 받기를 물으면 허용해 주세요. 정정 열기는 줄 끝 ‘⋯’에 있어요.</div>';
   }
-  /** 「보는 범위」에서 고를 값 — 그 달 문서와 퀵을 쓴 분들의 자리(계정이 없는 분도). */
+  /** 「보는 범위」에서 고를 값 — 그 달 문서와 퀵을 맡은 분들의 자리(계정이 없는 분도). */
   function orgUsers(view) {
     if (view !== 'ka_final') return null;
     var docs = finDocs().filter(function (a) { return !C.scopeDoc || C.scopeDoc(a); }), us = {};
     docs.forEach(function (a) { if (a.username && (!C.inScope || C.inScope(a.username))) us[a.username] = 1; });
-    return { label: '퀵을 쓴 사람', list: Object.keys(us), paths: (C.ownerPaths ? C.ownerPaths(docs) : []).concat(notYet(seen(K.itemsOf(cyc()) || [])).filter(function (x) { return !x.w.gone; }).map(function (x) { return { div: x.w.div, team: x.w.team, unit: x.w.unit }; })) };
+    return { label: '퀵을 맡은 사람', list: Object.keys(us), paths: (C.ownerPaths ? C.ownerPaths(docs) : []).concat(notYet(seen(K.itemsOf(cyc()) || [])).filter(function (x) { return !x.w.gone; }).map(function (x) { return { div: x.w.div, team: x.w.team, unit: x.w.unit }; })) };
   }
 
   /* ══════════════════ 꾸밈 ══════════════════ */
@@ -985,8 +975,8 @@
       '.kqa-t{overflow:clip}',
       '.kqa [hidden],.kqa-w [hidden]{display:none!important}',
       // 줄 · 묶음 머리 · 표 머리 — 같은 칸
-      '.kqa-h,.kqa-gh,.kqa-r{display:grid;align-items:center;column-gap:12px;padding-right:16px;grid-template-columns:44px 132px minmax(0,1.2fr) 80px 96px minmax(0,1fr) 104px}',
-      '.kqa-t.ro .kqa-h,.kqa-t.ro .kqa-gh,.kqa-t.ro .kqa-r{padding-left:14px;grid-template-columns:132px minmax(0,1.2fr) 80px 96px minmax(0,1fr) 104px}',
+      '.kqa-h,.kqa-gh,.kqa-r{display:grid;align-items:center;column-gap:12px;padding-right:16px;grid-template-columns:44px 132px minmax(0,1.4fr) minmax(0,.76fr) 96px minmax(0,.9fr) 104px}',
+      '.kqa-t.ro .kqa-h,.kqa-t.ro .kqa-gh,.kqa-t.ro .kqa-r{padding-left:14px;grid-template-columns:132px minmax(0,1.4fr) minmax(0,.76fr) 96px minmax(0,.9fr) 104px}',
       '.kqa-c{display:flex;align-items:center;justify-content:center;align-self:stretch;cursor:pointer;position:relative;z-index:1;margin-right:-12px}',
       '.kqa-c input{width:17px;height:17px;margin:0;cursor:pointer;accent-color:var(--red)}',
       '.kqa-c:has(input:disabled){cursor:default}.kqa-c input:disabled{cursor:default;opacity:.4}',
@@ -1003,15 +993,15 @@
       '.kqa-tg .kind{flex:none;font-style:normal;margin-right:2px}',
       '.kqa-tg b{flex:none;max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;font-weight:700}',
       '.kqa-tg .pt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--ink-600)}',
-      '.kqa-tg .ct{flex:none;font-size:13px;color:var(--ink-600);font-variant-numeric:tabular-nums}',
+      '.kqa-tg .ct{flex:none;font-size:13px;color:var(--ink-600);font-variant-numeric:tabular-nums}.kqa-tg .pt:not(:empty)+.ct{margin-left:-2px}.kqa-tg .pt:not(:empty)+.ct::before{content:"· "}',
       '.kqa-tg:focus-visible,.kqa-ta:focus-visible,.kqa-clr:focus-visible{outline:2px solid var(--red);outline-offset:-2px;border-radius:var(--r-xs)}',
       '.kqa-a{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:14px;color:var(--ink-900)}',
       '.kqa-gh .kqa-a{font-weight:700}',
       '.kqa-gp{grid-column:span 2;display:flex;align-items:center;justify-content:flex-end;gap:12px;min-width:0;padding-left:12px}',
       '.kqa-gp .tx{flex:1;min-width:0;overflow:hidden;word-break:keep-all;font-size:13px;line-height:1.5;color:var(--ink-600);font-variant-numeric:tabular-nums}',
-      '.kqa-gp .tx b{font-weight:600;color:var(--ink-900)}.kqa-gp .pp{display:none}',
+      '.kqa-gp .pp{display:none}',
       '.kqa-gp .btn{flex:none;min-width:114px;justify-content:center;background:var(--surface)}',
-      '.kqa-gn{padding:0 16px 12px 78px;background:var(--ink-50);font-size:13px;line-height:1.5;color:var(--ink-700)}',
+      '.kqa-gn{position:relative;margin-top:-6px;padding:0 16px 12px 78px;background:var(--ink-50);font-size:13px;line-height:1.5;color:var(--ink-700)}',
       '.kqa-t.ro .kqa-gn{padding-left:36px}',
       '.kqa q,.kqa-w q{quotes:"“" "”";color:var(--ink-900)}',
       '.kqa .kind.bad{color:var(--red-700);border-color:var(--red-100);background:var(--red-50)}',
@@ -1021,7 +1011,7 @@
       '.kqa-o{position:absolute;inset:0;border:0;background:none;cursor:pointer;padding:0}',
       '.kqa-o:focus-visible{outline:2px solid var(--red);outline-offset:-2px}',
       '.kqa-r>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.kqa-r .d{padding-left:22px;font-variant-numeric:tabular-nums}.kqa-r .d i{font-style:normal;color:var(--ink-600)}',
+      '.kqa-r .d{padding-left:22px;font-variant-numeric:tabular-nums}.kqa-r .d i{font-style:normal;color:var(--ink-600)}.kqa-r .m small{margin-left:2px;font-size:13px;color:var(--ink-600)}',
       '.kqa-r .p,.kqa-h .p{padding-left:12px}.kqa-r .p{color:var(--ink-700)}.kqa-r .p.no{color:var(--ink-500)}',
       // 고른 줄 막대 — 자리를 늘 비워 두어 고를 때 아무것도 움직이지 않는다
       '.kqa-sel{position:sticky;bottom:calc(12px + var(--sab));z-index:5;display:flex;align-items:center;gap:8px;margin-top:12px;padding:10px 12px 10px 16px;background:var(--surface);border:1px solid var(--ink-200);border-radius:var(--r);box-shadow:var(--pop);visibility:hidden}',
@@ -1036,23 +1026,31 @@
       '.kqa-no.warn{background:var(--warn-50);color:var(--warn)}.kqa-no.bad{background:var(--red-50);color:var(--red-700)}.kqa-no.ok{background:var(--ok-50);color:var(--ok)}',
       '.kqa-lb{display:block;margin:0 0 6px;font-size:13px;font-weight:600;color:var(--ink-700)}',
       '.kqa-pq{display:flex;height:40px;margin-bottom:8px}',
-      '.kqa-cand{border:1px solid var(--ink-200);border-radius:var(--r-sm);overflow:hidden;margin-bottom:16px}',
-      '.kqa-cand.big{height:clamp(200px,calc(100dvh - 470px),440px);overflow-y:auto;overscroll-behavior:contain;margin-bottom:12px}',
+      '#panel .pb:has(>.kqa-pk){display:flex;flex-direction:column}.kqa-pk{flex:1 0 auto;display:flex;flex-direction:column}.kqa-pk>*{flex:none}',
+      '.kqa-pk .kqa-cand{flex:1 1 0;min-height:176px}.kqa-cand{position:relative;margin-bottom:12px;border:1px solid var(--ink-200);border-radius:var(--r-sm);overflow-y:auto;overscroll-behavior:contain;scroll-padding-top:44px}',
       '.kqa-cand .acand-i{min-height:44px}.kqa-cand .acand-i[aria-checked=true]{background:var(--red-50)}.kqa-cand .acand-i[aria-checked=true] b{font-weight:700}',
+      // 조직도 나무 — 한 단 내려갈 때마다 22px. 사람 이름은 그 부서 바로 아래 부서의 이름과 같은 자리에서 시작한다
+      '.kqa-nb{display:flex;align-items:center;gap:6px;width:100%;min-height:44px;padding:0 13px;border:0;border-bottom:1px solid var(--ink-100);background:var(--surface);font:inherit;font-size:14px;text-align:left;color:var(--ink-900);cursor:pointer}',
+      '.kqa-nb:hover{background:var(--ink-100)}.kqa-nb:focus-visible{outline:2px solid var(--red);outline-offset:-2px}',
+      '.kqa-nb svg{flex:none;color:var(--ink-500);transition:transform var(--t);transform:rotate(-90deg)}.kqa-nd.open>.kqa-nb svg{transform:none}',
+      '.kqa-nb b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.kqa-nb span{flex:none;font-size:13px;color:var(--ink-600);font-variant-numeric:tabular-nums}',
+      '.kqa-ni{display:none}.kqa-nd.open>.kqa-ni{display:block}',
+      '.kqa-nd.d1>.kqa-nb{position:sticky;top:0;z-index:1;background:var(--ink-50)}.kqa-nd.d1>.kqa-nb b{font-weight:700}.kqa-nd.d1>.kqa-nb:hover{background:var(--ink-100)}.kqa-nd.d2>.kqa-nb{padding-left:35px}.kqa-nd.d3>.kqa-nb{padding-left:57px}',
+      '.kqa-nd.d1>.kqa-ni>.acand-i{padding-left:57px}.kqa-nd.d2>.kqa-ni>.acand-i{padding-left:79px}.kqa-nd.d3>.kqa-ni>.acand-i{padding-left:101px}.kqa-nd.gv>.kqa-ni>.acand-i{padding-left:35px}',
+      '.kqa-cand .acand-i:last-child{border-bottom:1px solid var(--ink-100)}',
       '.kqa-cand .acand-i span{font-size:13px;color:var(--ink-600)}',
       '.kqa-cand .acand-i .kind{flex:none;font-style:normal}',
       '.kqa-cand .acand-i em{flex:none;display:flex;color:var(--red);visibility:hidden}.kqa-cand .acand-i[aria-checked=true] em{visibility:visible}',
       '.kqa-cand .acand-i:focus-visible{outline:2px solid var(--red);outline-offset:-2px}',
       '.kqa-more{padding:12px;font-size:13px;color:var(--ink-600);text-align:center}',
-      '.kqa-hint{min-height:64px;font-size:13px;line-height:1.6;color:var(--ink-700)}.kqa-hint b{color:var(--ink-900);font-weight:700}.kqa-hint p{margin:0;color:var(--ink-600)}',
+      '.kqa-hint{min-height:64px;font-size:13px;line-height:1.6;color:var(--ink-700)}.kqa-hint .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kqa-hint b{color:var(--ink-900);font-weight:700}.kqa-hint p{margin:0;color:var(--ink-600)}',
       '.kqa-list{border:1px solid var(--ink-200);border-radius:var(--r-sm);overflow:hidden}',
       '.kqa-br{display:grid;grid-template-columns:20px minmax(0,1fr) auto;column-gap:10px;row-gap:2px;align-items:center;padding:10px 12px;border-top:1px solid var(--ink-100);font-size:14px;cursor:pointer}',
-      '.kqa-br:first-child{border-top:0}.kqa-br.no{grid-template-columns:minmax(0,1fr) auto;cursor:default}',
+      '.kqa-br:first-child{border-top:0}',
       '.kqa-br input{grid-row:1 / span 2;width:17px;height:17px;margin:0;accent-color:var(--red)}',
       // 소속만 줄어들고 이름 · 「가입 전」 표시는 늘 보인다
-      '.kqa-br .t,.kqa-br .u{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}.kqa-br .t b{flex:none;font-weight:600;color:var(--ink-900)}.kqa-br .t .dim,.kqa-br .u .x{min-width:0;overflow:hidden;text-overflow:ellipsis}.kqa-br .kind{flex:none}',
-      '.kqa-br .u,.kqa-br .v{font-size:13px;color:var(--ink-600)}.kqa-br i{font-style:normal}.kqa-br.no .u{display:block;grid-column:1 / -1;white-space:normal}',
-      '.kqa-bm{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink-900);font-weight:600}.kqa-br .v{text-align:right;font-variant-numeric:tabular-nums}',
+      '.kqa-br .t{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}.kqa-br .t b{flex:none;font-weight:600;color:var(--ink-900)}.kqa-br .t .dim{min-width:0;overflow:hidden;text-overflow:ellipsis}.kqa-br .kind{flex:none}',
+      '.kqa-br .u,.kqa-br .v{font-size:13px;color:var(--ink-600)}.kqa-br i{font-style:normal}.kqa-br .v{text-align:right;font-variant-numeric:tabular-nums}',
       '.kqa-mi{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:38px;padding:0 12px;border-top:1px solid var(--ink-100);font-size:13px;color:var(--ink-700)}.kqa-mi:first-child{border-top:0}',
       '.kqa-mi .r{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-900)}.kqa-mi .a{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-900)}',
       // 작성 요청 창
@@ -1087,8 +1085,8 @@
       '.kqa-bar{flex-wrap:wrap}.kqa-bar .seg{flex:1 1 100%}.kqa-bar .seg button{flex:1 1 auto;justify-content:center;text-align:center}.kqa-q{flex:1 1 240px;max-width:none}',
       '.kqa-h{grid-template-columns:44px minmax(0,1fr) auto}.kqa-h .w{display:none}.kqa-h .n{display:inline}.kqa-h .kqa-c{grid-column:1 / span 2;justify-self:start;justify-content:flex-start;margin-right:0;padding:0 8px 0 19.5px;gap:19.5px}.kqa-h .kqa-ta{grid-column:-2;justify-self:end}',
       '.kqa-gh{grid-template-columns:44px minmax(0,1fr) minmax(0,auto) 92px}.kqa-tg{grid-column:auto}.kqa-gp{grid-column:auto;padding-left:0}.kqa-gp .tx{text-align:right}.kqa-gp .dnl{justify-content:flex-end}.kqa-gh .kqa-a{order:1}',
-      '.kqa-r{grid-template-columns:44px 118px 84px minmax(0,1fr) auto;row-gap:2px;padding-top:9px;padding-bottom:9px}.kqa-r .kqa-c{grid-row:1 / span 2}',
-      '.kqa-t.ro .kqa-h{grid-template-columns:minmax(0,1fr)}.kqa-t.ro .kqa-ta{grid-column:1;justify-self:start}.kqa-t.ro .kqa-gh{grid-template-columns:minmax(0,1fr) minmax(0,auto) 92px}.kqa-t.ro .kqa-r{grid-template-columns:118px 84px minmax(0,1fr) auto}',
+      '.kqa-r{grid-template-columns:44px 118px clamp(112px,20vw,176px) minmax(0,1fr) auto;row-gap:2px;padding-top:9px;padding-bottom:9px}.kqa-r .kqa-c{grid-row:1 / span 2}',
+      '.kqa-t.ro .kqa-h{grid-template-columns:minmax(0,1fr)}.kqa-t.ro .kqa-ta{grid-column:1;justify-self:start}.kqa-t.ro .kqa-gh{grid-template-columns:minmax(0,1fr) minmax(0,auto) 92px}.kqa-t.ro .kqa-r{grid-template-columns:118px clamp(112px,20vw,176px) minmax(0,1fr) auto}',
       '.kqa-r .r{order:1;grid-column:span 3;font-weight:500;padding-left:22px}.kqa-r .a{order:2}.kqa-r .d{order:3;padding-left:22px;margin-right:-22px}.kqa-r .m{order:4;padding-left:22px;margin-right:-22px}.kqa-r .p{order:5;padding-left:22px}.kqa-r .s{order:6;justify-self:end}',
       '.kqa-r .d,.kqa-r .m,.kqa-r .p{font-size:13px}',
       '}',
@@ -1098,26 +1096,27 @@
       '.kqa-t:not(.ro) .kqa-g[data-k=wait] .kqa-gp{min-height:38px}',      // 오늘 알려서 단추가 없는 분도 같은 높이(단추 높이) — 알림 기록이 늦게 와 단추가 바뀌어도 아래가 움직이지 않는다
       '.kqa-t.ro .kqa-gh{grid-template-columns:minmax(0,1fr) auto}.kqa-t.ro .kqa-gp{grid-column:1 / -1}',
       '}',
-      '@media (max-width:900px){.kqa-pv summary{min-height:44px}.kqa-steps{grid-template-columns:minmax(0,1fr)}.kqa-lh input,.kqa-sh input{width:20px;height:20px}.kqa-br{grid-template-columns:22px minmax(0,1fr) auto}.kqa-lh label{gap:12px}.kqa-h .kqa-c{padding-left:18px;gap:18px}.kqa-c input{width:20px;height:20px}.kqa-cand.big{height:clamp(176px,calc(92dvh - 430px),400px)}.kqa-br input{width:20px;height:20px}}',
-      '@media (min-width:601px){.kqa-br .x .dnl,.kqa-br .x .dn,.kqa-br .x .dn>span{display:inline;margin:0;white-space:nowrap}.kqa-br .x .dsep{position:static;margin:0}}',
+      '@media (max-width:900px){.kqa-pv summary{min-height:44px}.kqa-steps{grid-template-columns:minmax(0,1fr)}.kqa-lh input,.kqa-sh input{width:20px;height:20px}.kqa-br{grid-template-columns:22px minmax(0,1fr) auto}.kqa-lh label{gap:12px}.kqa-h .kqa-c{padding-left:18px;gap:18px}.kqa-c input{width:20px;height:20px}#panel .sheet:has(.kqa-pk){height:92dvh}.kqa-br input{width:20px;height:20px}}',
       // 휴대폰 — 줄마다 세 줄, 글이 자르지 않고 두 줄까지
       '@media (max-width:600px){',
       '.kqa-next{flex-wrap:wrap}.kqa-next>span{flex:1 1 calc(100% - 30px)}.kqa-next>.btn{flex:1 1 100%;margin-left:0;justify-content:center}',
       '.kqa-bar .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.kqa-bar .seg button{padding:7px 2px}.kqa-q{flex:1 1 100%;height:44px}.kqa-bar>.btn{flex:1 1 100%;justify-content:center}',
       '.kqa-h,.kqa-gh,.kqa-r{column-gap:8px;padding-right:12px}.kqa-c{margin-right:-8px}.kqa-h .kqa-c{padding-left:16px;gap:16px}',
       '.kqa-t:not(.ro) .kqa-g[data-k=wait] .kqa-gp{min-height:44px}.kqa-gp{padding-left:0;gap:8px}.kqa-gp .btn{min-width:110px;padding-left:0;padding-right:0}.kqa-gn{padding-left:52px;padding-right:12px}.kqa-t.ro .kqa-gn{padding-left:14px}',
-      '.kqa-tg .pt{display:none}.kqa-gp .tx>span{display:block}.kqa-gp .pp{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kqa-gp .tx>span:empty{display:none}',
+      '.kqa-tg .pt,.kqa-g[data-k=none] .ct,.kqa-g[data-k=unk] .ct,.kqa-g[data-k=oth] .ct{display:none}.kqa-tg .pt:not(:empty)+.ct{margin-left:0}.kqa-tg .pt:not(:empty)+.ct::before{content:none}.kqa-gp .tx>span{display:block}.kqa-gp .pp{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kqa-gp .tx>span:empty{display:none}',
       '.kqa-r{grid-template-columns:44px auto minmax(0,1fr) auto;padding-top:11px;padding-bottom:11px;row-gap:3px}.kqa-r .kqa-c{grid-row:1 / span 3}',
       '.kqa-t.ro .kqa-r{grid-template-columns:auto minmax(0,1fr) auto}',
-      '.kqa-r .d{order:1;padding-left:0;margin-right:0}.kqa-r .m{order:2;padding-left:0;margin-right:0;color:var(--ink-600)}.kqa-r .a{order:3;font-weight:600}.kqa-r .r{order:4;grid-column:span 3;padding-left:0;font-size:15px;line-height:1.5;white-space:normal;word-break:keep-all}.kqa-r .p{order:5;grid-column:span 2;padding-left:0}.kqa-r .s{order:6}',
+      '.kqa-r .d{order:1;padding-left:0;margin-right:0}.kqa-r .m{order:2;padding-left:0;margin-right:0;color:var(--ink-600)}.kqa-r .a{order:3;font-weight:600}.kqa-r .r{order:4;grid-column:span 3;padding-left:0;font-size:15px;line-height:1.5;white-space:normal;word-break:keep-all}.kqa-r .p{order:5;grid-column:span 2;padding-left:0;padding-right:6px}.kqa-r .s{order:6}',
+      // 상태가 금액보다 길어도(사람 정하기 전) 그 칸을 넓히지 않는다 — 넓히면 위의 부른 분이 「대…」로 잘린다. 길어진 만큼 사용내역이 비켜 준다
+      '.kqa-r .s{margin-left:-24px}.kqa-g[data-k=none] .kqa-r .p,.kqa-g[data-k=unk] .kqa-r .p,.kqa-g[data-k=oth] .kqa-r .p{padding-right:22px}',
       '.kqa-sel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px;padding:6px 12px 10px}.kqa-sn{grid-column:1 / span 2;line-height:1.4}.kqa-clr{order:1;height:44px;justify-self:end;padding:0}.kqa-sel .btn{order:2;padding:0;justify-content:center}',
-      '.kqa-pq{height:44px}.kqa-br{padding:11px 12px}',
-      // 한 번에 정하기 — 누구로 정하는지가 가려지지 않게 이름(과 「가입 전」) 아래 줄에 소속을 다 적는다(넓은 화면은 한 줄 · 「…」)
-      '.kqa-br .u:has(.x){flex-wrap:wrap;align-items:baseline}.kqa-br .u>i{flex:0 0 13px}.kqa-br .x,.kqa-br .x .dnl{display:contents}.kqa-br .x .dsep{display:none}.kqa-br .x .dn{order:1;margin:0;min-width:0;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}.kqa-br .u .kind{order:2}.kqa-br .x .dn+.dn{order:3;flex:0 0 100%;padding-left:19px}.kqa-br .u:has(.x),.kqa-br .u+.v{align-self:baseline}',
+      '.kqa-pq{height:44px}.kqa-br{padding:11px 12px}.kqa-hint{min-height:84px}',
       // 창 안의 줄도 목록처럼 세 줄 — 도착지가 잘리지 않게
       '.kqa-ui{grid-template-columns:auto minmax(0,1fr) auto;column-gap:8px;row-gap:3px;padding:10px 12px}.kqa-ui .d{order:1}.kqa-ui .m{order:2}.kqa-ui .a{order:3}.kqa-ui .r{order:4;grid-column:1 / -1;white-space:normal;word-break:keep-all;font-size:14px}.kqa-ui .p{order:5;grid-column:span 2}.kqa-ui .s{order:6}.kqa-ui .x{order:7}',
       '.kqa-mi .r{padding:8px 0;white-space:normal;word-break:keep-all}',
-      '}'
+      '}',
+      // 아주 좁은 휴대폰(360) — 부른 분 칸이 양옆 틈을 조금 나눠 쓴다(다섯 글자 팀 이름까지 다 보이게)
+      '@media (max-width:374px){.kqa-r .m{margin:0 -4px 0 -2px}}'
     ].join('\n');
     document.head.appendChild(s);
   }
@@ -1146,8 +1145,7 @@
       if (on('[data-kqaoff]')) { openOff(picked()); return; }
       if (on('[data-kqadel]')) { openDel(picked()); return; }
       if (on('[data-kqare]')) { el.disabled = true; refresh(); return; }
-      if (on('[data-kqasure]')) { i = GR[Number(el.dataset.kqasure)]; if (i) put(inView(i).map(idOf), i.sug.sure, el); return; }
-      if (on('[data-kqapick]')) { openPick(inView(GR[Number(el.dataset.kqapick)])); return; }
+      if (on('[data-kqapick]')) { openPick(ticked(inView(GR[Number(el.dataset.kqapick)]))); return; }
       return;
     }
     if (onView('ka_final')) { if (on('[data-kqax]')) { monthXlsx(); return; } if (on('[data-kqago]')) { location.hash = '#/ka_items/' + cyc(); return; } }
@@ -1161,9 +1159,9 @@
     if (DT && on('#kqaPuGo')) { putPurpose(); return; }
     if (DT && on('[data-kqachg]')) { leaveRow(openPick); return; }
     if (DT && on('[data-kqadel1]')) { leaveRow(openDel); return; }
+    if (PK && on('[data-kqan]')) { fold(el); return; }
     if (PK && on('[data-kqap]')) { PK.on = el.dataset.kqap; pickPaint(); return; }
     if (PK && on('#kqaPut')) { i = K.orgRow(PK.on); if (i && !busy()) put(PK.ids, i); return; }
-    if (on('#kqaBulk')) { runBulk(); return; }
     if (on('#kqaOffGo')) { confirmGo('quick_assign', function (ids) { return { p_ids: ids, p_org_id: null }; }, function (n) { return n0(n) + '건에서 사람을 뺐어요.'; }); return; }
     if (on('#kqaDelGo')) { confirmGo('quick_delete', function (ids) { return { p_ids: ids }; }, function (n) { return n0(n) + '건을 지웠어요.'; }); return; }
   });
@@ -1171,8 +1169,7 @@
     var g;
     if (k === 'done') { location.hash = '#/ka_final/' + cyc(); return; }
     if (!mgr()) return;
-    if (k === 'back') { g = GR.filter(function (x) { return x.st === 'back'; })[0]; if (g) openPick(g.rows); }
-    else if (k === 'sure') openBulk();
+    if (k === 'back') { g = GR.filter(function (x) { return x.st === 'back'; })[0]; if (g) openPick(ticked(g.rows)); }
     else if (k === 'none') { F = 'need'; steady(sync); }
     else if (k === 'set') openAsk(people(GR, 'set'));
     else if (k === 'wait') openAsk(people(GR, 'wait'), true);
@@ -1184,10 +1181,9 @@
       if (!mgr() || !EL) return;
       var put1 = function (r) { if (!r.cb || r.cb.disabled || r.el.hidden) return; if (t.checked) SEL[r.it.id] = 1; else delete SEL[r.it.id]; };
       if (d.kqas != null) { if (t.checked) SEL[d.kqas] = 1; else delete SEL[d.kqas]; }
-      else EL.g.forEach(function (x) { if (t.id === 'kqaAll' || x.cb === t) x.rows.forEach(put1); });
+      else EL.g.forEach(function (x) { if (t.id !== 'kqaAll' ? x.cb === t : !t.checked || x.el.classList.contains('open')) x.rows.forEach(put1); });
       sync(); return;
     }
-    if (d.kqab != null && BK) { BK.list[Number(d.kqab)].off = !t.checked; bulkPaint(); return; }
     if (d.kqak != null && AK) { AK.list[Number(d.kqak)].off = !t.checked; askPaint(); return; }
     if (t.id === 'kqaAskAll' && AK) { AK.list.forEach(function (x) { if (!x.r || x.r === 'ready') x.off = !t.checked; }); askPaint(); return; }
     if (t.id === 'kqaDue' && AK) { dueSet(t.value, 0); return; }

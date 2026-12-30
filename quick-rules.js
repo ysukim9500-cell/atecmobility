@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    quick-rules.js — 퀵 사용내역 셈 (2026-12-29, docs/quick/WEB.md 「나」)
    ---------------------------------------------------------------------------
-   · 셈만 한다(화면 · 서버를 만지지 않는다): 기간 · 합계 · 이름 제안 · 부른 분 묶음 · 엑셀 읽기 · 같은 줄 맞추기. SheetJS(XLSX)는 부르는 쪽이 넘긴다.
+   · 셈만 한다(화면 · 서버를 만지지 않는다): 기간 · 합계 · 부른 분의 소속 · 조직도 나무 · 엑셀 읽기 · 같은 줄 맞추기. SheetJS(XLSX)는 부르는 쪽이 넘긴다.
    · 줄(Row)은 DB quick_items 의 칸 이름 그대로. used_at 은 한국 시각 글자 — 'YYYY-MM-DD HH:MM:SS'(엑셀에서 읽은 것) · 'YYYY-MM-DDTHH:MM:SS'(DB 에서 온 것) 둘 다 받는다.
    · 기간은 늘 전달 21일 ~ 그달 20일(연말에도 그대로 — cycle-rules.js 의 설정과 상관없다). 열쇠 'YYYY-MM'.
    · 날짜는 모두 글자와 UTC 셈으로만 다룬다 — 컴퓨터 시간대를 타면 20일 밤 줄이 다음 달로 넘어간다.
@@ -15,7 +15,6 @@
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function str(v) { return String(v == null ? '' : v); }
-  function cmpS(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 
   /* ── 글 ── */
   var CTRL = /[\x00-\x1F\x7F]/g;                                              // 줄바꿈 · 탭 · 제어문자 → 빈칸
@@ -107,9 +106,12 @@
     return { who: c && nm && tight(c) !== tight(nm) ? c + ' · ' + nm : c || nm, addr: dash(p && p.addr) };
   }
 
-  /* ── 이름 제안 — 부른 분(명세서 회원명) → 조직도 줄 ──
-     적힌 그대로를 먼저 맞춰 보고, 없을 때만 끝(또는 앞)의 「님」 · 직급을 하나씩 뗀다. 그래서 직급과 닮은 이름(「윤사원」)이나 외자 이름이 망가지지 않는다.
+  /* ── 부른 분의 소속 — 안 정한 줄을 「우리 사업부 · 모름 · 다른 부서」로 가르고, 줄에 부서를 적는 데만 쓴다(2026-12-30) ──
+     누가 적을지는 담당자가 조직도에서 고른다. 명세서의 이름이 조직도와 맞아도 그분을 권하거나 저절로 정하지 않는다 — 부른 분과 적을 분은 상관없다.
+     이름은 적힌 그대로를 먼저 맞춰 보고, 없을 때만 끝(또는 앞)의 「님」 · 직급을 하나씩 뗀다. 그래서 직급과 닮은 이름(「윤사원」)이나 외자 이름이 망가지지 않는다.
      떼고 남은 글이 한 글자면(「김과장」 → 「김」) 견주지 않는다 — 성만으로는 누구인지 모른다. */
+  /** 퀵 사용내역을 적어 결재를 올리는 사업부 — 조직도의 이름 그대로. 다른 부서 것은 부서가 잘못 적힌 때만 담당자가 골라서 맡긴다. 이름이 바뀌면 여기만 고친다. */
+  var DIV = '고객지원사업부';
   var TITLES = ['대표이사', '부회장', '회장', '부사장', '사장', '대표', '전무이사', '상무이사', '전무', '상무', '이사', '감사', '고문', '자문',
     '사업본부장', '사업부장', '본부장', '연구소장', '부소장', '소장', '공장장', '지사장', '지점장', '센터장', '파트장', '그룹장', '부서장', '실장', '팀장', '부팀장', '반장', '조장', '원장',
     '수석연구원', '책임연구원', '선임연구원', '전임연구원', '주임연구원', '연구위원', '전문위원', '연구원', '위원', '수석', '책임', '선임', '전임',
@@ -134,29 +136,68 @@
     }
     return out;
   }
+  /** 조직도 줄 가운데 지금 있는 사람 — 내린 사람(active=false) · 이름이 빈 줄은 뺀다. */
+  function alive(orgRows) { return (orgRows || []).filter(function (o) { return !!o && o.active !== false && norm(o.name) !== ''; }); }
+  function add(L, v) { if (L.indexOf(v) < 0) L.push(v); return L; }
+  /** 그분의 가장 아래 부서 이름 — 센터·파트 → 팀 → 사업부. */
+  function low(o) { return norm(o.unit) || norm(o.team) || norm(o.division); }
   /**
-   * 이름 → 조직도 줄. orgRows = 조직도 줄 [{ id, name, active, … }](내린 사람 active=false 는 뺀다).
-   * { sure: 한 분뿐이면 그 줄 · 아니면 null, list: 이름이 같은 줄 모두(동명이인이면 둘 이상 — 사람이 고른다) }.
+   * 조직도를 한 번 훑어 두고 소속을 알아본다(줄마다 조직도를 다시 훑지 않게). orgRows = 조직도 줄 [{ name, division, team, unit, active, … }].
+   *   who(이름)  이름이 같은 줄 모두 — 동명이인이면 둘 이상, 없으면 빈 것
+   *   of(줄)     { div, at, side } — 같은 이름 · 같은 부서명이면 같은 것을 준다(고치지 말 것)
+   *              div  = 부른 분의 사업부: 이름이 맞는 분들의 사업부가 하나면 그것 → 아니면 명세서 부서명이 조직도의 사업부 · 팀 · 센터·파트 이름과 같고 그 사업부가 하나면 그것 → 아니면 ''
+   *              at   = 줄에 적을 부서 — 조직도 것이 먼저(명세서의 부서명은 거의 「-」 이고 틀린 것도 있다): 이름이 맞는 분이 한 분이면 그분의 가장 아래 부서(low) →
+   *                     여럿이면 사업부(명세서 부서명이 그 사업부의 부서이면 그 이름이 더 자세하다) → 조직도로 모르면 명세서 부서명. 「-」 는 빈칸으로
+   *              side = 'ours' 우리 사업부(DIV) · 'other' 다른 부서 · 'unknown' 모름. 조직도에 DIV 가 없으면 모두 모름 — 이름이 바뀐 때 우리 것을 「다른 부서」라고 하지 않게.
+   *                     이름은 다른 사업부인데 명세서에는 우리 사업부(또는 그 아래 부서)로 적혀 있어도 모름 — 접힌 묶음에 묻혀 빠지지 않게(2026-12-30). 이때 at 은 명세서에 적힌 부서명이라 줄에서 그 까닭이 보인다
    */
-  function suggest(name, orgRows) {
-    var live = (orgRows || []).filter(function (o) { return !!o && o.active !== false && norm(o.name) !== ''; });
-    var forms = nameForms(name), list = [];
-    for (var i = 0; i < forms.length && !list.length; i++) list = live.filter(function (o) { return nameKey(o.name) === forms[i]; });
-    return { sure: list.length === 1 ? list[0] : null, list: list };
-  }
-
-  /** 부른 분별 묶음 [{ key, member, dept, rows, n, amount }] — 건수 많은 차례, 같으면 이름 차례. dept = 그분 줄에 가장 많이 적힌 부서명(「-」 는 뺀다). */
-  function groups(rows) {
-    var by = Object.create(null), out = [];
-    (rows || []).forEach(function (r) {
-      var nm = dash(r && r.member), k = tight(nm), g = by[k];
-      if (!g) { g = by[k] = { key: k, member: nm || '부른 분 없음', dept: '', rows: [], n: 0, amount: 0 }; g._d = Object.create(null); out.push(g); }
-      g.rows.push(r); g.n++; g.amount += amt(r && r.amount);
-      var d = dash(r && r.dept);
-      if (d) { g._d[d] = (g._d[d] || 0) + 1; if (!g.dept || g._d[d] > g._d[g.dept]) g.dept = d; }
+  function homes(orgRows) {
+    var names = Object.create(null), depts = Object.create(null), memo = Object.create(null), ours = nameKey(DIV), known = false;
+    alive(orgRows).forEach(function (o) {
+      var d = norm(o.division), nk = nameKey(o.name);
+      (names[nk] = names[nk] || []).push(o);
+      if (!d) return;
+      if (nameKey(d) === ours) known = true;
+      [d, o.team, o.unit].forEach(function (v) { var k = nameKey(v); if (k) depts[k] = add(depts[k] || [], d); });
     });
-    out.forEach(function (g) { delete g._d; });
-    return out.sort(function (a, b) { return b.n - a.n || cmpS(a.member, b.member); });
+    function who(name) {
+      var F = nameForms(name), i;
+      for (i = 0; i < F.length; i++) if (names[F[i]]) return names[F[i]];
+      return [];
+    }
+    function of(row) {
+      var name = str(row && row.member), dept = dash(row && row.dept), key = name + '\n' + dept, B = depts[nameKey(dept)] || [], L, D = [], d, odd;
+      if (memo[key]) return memo[key];
+      L = who(name);
+      L.forEach(function (o) { var v = norm(o.division); if (v) add(D, v); });
+      if (D.length !== 1) D = B;
+      d = D.length === 1 ? D[0] : '';
+      odd = !!d && nameKey(d) !== ours && B.indexOf(d) < 0 && B.some(function (v) { return nameKey(v) === ours; });
+      return (memo[key] = { div: d, at: odd ? dept : (L.length === 1 && low(L[0])) || (d && B.indexOf(d) < 0 ? d : dept), side: !d || !known || odd ? 'unknown' : nameKey(d) === ours ? 'ours' : 'other' });
+    }
+    return { who: who, of: of };
+  }
+  /** 부른 분이 몇 분인가 — 같은 이름은 한 분(「님」 · 직급 · 괄호는 떼고 본다), 이름이 빈 줄은 안 센다. */
+  function callers(rows) {
+    return (rows || []).reduce(function (L, r) { var v = dash(r && r.member), k = nameForms(v).pop() || nameKey(v); return k ? add(L, k) : L; }, []).length;
+  }
+  /**
+   * 조직도 나무 — 사업부 → 팀 → 센터·파트 → 사람. [{ key, name, n 그 아래 모든 사람 수, people: [바로 아래 조직도 줄…], kids: [같은 꼴…] }]
+   * 차례는 조직도 화면(drv-org.js orgTree)과 같게: 부서도 사람도 처음 나온 차례, 윗부서 분이 먼저. 팀 없이 센터·파트만 있는 분은 사업부 바로 아래 칸으로.
+   */
+  function orgTree(orgRows) {
+    var by = Object.create(null), top = [];
+    alive(orgRows).forEach(function (o) {
+      var L = top, k = '', x = null;
+      [norm(o.division) || '소속 없음', norm(o.team), norm(o.unit)].forEach(function (v) {
+        k += '|' + v;                                          // 빈 팀도 자리를 남긴다 — 팀 「가」 와 팀 없는 센터 「가」 가 섞이지 않게
+        if (!v) return;
+        if (!by[k]) L.push(by[k] = { key: k.slice(1), name: v, n: 0, people: [], kids: [] });
+        x = by[k]; x.n++; L = x.kids;
+      });
+      x.people.push(o);
+    });
+    return top;
   }
 
   /* ═══ 엑셀 읽기 — 퀵 회사 명세서(「전체」) · 담당 사원 양식(「Sheet1」) · 우리가 만든 엑셀 ═══
@@ -369,47 +410,67 @@
     return { sheets: sheets, pick: pick, error: pick >= 0 ? '' : sheets.some(function (s) { return s.kind === 'list'; }) ? E_ZERO : E_NONE };
   }
 
-  /* ── 같은 줄 맞추기 — 고른 시트의 빈 사용내역을 다른 시트에 적힌 것으로 ── */
-  /** 주문번호 없이 같은 줄을 알아보는 열쇠 — 때(초까지) · 금액 · 출발지 · 도착지 · 부른 분(DB nkey 와 같은 재료). */
-  function lineKey(r) { return [norm(r.used_at).replace('T', ' '), amt(r.amount), norm(r.from_addr), norm(r.to_addr), norm(r.member)].join('|'); }
+  /* ── 같은 줄 맞추기 — 고른 시트의 빈 칸(사용내역 · 부서명)을 같은 파일의 다른 시트에 적힌 것으로 ── */
+  /** 주문번호 없이 같은 줄을 알아보는 열쇠 — 때(초까지) · 금액 · 출발지 · 도착지. */
+  function lineKey(r) { return [norm(r.used_at).replace('T', ' '), amt(r.amount), norm(r.from_addr), norm(r.to_addr)].join('|'); }
+  /** 거기에 부른 분까지 — DB nkey 와 같은 재료. */
+  function lineKeyBy(r) { return lineKey(r) + '|' + norm(r.member); }
   /** 시트 안에서 같은 열쇠가 몇 번째인지까지 붙인다(똑같은 줄이 둘이면 첫째는 첫째끼리). */
-  function keyed(rows) {
+  function keyed(rows, keyOf) {
     var seen = Object.create(null);
-    return (rows || []).map(function (r) { var k = lineKey(r); seen[k] = (seen[k] || 0) + 1; return { r: r, no: norm(r.order_no), k: k + '#' + seen[k] }; });
+    return (rows || []).map(function (r) { var k = keyOf(r); seen[k] = (seen[k] || 0) + 1; return { r: r, no: norm(r.order_no), k: k + '#' + seen[k] }; });
   }
   /**
-   * 고른 시트(sheets[pick])의 줄에서 사용내역이 빈 것을, 다른 시트의 같은 줄에 적힌 사용내역으로 채운 새 줄 목록.
-   * 같은 줄 = 주문번호가 같음 · 어느 한쪽에 주문번호가 없으면 위 열쇠가 같음(둘 다 있는데 다르면 다른 줄). { rows, filled 채운 수 }. 원본은 그대로.
+   * 다른 시트들에 적힌 같은 줄의 칸(col) 글을 찾아 주는 것 — 줄(keyed 가 준 것) → 글 | ''. 앞 시트부터.
+   * 같은 줄 = 주문번호가 같음 · 어느 한쪽에 주문번호가 없으면 열쇠가 같음(둘 다 있는데 다르면 다른 줄).
    */
-  function mergePurposes(sheets, pick) {
-    var home = sheets && sheets[pick];
-    if (!home) return { rows: [], filled: 0 };
-    var byNo = Object.create(null), byKey = Object.create(null), filled = 0;
-    sheets.forEach(function (s, i) {
+  function elsewhere(sheets, pick, col, keyOf) {
+    var byNo = Object.create(null), byKey = Object.create(null);
+    (sheets || []).forEach(function (s, i) {
       if (i === pick || !s) return;
-      keyed(s.rows).forEach(function (x) {
-        if (blank(x.r)) return;
-        if (x.no && byNo[x.no] == null) byNo[x.no] = x.r.purpose;
+      keyed(s.rows, keyOf).forEach(function (x) {
+        if (!dash(x.r[col])) return;
+        if (x.no && byNo[x.no] == null) byNo[x.no] = x.r[col];
         (byKey[x.k] = byKey[x.k] || []).push(x);
       });
     });
-    var rows = keyed(home.rows).map(function (x) {
-      var r = Object.assign({}, x.r);
-      if (!blank(r)) return r;
-      var got = x.no && byNo[x.no] != null ? byNo[x.no] : null;
-      if (got == null) {
-        var hit = (byKey[x.k] || []).filter(function (y) { return !(x.no && y.no); })[0];
-        if (hit) got = hit.r.purpose;
-      }
-      if (got != null) { r.purpose = got; filled++; }
+    return function (x) {
+      if (x.no && byNo[x.no] != null) return byNo[x.no];
+      var hit = (byKey[x.k] || []).filter(function (y) { return !(x.no && y.no); })[0];
+      return hit ? hit.r[col] : '';
+    };
+  }
+  /** 고른 시트(sheets[pick])의 줄에서 사용내역이 빈 것을, 다른 시트의 같은 줄(때 · 금액 · 출발 · 도착 · 부른 분)에 적힌 사용내역으로 채운 새 줄 목록. { rows, filled 채운 수 }. 원본은 그대로. */
+  function mergePurposes(sheets, pick) {
+    var home = sheets && sheets[pick], filled = 0, find, rows;
+    if (!home) return { rows: [], filled: 0 };
+    find = elsewhere(sheets, pick, 'purpose', lineKeyBy);
+    rows = keyed(home.rows, lineKeyBy).map(function (x) {
+      var r = Object.assign({}, x.r), got = blank(r) ? find(x) : '';
+      if (got) { r.purpose = got; filled++; }
       return r;
     });
     return { rows: rows, filled: filled };
+  }
+  /**
+   * 빈 부서명(「-」 도 빈 것)을 채운 새 줄 목록 — 퀵 회사 명세서는 부서명이 거의 「-」 라 결재 문서에도 그대로 나온다(2026-12-30). 적혀 있는 부서명은 틀려도 바꾸지 않는다.
+   *   ① 같은 파일의 다른 시트에 적힌 같은 줄(때 · 금액 · 출발 · 도착)의 부서명 → ② 부른 분이 조직도에 한 분이면 그분의 가장 아래 부서(센터·파트 → 팀 → 사업부) → ③ 빈칸
+   * rows = 고른 시트(sheets[pick])의 줄(mergePurposes 를 거친 것도 — 줄 수와 차례가 같다) · H = homes(조직도). 원본은 그대로.
+   */
+  function fillDepts(rows, sheets, pick, H) {
+    var find = elsewhere(sheets, pick, 'dept', lineKey);
+    return keyed(rows, lineKey).map(function (x) {
+      var r = Object.assign({}, x.r), L;
+      if (dash(r.dept)) return r;
+      L = H.who(r.member);
+      r.dept = find(x) || (L.length === 1 ? low(L[0]) : '');
+      return r;
+    });
   }
 
   return {
     period: period, cycleOf: cycleOf, current: current, prev: prev, next: next, label: label, short: short, span: span, long: long, dueDefault: dueDefault,
     norm: norm, totals: totals, blank: blank, day: day, time: time, place: place,
-    suggest: suggest, groups: groups, readBook: readBook, mergePurposes: mergePurposes, maskPhone: maskPhone, MAX_ROWS: MAX_ROWS
+    DIV: DIV, homes: homes, callers: callers, orgTree: orgTree, readBook: readBook, mergePurposes: mergePurposes, fillDepts: fillDepts, maskPhone: maskPhone, MAX_ROWS: MAX_ROWS
   };
 });

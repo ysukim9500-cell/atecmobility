@@ -3,7 +3,7 @@
    ---------------------------------------------------------------------------
    docBytes(d, X)   결재 문서 하나 — 담당 사원이 쓰던 양식의 칸 차례 · 칸 폭 · 줄 높이(54) + 제목 + 결재란. 가로 A4, 폭 한 쪽에 맞춤. d = SheetPdf.buildQuick 과 같은 모델.
    monthBytes(o, X) 한 달 전체 — 「전체」(퀵 회사 거래명세서와 같은 자리 + 담당자 · 사용내역 · 결재) + 사업부마다 한 시트.
-     o = { cycle, d0, d1, corp, rows: [quick_items 칸 이름의 줄 + { owner 담당자 이름, div 사업부, team 팀, st 결재 상태 글 }] }
+     o = { cycle, d0, d1, corp, rows: [quick_items 칸 이름의 줄 + { owner 담당자 이름, div 사업부(담당자가 없는 줄도 주면 그 사업부 시트로), team 팀, st 결재 상태 글 }] }
    둘 다 { bytes, meta } 를 돌려준다(card-sheet.js 와 같게). X = window.Xlsx(zip · esc · colName).
    ★ 글은 모두 inlineStr — 「=」 으로 시작해도 수식이 되지 않는다. 주문번호도 글(긴 번호가 지수 꼴로 바뀌지 않게).
    ★ 수식 칸에는 셈한 값(<v>)도 넣는다 — 수식을 셈하지 않는 보기 프로그램(휴대폰)에서도 숫자가 보인다.
@@ -214,7 +214,7 @@
     ['고객요금', 'fare', 11, 'n'], ['실비', 'actual', 9, 'n'], ['합계', 'amount', 11, 'n'],
     ['결제', 'pay', 7.5, 't', 1], ['배송수단', 'vehicle', 9, 't', 1], ['화물옵션', 'cargo', 9, 't', 1], ['배송옵션', 'delivery', 9, 't', 1], ['전달내용', 'memo', 22, 'l', 1],
     ['담당자', '_owner', 13, 't'], ['사용내역', 'purpose', 40, 'l'], ['결재', 'st', 10, 't']];
-  var NO_DIV = '사업부 없음', NO_OWNER = '사람 정하기 전';
+  var NO_DIV = '사업부 없음', NO_OWNER = '사람 정하기 전', TAIL = [NO_DIV, '확인이 필요한 퀵', NO_OWNER];      // 맨 뒤에 이 차례로(가운데 것은 퀵 관리의 묶음 이름 — 줄의 div 로 온다)
   /** 시트 이름 — 엑셀이 못 쓰는 글자를 빼고 31자까지. 이미 있으면 (2), (3)… 을 붙인다(엑셀은 대소문자를 가리지 않는다). */
   function sheetName(v, used) {
     var trim = function (s) { return s.replace(/^[' ]+|[' ]+$/g, ''); };
@@ -237,7 +237,7 @@
     (o.rows || []).forEach(function (r) { if (text(r.owner).trim()) { var t = teams[r.owner] = teams[r.owner] || []; if (t.indexOf(key(r)) < 0) t.push(key(r)); } });
     var rows = (o.rows || []).map(function (r) {
       var who = text(r.owner).trim(), div = text(r.div).replace(/\s+/g, ' ').trim();
-      return Object.assign({}, r, { _owner: who && teams[r.owner].length > 1 && text(r.team).trim() ? who + ' (' + text(r.team).trim() + ')' : who, _div: !who ? NO_OWNER : div || NO_DIV });
+      return Object.assign({}, r, { _owner: who && teams[r.owner].length > 1 && text(r.team).trim() ? who + ' (' + text(r.team).trim() + ')' : who, _div: div || (who ? NO_DIV : NO_OWNER) });
     });
 
     var make = function (title, list, cols, first) {
@@ -265,7 +265,7 @@
         xml: S.xml({ cols: [5].concat(cols.map(function (c) { return c[2]; })), ref: 'A1:' + end + last, first: first, head: 10, filter: 'A10:' + end + last, foot: foot, textNo: list.length ? 'B11:B' + last : '' }) };
     };
     rows.forEach(function (r) { (by[r._div] = by[r._div] || []).push(r); });
-    var rank = function (s) { return s === NO_OWNER ? 2 : s === NO_DIV ? 1 : 0; }, small = COLS.filter(function (c) { return !c[4]; });
+    var rank = function (s) { return TAIL.indexOf(s) + 1; }, small = COLS.filter(function (c) { return !c[4]; });
     var list = [make('전체', rows, COLS, true)].concat(Object.keys(by).sort(function (a, b) { return rank(a) - rank(b) || (a < b ? -1 : 1); }).map(function (k) { return make(k, by[k], small); }));
     return { bytes: pack(X, L, list), meta: { sheets: list.map(function (s) { return s.name; }) } };
   }
