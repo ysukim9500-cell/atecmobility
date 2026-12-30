@@ -3,11 +3,11 @@
      「결재 완료 문서」(ka_final)에 띠 하나 — 지금 어떤 상태인지 · [메일 설정] · [메일 보내기], 그리고 창 하나를 두 쓰임으로(설정만 저장 · 보내기).
    · 앞쪽 M 은 화면 없이 도는 셈 — node 시험(test/quick-mail.test.mjs)이 그대로 부른다. 뒤쪽이 화면.
    · 담당자 화면(drv-quick-adm.js)은 K.mail.strip(보기) 한 줄로 부른다. 이 파일이 없으면 띠만 없다.
-   · 서버 함수 셋만 쓴다 — quickmail_state(읽기) · quickmail_prefs_set · quickmail_send. 보낼 수 있는지는 서버가 다시 본다.
+   · 서버 함수 셋만 쓴다 — quickmail_state(읽기) · quickmail_prefs_set · quickmail_send_docs. 보낼 수 있는지는 서버가 다시 본다.
    · 진짜 메일이 나간다 — 창을 열 때 열쇠를 하나 만들어, 같은 창에서 몇 번을 누르든 · 답을 못 받아 다시 누르든 한 통만 간다.
      적다 만 주소가 누르는 순간 들어갔으면 그 번은 보내지 않는다 — 넣은 것을 보여 주고 한 번 더 눌러야 간다.
    · 받는 분 · 참조 · 제목 · 내용은 [저장]과 그 달 첫 보내기에서만 저장된다 — 다시 보내며 고친 것은 그 메일에만 쓰인다.
-   · 첨부(모은 PDF · 엑셀)는 이 화면이 만든다 — 결재 완료 문서에 든 것만.
+   · 첨부는 이 화면이 만든다 — 결재 완료 문서마다 PDF 하나씩(글꼴만 줄인다)과 엑셀 하나. 받는 분이 볼 파일 이름은 서버가 짓는다(하나씩 받을 때와 같은 이름).
    · 적는 동안 화면이 움직이지 않는다 — 찾은 사람은 떠 있는 목록에, 알림은 이름표 줄 오른쪽과 아래 줄의 정해진 자리에. 띠 높이가 바뀔 일이면 찾기 칸을 떠난 뒤에.
    줄 끝은 LF.
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -15,8 +15,8 @@
   'use strict';
 
   /* ══════════════════ 셈(화면 없이) ══════════════════ */
-  // 주소 꼴 · 길이 · 사람 수(한쪽 MAX · 회사 밖이 섞이면 모두 합쳐 OUT) · 글 길이 · 첨부 크기 — 서버(quickmail_addrs · quickmail_text · quickmail_send)와 같은 값(시험이 견준다)
-  var ADDR = /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/, LONG = 80, MAX = 10, OUT = 20, SUBJ = 100, BODY = 2000, CAP = 12582912;
+  // 주소 꼴 · 길이 · 사람 수(한쪽 MAX · 회사 밖이 섞이면 모두 합쳐 OUT) · 글 길이 · 첨부 크기(CAP)와 문서 수(DOCS) — 서버(quickmail_addrs · quickmail_text · quickmail_send_docs)와 같은 값(시험이 견준다)
+  var ADDR = /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/, LONG = 80, MAX = 10, OUT = 20, SUBJ = 100, BODY = 2000, CAP = 12582912, DOCS = 60;
   function trim(s) { return String(s == null ? '' : s).trim(); }
   function clean(v) { v = trim(v).replace(/^mailto:/i, '').replace(/\.+$/, '').toLowerCase(); return ADDR.test(v) && v.length <= LONG ? v : ''; }
   /** 적거나 붙여 넣은 글에서 주소만 — 쉼표 · 세미콜론 · 줄바꿈 · 「이름 <주소>」. 이름만 있으면 둘 다 빈 목록(찾는 글이다). */
@@ -67,7 +67,7 @@
     return { ok: !!n.approved && !left.length, done: n.approved || 0, left: left };
   }
   function approved(docs) { return (docs || []).filter(function (a) { return a.status === 'approved'; }); }
-  /** 모을 문서 — 결재 완료만, 조직도 차례. 같은 분의 추가 문서는 앞 문서 바로 뒤. */
+  /** 붙일 문서 — 결재 완료만, 조직도 차례. 같은 분의 추가 문서는 앞 문서 바로 뒤. */
   function order(docs, org) {
     var at = {};
     (org || []).forEach(function (r) { if (r.active === false || !r.username) return; var s = rank(r); if (at[r.username] == null || s < at[r.username]) at[r.username] = s; });
@@ -87,44 +87,87 @@
       return Object.assign({}, it, { owner: w.name || '', div: w.div || '', team: w.path || '', st: '결재 완료', purpose: o.text(it) });
     }) }, X);
   }
-  /* 문서마다 글꼴 둘(1.5MB)이 통째로 들어 있어 그대로 이으면 여덟 문서에 12MB 가 넘는다 — 같은 덩이(글꼴 · 서명 그림)는 하나만 남기고 나머지는 그것을 가리키게 한다.
-     글자와 그림은 그대로고 가리키는 곳만 바뀐다. 한 바퀴 돌면 그것을 품은 것끼리도 같아지므로 더 줄 것이 없을 때까지. */
-  function slim(out, P) {
-    var ctx = out.context, TY = P.PDFName.of('Type'), FONT = P.PDFName.of('Font'), DESC = P.PDFName.of('FontDescriptor');
-    for (var round = 0; round < 6; round++) {
-      var seen = new Map(), to = new Map();
+  /* 문서마다 글꼴 둘(1.5MB)이 통째로 들어 있어 그대로 하나씩 붙이면 여덟 분에 12MB 가 넘는다 — 그 문서가 쓴 글자만 남기고 나머지 글자의 모양을 비운다.
+     글자 번호 · 폭 · 그리는 명령은 그대로라 화면과 종이에서 점 하나까지 같고 글자 복사도 된다. 모르는 꼴이 하나라도 있으면 손대지 않고 받은 그대로 돌려준다. */
+  function thin(bytes, P) {
+    return P.PDFDocument.load(bytes, { updateMetadata: false }).then(function (d) {
+      var ctx = d.context, N = P.PDFName.of, fonts = new Map(), files = new Map(), is = function (o, k, v) { return o.get(N(k)) === N(v); };
       ctx.enumerateIndirectObjects().forEach(function (e) {
-        var o = e[1], key = null;
-        if (o instanceof P.PDFRawStream) { if (o.contents.length >= 2048) key = o.contents.length + '|' + o.dict.toString(); }
-        else if (o instanceof P.PDFDict) { var t = o.get(TY); if (t === FONT || t === DESC) key = o.toString(); }
-        if (key == null) return;
-        var L = seen.get(key); if (!L) seen.set(key, L = []);
-        for (var i = 0; i < L.length; i++) if (sameBytes(L[i][1], o)) { to.set(e[0], L[i][0]); return; }
-        L.push(e);
+        var o = e[1], k, fd, file;
+        if (o instanceof P.PDFStream) { if (is(o.dict, 'Subtype', 'Form')) odd(); return; }      // 쪽 말고 다른 데서도 글을 쓴다
+        if (!(o instanceof P.PDFDict) || !is(o, 'Type', 'Font') || is(o, 'Subtype', 'CIDFontType2')) return;
+        k = ctx.lookup(o.lookup(N('DescendantFonts'), P.PDFArray).get(0), P.PDFDict); fd = k.lookup(N('FontDescriptor'), P.PDFDict); file = fd.get(N('FontFile2'));
+        if (!is(o, 'Subtype', 'Type0') || !is(o, 'Encoding', 'Identity-H') || !is(k, 'Subtype', 'CIDFontType2') || !is(k, 'CIDToGIDMap', 'Identity') || !(file instanceof P.PDFRef) || files.has(file)) odd();      // 글에 적힌 두 바이트가 곧 글자 번호이고, 글꼴마다 제 파일이 있는 꼴만
+        files.set(file, 1);
+        fonts.set(o, { dicts: [[o, 'BaseFont'], [k, 'BaseFont'], [fd, 'FontName']], file: file, uni: o.get(N('ToUnicode')), ids: { 0: 1 } });
       });
-      if (!to.size) return;
-      ctx.enumerateIndirectObjects().forEach(function (e) { if (!to.has(e[0])) point(e[1], to, P); });
-      to.forEach(function (v, ref) { ctx.delete(ref); });
+      if (!fonts.size) return null;
+      d.getPages().forEach(function (p) {
+        var c = p.node.Contents(), R = p.node.Resources(), now = null, back = [], arg = [];
+        (c instanceof P.PDFArray ? c.asArray() : [c]).map(function (o) { return text(raw(ctx.lookup(o))); }).join('\n').replace(/\/[^\s\/<>[\]()%{}]*|<[0-9A-Fa-f\s]*>|[^\s\/<>[\]()%{}]+|\S/g, function (w) {
+          if (/^([()<>%{}]|BI|'|")$/.test(w)) odd();
+          if (/^[\/<[\]\d.+-]/.test(w)) { arg.push(w); return ''; }
+          if (w === 'q') back.push(now);
+          else if (w === 'Q') now = back.pop();
+          else if (w === 'Tf') { now = fonts.get(R.lookup(N('Font'), P.PDFDict).lookup(N(arg[arg.length - 2].slice(1)))); if (!now) odd(); }
+          else if (w === 'Tj' || w === 'TJ') arg.forEach(function (h) {
+            if (h.charAt(0) !== '<') return;
+            h = h.replace(/[<>\s]/g, ''); if (h.length % 4) odd();
+            for (var i = 0; i < h.length; i += 4) now.ids[parseInt(h.substr(i, 4), 16)] = 1;
+          });
+          arg = []; return '';
+        });
+      });
+      fonts.forEach(function (f) {
+        var b = bare(raw(ctx.lookup(f.file)), f.ids);
+        ctx.assign(f.file, ctx.flateStream(b.bytes, { Length1: b.bytes.length }));
+        if (f.uni instanceof P.PDFRef) ctx.assign(f.uni, ctx.flateStream(chars(text(raw(ctx.lookup(f.uni))), f.ids)));
+        f.dicts.forEach(function (x) { x[0].set(N(x[1]), N(b.tag + '+' + x[0].get(N(x[1])).asString().slice(1))); });      // 줄인 글꼴이라는 표시 — 받은 분이 문서를 합쳐도 이름이 같은 글꼴과 섞이지 않는다
+      });
+      return d.save();
+    }).then(function (b) { return b && b.length < bytes.length ? b : bytes; }, function () { return bytes; });
+    function odd() { throw new Error('모르는 꼴'); }
+    function raw(o) { if (!(o instanceof P.PDFRawStream)) odd(); return P.decodePDFRawStream(o).decode(); }
+    function text(b) { for (var s = '', i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return s; }
+  }
+  /** 글꼴 파일(트루타입)에서 쓴 글자의 모양만 남긴다 — 글자 수 · 번호 · 폭은 그대로이고 안 쓴 글자는 빈 글자. 합성 글자의 조각은 끝까지 따라가 남긴다. 답 { bytes, tag 여섯 글자 표시 } */
+  function bare(f, ids) {
+    var dv = function (b) { return new DataView(b.buffer, b.byteOffset, b.byteLength); }, up = function (n) { return (n + 3) & ~3; }, v = dv(f), T = {}, i, g, p, w, n;
+    for (i = 0; i < v.getUint16(4); i++) { p = 12 + i * 16; T[String.fromCharCode(f[p], f[p + 1], f[p + 2], f[p + 3])] = f.subarray(v.getUint32(p + 8), v.getUint32(p + 8) + v.getUint32(p + 12)); }
+    var big = dv(T.head).getInt16(50), all = dv(T.maxp).getUint16(4), L = dv(T.loca), G = dv(T.glyf), at = function (g) { return big ? L.getUint32(g * 4) : L.getUint16(g * 2) * 2; };
+    var keep = {}, todo = Object.keys(ids).map(Number), size = 0;
+    while (todo.length) {
+      g = todo.pop(); if (keep[g]) continue;
+      if (g >= all) throw new Error('없는 글자');
+      keep[g] = 1; p = at(g); size += up(at(g + 1) - p);
+      if (at(g + 1) > p && G.getInt16(p) < 0) for (p += 10, w = 32; w & 32;) { w = G.getUint16(p); todo.push(G.getUint16(p + 2)); p += 4 + (w & 1 ? 4 : 2) + (w & 8 ? 2 : w & 64 ? 4 : w & 128 ? 8 : 0); }
     }
-  }
-  function sameBytes(a, b) { a = a.contents; b = b.contents; if (!a || !b) return a === b; for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
-  function point(o, to, P) {
-    if (o instanceof P.PDFDict) o.entries().forEach(function (e) { if (to.has(e[1])) o.set(e[0], to.get(e[1])); else point(e[1], to, P); });
-    else if (o instanceof P.PDFArray) for (var i = 0; i < o.size(); i++) { var v = o.get(i); if (to.has(v)) o.set(i, to.get(v)); else point(v, to, P); }
-    else if (o && o.dict) point(o.dict, to, P);
-  }
-  /** 문서들(바이트) → PDF 하나 { bytes, pages } */
-  function join(list, P, o) {
-    if (!list || !list.length) return Promise.reject(new Error('모을 문서가 없어요'));
-    return P.PDFDocument.create().then(function (out) {
-      return list.reduce(function (p, b) {
-        return p.then(function () { return P.PDFDocument.load(b); }).then(function (src) { return out.copyPages(src, src.getPageIndices()); }).then(function (L) { L.forEach(function (x) { out.addPage(x); }); });
-      }, Promise.resolve()).then(function () {
-        if (!o || o.slim !== false) slim(out, P);
-        if (o && o.title) out.setTitle(o.title);
-        return out.save();
-      }).then(function (bytes) { return { bytes: bytes, pages: out.getPageCount() }; });
+    var glyf = new Uint8Array(size), loca = new Uint8Array(T.loca.length), l = dv(loca);
+    for (g = p = 0; g <= all; g++) {
+      if (big) l.setUint32(g * 4, p); else l.setUint16(g * 2, p / 2);
+      if (keep[g]) { glyf.set(T.glyf.subarray(at(g), at(g + 1)), p); p += up(at(g + 1) - at(g)); }
+    }
+    T.glyf = glyf; T.loca = loca; T.head = T.head.slice(); dv(T.head).setUint32(8, 0);
+    var K = ['cvt ', 'fpgm', 'glyf', 'head', 'hhea', 'hmtx', 'loca', 'maxp', 'prep'].filter(function (k) { return T[k]; }), out, o, head, sum = function (at, n) { for (var s = 0, i = 0; i < n; i += 4) s = (s + o.getUint32(at + i)) >>> 0; return s; };
+    p = 12 + K.length * 16; out = new Uint8Array(K.reduce(function (s, k) { return s + up(T[k].length); }, p)); o = dv(out); n = Math.floor(Math.log2(K.length));
+    o.setUint32(0, v.getUint32(0)); o.setUint16(4, K.length); o.setUint16(6, 16 << n); o.setUint16(8, n); o.setUint16(10, K.length * 16 - (16 << n));
+    K.forEach(function (k, i) {
+      var r = 12 + i * 16;
+      for (var j = 0; j < 4; j++) out[r + j] = k.charCodeAt(j);
+      out.set(T[k], p); o.setUint32(r + 4, sum(p, T[k].length)); o.setUint32(r + 8, p); o.setUint32(r + 12, T[k].length);
+      if (k === 'head') head = p; p += up(T[k].length);
     });
+    n = (0xB1B0AFBA - sum(0, out.length)) >>> 0; o.setUint32(head + 8, n);
+    for (var tag = ''; tag.length < 6; n = Math.floor(n / 26)) tag += String.fromCharCode(65 + n % 26);
+    return { bytes: out, tag: tag };
+  }
+  /** 글자표(글자 번호 → 글자, 복사할 때 쓴다)에서 쓴 글자의 줄만 — 한 묶음은 100줄까지. 아는 꼴이 아니면 그대로 */
+  function chars(s, ids) {
+    var a = s.indexOf(' beginbfchar\n'), z = s.lastIndexOf('endbfchar\n'), i, L, out = '';
+    if (a < 0 || z < a || s.indexOf('beginbfrange') >= 0) return s;
+    L = s.slice(a + 13, z).split('\n').filter(function (x) { return x.charAt(0) === '<' && ids[parseInt(x.slice(1, 5), 16)]; });
+    for (i = 0; i < L.length; i += 100) out += Math.min(100, L.length - i) + ' beginbfchar\n' + L.slice(i, i + 100).join('\n') + '\nendbfchar\n';
+    return s.slice(0, s.lastIndexOf('\n', a) + 1) + out + s.slice(z + 10);
   }
   function b64(b) { var s = []; for (var i = 0; i < b.length; i += 24576) s.push(btoa(String.fromCharCode.apply(null, b.subarray(i, i + 24576)))); return s.join(''); }      // 24576 = 3의 배수 — 끊은 자리에 채움 글자가 안 생긴다
   function key() { var a = new Uint8Array(16), s = 'm-'; globalThis.crypto.getRandomValues(a); for (var i = 0; i < a.length; i++) s += (a[i] + 256).toString(16).slice(1); return s; }
@@ -134,7 +177,7 @@
     var v = Date.parse(iso || ''), d = new Date(v + 9 * 3600000), two = function (n) { return ('0' + n).slice(-2); };
     return isFinite(v) ? (d.getUTCMonth() + 1) + '.' + two(d.getUTCDate()) + ' (' + '일월화수목금토'.charAt(d.getUTCDay()) + ') ' + two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) : '';
   }
-  function base(cyc) { return '퀵_사용내역_' + cyc + '_결재완료'; }      // 받는 분이 보는 첨부 이름은 서버가 같은 말로 붙인다
+  function base(cyc) { return '퀵_사용내역_' + cyc + '_결재완료'; }      // 엑셀 이름 — 받는 분이 보는 이름은 서버가 같은 말로 붙인다
   /** 서버의 답을 믿을 수 있는 꼴로(빈 목록 · 숫자) */
   function tidy(j) {
     j = j || {};
@@ -152,7 +195,7 @@
       MAIL_NO_TO: '받는 분을 한 명 이상 넣어 주세요', MAIL_NO_SENDER: '조직도에 보내는 분의 회사 메일이 없어요. 조직도에 넣은 뒤 다시 해 주세요',
       MAIL_NOT_DONE: '아직 결재가 끝나지 않은 퀵이 있어요' + (Number(d) > 0 ? '(' + d + '건)' : ''), STALE_DATA: '그 사이 바뀐 것이 있어요. 다시 확인해 주세요',
       MAIL_BUSY: '앞서 보낸 메일이 아직 가고 있어요. 끝난 뒤 다시 해 주세요', MAIL_SEEN: '그 사이 다른 창에서 메일을 보냈어요. 보낸 기록을 확인해 주세요', MAIL_BAD_KEY: '화면을 새로 고친 뒤 다시 해 주세요',
-      MAIL_FILES: d === 'size' ? '첨부가 12MB를 넘어 보낼 수 없어요' : '첨부할 ' + (d === 'xlsx' ? '엑셀' : 'PDF') + '이 온전하지 않아요. 창을 닫고 다시 해 주세요'
+      MAIL_FILES: d === 'size' ? '첨부가 12MB를 넘어 보낼 수 없어요' : d === 'count' ? '문서가 ' + DOCS + '건을 넘어 한 번에 보낼 수 없어요. 문서를 직접 내려받아 나눠 보내 주세요' : d === 'docs' ? '첨부할 문서가 지금 결재 완료 문서와 맞지 않아요. 창을 닫고 다시 해 주세요' : '첨부할 ' + (d === 'xlsx' ? '엑셀이' : 'PDF가') + ' 온전하지 않아요. 창을 닫고 다시 해 주세요'
     };
     return T[m] || (other ? other(e) : '잠시 후 다시 해 주세요');
   }
@@ -194,7 +237,7 @@
     v.pri = v.busy || !!v.tone;
     return v;
   }
-  var M = { ADDR: ADDR, LONG: LONG, MAX: MAX, OUT: OUT, SUBJ: SUBJ, BODY: BODY, CAP: CAP, clean: clean, split: split, near: near, soon: soon, who: who, pathOf: pathOf, gate: gate, order: order, keep: keep, sum: sum, corp: corp, book: book, join: join,
+  var M = { ADDR: ADDR, LONG: LONG, MAX: MAX, OUT: OUT, SUBJ: SUBJ, BODY: BODY, CAP: CAP, DOCS: DOCS, clean: clean, split: split, near: near, soon: soon, who: who, pathOf: pathOf, gate: gate, order: order, keep: keep, sum: sum, corp: corp, book: book, thin: thin,
     b64: b64, key: key, size: size, when: when, base: base, tidy: tidy, say: say, view: view };
   if (typeof module === 'object' && module.exports) { module.exports = M; return; }
 
@@ -319,20 +362,33 @@
       var send = w.mode === 'send', f = function (k, t) {
         return '<div class="kqm-fi"><span class="n"><b>' + t + '</b><small id="kqmZ' + k + '"></small></span><button type="button" class="btn sm" data-kqmdl="' + k + '" disabled>받아 보기</button></div>';
       };
-      return '<div class="kqm-b">' + (send && s.last ? '<p class="kqm-p1 kqm-nt">' + ln('여기서 고친 것은 이번 메일에만 쓰여요. 다음 달에도 쓰려면 메일 설정에서 고쳐 주세요.') + '</p>' : '') + side('to') + side('cc') +
+      return '<div class="kqm-b">' + (send && s.last ? '<p class="kqm-p1 kqm-nt">' + (s.last.state === 'sent' ? '<span>' + ln(when(s.last.at) + '에 이미 보냈어요. 보내기를 누르면 한 번 더 가요.') + '</span> ' : '') + ln('여기서 고친 것은 이번 메일에만 쓰여요. 다음 달에도 쓰려면 메일 설정에서 고쳐 주세요.') + '</p>' : '') + side('to') + side('cc') +
         '<div class="kqm-s"><div class="kqm-l"><label for="kqmSub">제목</label></div><div class="kqm-sj"><span>' + esc(R.label(w.c)) + '</span><input class="inp" id="kqmSub" type="text" maxlength="' + SUBJ + '" autocomplete="off"></div></div>' +
         '<div class="kqm-s"><div class="kqm-l"><label for="kqmBody">내용</label></div><textarea class="inp" id="kqmBody" rows="5" maxlength="' + BODY + '"></textarea></div>' +
-        '<div class="kqm-s"><div class="kqm-l"><b>저절로 붙는 것</b></div>' + (send ? '<div class="kqm-fs">' + sheet(s, w.c) + f('pdf', '결재 완료 문서 모음') + f('xlsx', '퀵 내역 엑셀') + '</div><div class="kqm-w" id="kqmWarn"></div>'
-          : '<p class="kqm-p1">보낼 때 내용 아래에 기간 · 건수 · 금액 표가 붙고, 결재 완료 문서를 모은 PDF 하나와 엑셀 하나가 첨부돼요.</p>') + '</div>' +
+        '<div class="kqm-s"><div class="kqm-l"><b>저절로 붙는 것</b></div>' + (send ? '<div class="kqm-fs">' + sheet(s, w.c) + fold('결재 완료 문서', '<small id="kqmZpdf"></small>', '<div class="kqm-ds" id="kqmDs"></div>', true) + f('xlsx', '퀵 내역 엑셀') + '</div><div class="kqm-w" id="kqmWarn"></div>'
+          : '<p class="kqm-p1">보낼 때 내용 아래에 기간 · 건수 · 금액 표가 붙고, 결재 완료 문서마다 PDF 하나씩과 엑셀 하나가 첨부돼요.</p>') + '</div>' +
         '<p class="kqm-p1">' + (w.me.name ? '받는 분에게는 ‘' + esc(w.me.name) + ' (ATEC 업무 결재)’ 이름으로 가고, 답장은 ' + esc(w.me.name) + ' 님의 회사 메일로 와요.' : '') + '</p></div>';
+    }
+    /** 접어 둔 한 줄 — 제목 · 작은 글 · [펼쳐 보기]. wait = 아직 보여 줄 것이 없다(눌러도 안 열린다 — tell 이 푼다) */
+    function fold(t, small, inner, wait) {
+      return '<details class="kqm-d"><summary' + (wait ? ' aria-disabled="true"' : '') + '><span class="n"><b>' + t + '</b>' + small + '</span><i class="btn sm"><span class="o">펼쳐 보기</span><span class="x">접기</span></i></summary>' + inner + '</details>';
     }
     /** 메일에 붙는 표를 미리 — 서버가 센 값 그대로 */
     function sheet(s, c) {
       var tr = function (k, v) { return '<tr><th scope="row">' + k + '</th><td>' + v + '</td></tr>'; };
-      return '<details class="kqm-d"><summary><span class="n"><b>기간 · 건수 · 금액 표</b><small>문서 ' + n0(s.docs) + '건 · 퀵 ' + n0(s.n) + '건 · ' + won(s.supply) + '</small></span><i class="btn sm"><span class="o">펼쳐 보기</span><span class="x">접기</span></i></summary><div><table><tbody>' +
+      return fold('기간 · 건수 · 금액 표', '<small>문서 ' + n0(s.docs) + '건 · 퀵 ' + n0(s.n) + '건 · ' + won(s.supply) + '</small>', '<div><table><tbody>' +
         tr('기간', esc(K.spanOf(K.period(c), c))) + tr('결재 완료 문서', n0(s.docs) + '건') + tr('퀵', n0(s.n) + '건') + tr('금액', won(s.supply)) + tr('세액 포함 금액', '<b>' + won(s.claim) + '</b>') + '</tbody></table>' +
         '<table class="p"><thead><tr><th>이름</th><th class="r">건수</th><th class="r">금액</th></tr></thead><tbody>' +
-        s.people.map(function (p) { return '<tr><td><b>' + esc(p.name) + '</b> <span>' + esc(p.dept) + '</span></td><td class="r">' + n0(p.n) + '건</td><td class="r">' + won(p.supply) + '</td></tr>'; }).join('') + '</tbody></table></div></details>';
+        s.people.map(function (p) { return '<tr><td><b>' + esc(p.name) + '</b> <span>' + esc(p.dept) + '</span></td><td class="r">' + n0(p.n) + '건</td><td class="r">' + won(p.supply) + '</td></tr>'; }).join('') + '</tbody></table></div>');
+    }
+    /** 붙일 문서 목록 — 이름(자리 · 추가 몇 번째) · 쪽 · 크기 · [받아 보기]. 여덟이 넘으면 그 안에서만 굴린다(엑셀 줄이 멀리 밀려나지 않게). f 없음 = 접고 비운다. */
+    function docs(f) {
+      var el = $('kqmDs');
+      if (!f) { el.parentNode.open = false; el.innerHTML = ''; return; }
+      el.classList.toggle('many', f.docs.length > 8);
+      el.innerHTML = '<table class="p"><tbody>' + f.docs.map(function (d, i) {
+        return '<tr><td><b>' + esc(d.name) + '</b> <span>' + esc(d.path + d.sx) + '</span></td><td class="r">' + n0(d.pages) + '쪽</td><td class="r">' + size(d.bytes.length) + '</td><td><button type="button" class="btn sm" data-kqmdl="' + i + '" aria-label="' + esc(d.name + ' 님 문서' + d.sx) + ' 받아 보기">받아 보기</button></td></tr>';
+      }).join('') + '</tbody></table>';
     }
 
     /* ── 받는 분 · 참조 ── */
@@ -412,11 +468,11 @@
     }
 
     /* ── 첨부 만들기 ── */
-    function oops(t) { var e = new Error(t); e.ko = t; return e; }
-    /** 지금 것을 새로 받아 정말 보낼 수 있는지 다시 보고, 문서를 하나씩 만들어 모은다. */
+    function oops(t, end) { var e = new Error(t); e.ko = t; e.end = !!end; return e; }                    // end = 다시 만들어도 똑같다
+    /** 지금 것을 새로 받아 정말 보낼 수 있는지 다시 보고, 문서를 하나씩 만든다. */
     function ready(w) {
       var n = ++w.run, x = box(w.c), stop = function () { return n !== w.run || !live(w); };
-      w.files = null; w.ferr = ''; w.step = 0; w.all = 0; warn(null); tell(w);
+      w.files = null; w.ferr = ''; w.fend = false; w.step = 0; w.all = 0; docs(null); warn(null); tell(w);
       return Promise.all([K.reload(w.c), load(w.c)]).then(function (o) {
         if (stop()) return null;
         if (x.err || !x.s || o[0][1] === null || !K.known()) throw oops('서버에 연결하지 못했어요.');
@@ -424,37 +480,38 @@
         if (last !== w.seen || (last && s.last.state === 'sending')) { shut(w); redraw(); C.toast(say({ message: s.last.state === 'sending' ? 'MAIL_BUSY' : 'MAIL_SEEN' }) + '.', true); return null; }
         if (!g.ok || s.left) { shut(w); redraw(); C.toast('그 사이 바뀐 것이 있어 아직 보낼 수 없어요.', true); return null; }
         return make(w, s, stop);
-      }).then(function (f) { if (f && !stop()) { w.files = f; warn(f); tell(w); } }).catch(function (e) {
+      }).then(function (f) { if (f && !stop()) { w.files = f; docs(f); warn(f); tell(w); } }).catch(function (e) {
         if (stop()) return;
         if (!e || !e.ko) console.error('퀵 결재 완료 메일:', e);
-        w.ferr = (e && e.ko) || '첨부를 만들지 못했어요.'; tell(w);
+        w.ferr = (e && e.ko) || '첨부를 만들지 못했어요.'; w.fend = !!(e && e.end); tell(w);
       });
     }
+    /** 문서의 분 — 이름과 자리(지금 조직도에 없으면 결재 문서의 이름으로) */
+    function seat(a) { var q = C.ownerPath(a) || {}; return { name: C.ownerLabel(a), div: q.div || '', path: [q.team || q.div, q.unit].filter(Boolean).join(' ') }; }
     function make(w, s, stop) {
       var L = LOOK(), all = K.itemsOf(w.c) || [], D = order(L.docs, org()), by = {}, list = keep(all, D), t = sum(list), P = K.period(w.c), out = [], odd = [];
       var free = all.filter(function (it) { return it.org_id == null && it.approval_id == null; }).length;      // 화면이 본 안 맡긴 퀵(부서를 가리지 않고) — 보낼 때 서버가 지금 수와 견준다
-      D.forEach(function (a) { by[a.id] = a; }); w.all = D.length;
+      D.forEach(function (a) { by[a.id] = a; });
       if (D.length !== s.docs || t.n !== s.n || t.supply !== s.supply) throw oops('퀵 내역과 결재된 금액이 서로 달라요. 새로고침한 뒤 다시 해 주세요.');
       if (!window.QuickSheet || !window.Xlsx || !C.vx) throw oops('문서를 만드는 부품을 불러오지 못했어요. 새로고침한 뒤 다시 해 주세요.');
-      return D.reduce(function (p, a) {
+      if (D.length > DOCS) throw oops(say({ message: 'MAIL_FILES', detail: 'count' }) + '.', true);
+      w.all = D.length; tell(w);
+      return C.vx.ensureLibs().then(function (lib) { return D.reduce(function (p, a) {
         return p.then(function () { return stop() ? null : L.pdf(a.id); }).then(function (o) {
           if (!o || stop()) return;
-          var nm = C.ownerLabel(a), T = ((o.res || {}).totals || []), I = (o.res || {}).issues || [];
+          var me = seat(a), nm = me.name, T = ((o.res || {}).totals || []), I = (o.res || {}).issues || [];
           if (T.length && Math.round(T.reduce(function (v, x) { return v + (Number(x && x.all) || 0); }, 0)) !== Math.round(Number(o.expect))) throw oops(nm + ' 님 문서의 금액이 결재 금액과 달라요. 그 문서를 먼저 확인해 주세요.');
           if (I.some(function (x) { return x.kind === 'sign'; })) odd.push(nm);
-          out.push(o.bytes); w.step++; tell(w);
+          return thin(o.bytes, lib.PDFLib).then(function (b) { out.push({ id: a.id, file: o.file, bytes: b, pages: o.res.pages, name: nm, path: me.path, sx: K.seqText(a.seq) }); w.step++; tell(w); });
         });
-      }, Promise.resolve()).then(function () { return stop() ? null : C.vx.ensureLibs(); }).then(function (lib) {
-        return lib && !stop() ? join(out, lib.PDFLib, { title: R.label(w.c) + ' 퀵 사용내역 결재 완료 문서' }) : null;
-      }).then(function (pdf) {
-        if (!pdf || stop()) return null;
+      }, Promise.resolve()); }).then(function () {
+        if (stop()) return null;
         var x = book({ cycle: w.c, d0: P.d0, d1: P.d1, rows: list, text: K.textOf, who: function (it) {
-          var o = K.whoOf(it), a = by[it.approval_id], q;
-          if (o && !o.gone) return o;
-          q = C.ownerPath(a) || {}; return { name: C.ownerLabel(a), div: q.div || '', path: [q.team || q.div, q.unit].filter(Boolean).join(' ') };      // 그 사이 조직도에서 빠진 분 — 결재 문서의 이름으로
-        } }, window.QuickSheet, window.Xlsx);
-        if (pdf.bytes.length + x.bytes.length > CAP) throw oops('첨부가 12MB를 넘어 보낼 수 없어요. 문서를 직접 내려받아 나눠 보내 주세요.');
-        return { fp: s.fp, free: free, n: t.n, docs: D.length, pdf: pdf, xlsx: x, skip: L.skip, odd: odd };
+          var o = K.whoOf(it);
+          return o && !o.gone ? o : seat(by[it.approval_id]);            // 그 사이 조직도에서 빠진 분
+        } }, window.QuickSheet, window.Xlsx), sz = out.reduce(function (n, d) { return n + d.bytes.length; }, 0);
+        if (sz + x.bytes.length > CAP) throw oops('첨부가 12MB를 넘어 보낼 수 없어요. 문서를 직접 내려받아 나눠 보내 주세요.', true);
+        return { fp: s.fp, free: free, n: t.n, docs: out, size: sz, xlsx: x, skip: L.skip, odd: odd };
       });
     }
     /** 첨부 아래 한두 줄 — 들어가지 않은 퀵(다른 부서로 잘못 적힌 것이 빠진 채 나가지 않게) · 이름 도장으로 찍힌 문서 */
@@ -467,15 +524,15 @@
     /* ── 아래 줄 — 지금 누르면 어떻게 되는지 한 줄(자리는 늘 두 줄 높이) ── */
     function tell(w) {
       if (!live(w)) return;
-      var f = w.files, z = function (k, t) { var el = $('kqmZ' + k), b = $('pBody').querySelector('[data-kqmdl="' + k + '"]'); if (el) { el.textContent = t; b.disabled = !f; } };
+      var f = w.files, z = function (k, t) { var el = $('kqmZ' + k), b = el && el.closest('summary'); if (!el) return; el.textContent = t; if (!b) el.closest('.kqm-fi').querySelector('.btn').disabled = !f; else if (f) b.removeAttribute('aria-disabled'); else b.setAttribute('aria-disabled', 'true'); };
       var o = soon(w, { to: $('kqmQto').value, cc: $('kqmQcc').value }), cc = o.cc.length + (auto(o, w.me) ? 1 : 0), out = o.to.concat(o.cc).filter(function (a) { return who(a, org(), w.domains).out; }).length, t = '', cls = '', btn = '', off = w.busy;
-      z('pdf', f ? 'PDF · 문서 ' + n0(f.docs) + '건 · ' + n0(f.pdf.pages) + '쪽 · ' + size(f.pdf.bytes.length) : w.ferr ? 'PDF · 아직 없어요' : w.all ? 'PDF · ' + n0(w.all) + '건 중 ' + n0(w.step) + '건 모음' : 'PDF · 모으는 중');
+      z('pdf', f ? 'PDF ' + n0(f.docs.length) + '개 · ' + (f.docs.length > 1 ? '모두 ' : '') + size(f.size) : w.ferr ? 'PDF · 아직 없어요' : w.all ? 'PDF · ' + n0(w.all) + '개 중 ' + n0(w.step) + '개 만듦' : 'PDF · 만드는 중');
       z('xlsx', f ? '엑셀 · 퀵 ' + n0(f.n) + '건 · ' + size(f.xlsx.bytes.length) : w.ferr ? '엑셀 · 아직 없어요' : '엑셀 · 문서 다음에 만들어요');
       if (w.busy) t = w.mode === 'send' ? '보내고 있어요. 창을 닫아도 계속 보내요.' : '저장하고 있어요.';
       else if (w.fail) { t = w.fail; cls = 'bad'; }
       else if (w.mode === 'set') t = '저장해 두면 다음 달에도 그대로 나와요. 지금은 아무에게도 가지 않아요.';
       else if (!w.me.email) { t = say({ message: 'MAIL_NO_SENDER' }) + '.'; cls = 'bad'; }
-      else if (w.ferr) { t = w.ferr; cls = 'bad'; btn = '다시 만들기'; }
+      else if (w.ferr) { t = w.ferr; cls = 'bad'; btn = w.fend ? '' : '다시 만들기'; }
       else if (!o.to.length) t = '받는 분을 한 명 이상 넣어 주세요.';
       else if (!f) t = '첨부를 만들고 있어요. 다 되면 보낼 수 있어요.';
       else if (out) { t = '회사 밖 주소 ' + n0(out) + '곳에도 이름과 금액이 든 문서가 가요. ' + (w.fresh.length ? '맞으면 한 번 더 눌러 주세요.' : '주소를 한 번 더 봐 주세요.'); cls = 'warn'; }
@@ -527,7 +584,7 @@
       var x = box(w.c), mo = QM && QM.mail('#pBody'), ok = function (id) {      // 서버가 맡았다 — 창을 닫고 띠가 이어서 알려 준다. mo = 봉투 움직임(부품이 없으면 그냥 지나간다)
         done(w); MINE[id] = 1; shut(w); if (mo) mo.go('#kqm'); paint(); C.toast('메일을 보내고 있어요. 다 가면 알려 드릴게요.'); load(w.c);      // 띠는 바로 「보내는 중」으로 — 다시 묻는 사이에 또 누르지 않게
       };
-      post('quickmail_send', Object.assign(args(w), { p_cycle: w.c, p_key: w.key, p_fp: f.fp, p_seen: w.seen, p_free: f.free, p_pdf: b64(f.pdf.bytes), p_xlsx: b64(f.xlsx.bytes) }), 90000).then(function (r) {
+      post('quickmail_send_docs', Object.assign(args(w), { p_cycle: w.c, p_key: w.key, p_fp: f.fp, p_seen: w.seen, p_free: f.free, p_docs: f.docs.map(function (d) { return { id: d.id, pdf: b64(d.bytes) }; }), p_xlsx: b64(f.xlsx.bytes) }), 90000).then(function (r) {
         var t = tidy({ last: r }).last; if (x.s && t) x.s.last = t; ST = (function (o) { o[w.c] = x; return o; })({}); ok(t ? t.id : 0);
       }, function (e) {
         // 답을 못 들었으면(끊김 · 서버 오류) 정말 안 갔는지 물어본다 — 그 사이 내가 보낸 새 기록이 있으면 간 것이다
@@ -557,10 +614,11 @@
       }
       if (w && t.closest('#btnKeep')) { setTimeout(function () { tell(w); }, 0); return; }      // 닫을지 묻는 사이 첨부가 다 됐을 수 있다 — 본체가 되돌려 놓은 옛 단추를 지금 것으로
       if (!live(w) || !t.closest('#panel')) return;
+      if (t.closest('summary[aria-disabled="true"]')) { e.preventDefault(); return; }      // 문서를 다 만들기 전에는 펼칠 것이 없다
       if (on('[data-kqma]')) { k = el.dataset.kqma.slice(0, 2); add(w, k, [POP.L[Number(el.dataset.kqma.slice(2))].a]); $('kqmQ' + k).value = ''; pop(k, null); $('kqmQ' + k).focus(); }
       else if (w.busy) return;
       else if (on('[data-kqmx]')) { k = el.dataset.kqmx.slice(0, 2); w[k].splice(Number(el.dataset.kqmx.slice(2)), 1); w.fail = ''; w.fresh = []; hint(k, ''); rows(w, k); if (k === 'to') rows(w, 'cc'); tell(w); $('kqmQ' + k).focus({ preventScroll: true }); }
-      else if (on('[data-kqmdl]')) { k = el.dataset.kqmdl; if (w.files) C.saveBlob(w.files[k].bytes, base(w.c) + '.' + k, k === 'pdf' ? 'application/pdf' : undefined); }
+      else if (on('[data-kqmdl]')) { k = w.files && w.files.docs[el.dataset.kqmdl]; if (k) C.saveBlob(k.bytes, k.file, 'application/pdf'); else if (w.files) C.saveBlob(w.files.xlsx.bytes, base(w.c) + '.xlsx'); }
       else if (on('[data-kqmmk]')) ready(w);
       else if (on('#kqmDo')) { if (w.mode === 'send') send(w); else save(w); }
     });
@@ -613,7 +671,7 @@
         '.kqm-re{padding:0;border:0;background:none;font:inherit;font-weight:600;color:var(--ink-900);text-decoration:underline;text-underline-offset:3px;cursor:pointer}',
         '.kqm-g{display:flex;gap:8px}.kqm-g .btn{min-width:92px;justify-content:center}',
         // 창
-        '.kqm-b{padding-top:12px}.kqm-s{margin:0 0 18px}.kqm-p1.kqm-nt{margin:0 0 16px}',
+        '.kqm-b{padding-top:12px}.kqm-s{margin:0 0 18px}.kqm-p1.kqm-nt{margin:0 0 16px}.kqm-nt>span:first-child:not(.kqm-ln){display:block}',
         '.kqm-l{display:flex;align-items:baseline;gap:6px;height:20px;margin:0 0 6px;font-size:13px;line-height:20px;color:var(--ink-700)}.kqm-l label,.kqm-l b{font-weight:600}.kqm-l .n{color:var(--ink-600);font-variant-numeric:tabular-nums}.kqm-l .h{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--red-700)}',
         '.kqm-f{position:relative}.kqm-f .field{display:flex;height:40px}.kqm-f input{flex:1;min-width:0;width:100%}',
         '.kqm-pop{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;max-height:226px;overflow-y:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--ink-300);border-radius:var(--r-sm);box-shadow:var(--pop)}.kqm-pop.up{top:auto;bottom:calc(100% + 4px)}.kqm-pop[hidden]{display:none}',
@@ -627,12 +685,16 @@
         '.kqm-sj{display:flex;align-items:stretch}.kqm-sj>span{flex:none;display:flex;align-items:center;padding:0 11px;border:1px solid var(--ink-200);border-right:0;border-radius:var(--r-xs) 0 0 var(--r-xs);background:var(--sunken);font-size:14px;color:var(--ink-700)}.kqm-sj .inp{flex:1;min-width:0;width:100%;height:40px;padding-top:0;padding-bottom:0;border-radius:0 var(--r-xs) var(--r-xs) 0}',
         '.kqm-b textarea.inp{display:block;min-height:118px;line-height:1.6;resize:vertical}',
         '.kqm-p1{margin:0;font-size:13px;line-height:1.6;color:var(--ink-600)}',
-        '.kqm-fs{border:1px solid var(--ink-200);border-radius:var(--r-sm);overflow:hidden}.kqm-fi,.kqm-d summary{display:flex;align-items:center;gap:8px;min-height:58px;padding:8px 10px 8px 13px}.kqm-fi{border-top:1px solid var(--ink-100)}.kqm-fs .n{flex:1}.kqm-fs small{display:block;font-size:13px;line-height:19px;color:var(--ink-600);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}.kqm-fs .btn{flex:none;min-width:80px;justify-content:center;font-style:normal}',
-        '.kqm-d summary{cursor:pointer;list-style:none}.kqm-d summary::-webkit-details-marker{display:none}.kqm-d summary:focus-visible{outline:2px solid var(--red);outline-offset:-2px;border-radius:var(--r-xs)}.kqm-d>div{padding:2px 13px 13px}.kqm-d .x,.kqm-d[open] .o{display:none}.kqm-d[open] .x{display:inline}',
-        '.kqm-d table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.5}.kqm-d th,.kqm-d td{padding:7px 0;border:0;border-top:1px solid var(--ink-100);background:none;font-size:13px;font-weight:400;text-align:left;vertical-align:baseline;color:var(--ink-900)}.kqm-d th{color:var(--ink-600)}.kqm-d tbody th{width:112px}.kqm-d .p{margin-top:12px}.kqm-d .p b{font-weight:600}.kqm-d .p td span{color:var(--ink-600)}.kqm-d .r{padding-left:12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}',
+        '.kqm-fs{border:1px solid var(--ink-200);border-radius:var(--r-sm);overflow:hidden}.kqm-fi,.kqm-d summary{display:flex;align-items:center;gap:8px;min-height:58px;padding:8px 10px 8px 13px}.kqm-fi,.kqm-d+.kqm-d{border-top:1px solid var(--ink-100)}.kqm-fs .n{flex:1}.kqm-fs small{display:block;font-size:13px;line-height:19px;color:var(--ink-600);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}.kqm-fs .btn{flex:none;min-width:80px;justify-content:center;font-style:normal}',
+        '.kqm-d summary{cursor:pointer;list-style:none}.kqm-d summary::-webkit-details-marker{display:none}.kqm-d summary:focus-visible{outline:2px solid var(--red);outline-offset:-2px;border-radius:var(--r-xs)}.kqm-d>div{padding:2px 10px 13px 13px}.kqm-d .x,.kqm-d[open] .o{display:none}.kqm-d[open] .x{display:inline}.kqm-d summary[aria-disabled=true],.kqm-d summary[aria-disabled=true] .btn{cursor:default}.kqm-d summary[aria-disabled=true] .btn{opacity:.55}',
+        '.kqm-d table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.5}.kqm-d th,.kqm-d td{padding:7px 0;border:0;border-top:1px solid var(--ink-100);background:none;font-size:13px;font-weight:400;text-align:left;vertical-align:baseline;white-space:normal;overflow-wrap:anywhere;color:var(--ink-900)}.kqm-d th{color:var(--ink-600)}.kqm-d tbody th{width:112px}.kqm-d .p{margin-top:12px}.kqm-d .p b{font-weight:600}.kqm-d .p td span{color:var(--ink-600)}.kqm-d .r{padding-left:12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}',
+        // 문서 목록 — 위의 표와 같은 글 · 같은 줄, 단추는 위아래 단추와 같은 자리. 많으면 여섯 줄 반만 보이고 안에서 굴린다 — 막대(폭 10)는 단추 오른쪽 여백에 들어가 단추를 밀지 않는다(표 폭을 칸 바깥 폭 cqw 로 정해서)
+        '.kqm-d>.kqm-ds{padding-bottom:6px}.kqm-ds.many{max-height:308px;overflow-y:auto;overscroll-behavior:contain}.kqm-ds .p{margin-top:0}.kqm-ds td{vertical-align:middle}.kqm-ds td:first-child{width:100%}.kqm-ds td:last-child{padding-left:12px;text-align:right}',
+        '@supports (width:1cqw){.kqm-fs{container-type:inline-size}.kqm-d>.kqm-ds.many{padding-right:0;overflow-x:hidden}.kqm-ds.many .p{width:calc(100cqw - 23px)}}@supports not selector(::-webkit-scrollbar){.kqm-ds{scrollbar-width:thin}}',
+        '@media (hover:hover) and (pointer:fine){.kqm-ds::-webkit-scrollbar{width:10px}.kqm-ds::-webkit-scrollbar-thumb{border:2px solid transparent;border-radius:5px;background:var(--ink-300);background-clip:padding-box}}',
         '.kqm-w .warn{color:var(--warn)}.kqm-w:not(:empty){margin-top:8px}',
         '.kqm-m{flex:1 1 100%;display:flex;align-items:center;gap:10px;min-height:42px;font-size:13px;line-height:21px;color:var(--ink-700)}.kqm-m>div{flex:1;min-width:0}.kqm-m .btn{flex:none}',
-        '@media (max-width:900px){.kqm-f .field,.kqm-sj .inp{height:44px}.kqm-p .iconbtn{width:44px;height:44px}.kqm-p{padding-right:4px}.kqm-fs .btn{height:40px}}',
+        '@media (max-width:900px){.kqm-f .field,.kqm-sj .inp{height:44px}.kqm-p .iconbtn{width:44px;height:44px}.kqm-p{padding-right:4px}.kqm-fs .btn{height:40px}.kqm-ds.many{max-height:318px}}',
         '@media (max-width:600px){.kqm{padding:14px 16px;row-gap:12px}.kqm-x .t{min-height:44px}.kqm-x .t>span{display:block}.kqm-x .t>.d::before{content:none}.kqm-g{grid-column:1 / -1;display:grid;grid-template-columns:1fr 1fr}.kqm-g .btn{height:44px}}'
       ].join('\n');
       document.head.appendChild(s);
