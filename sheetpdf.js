@@ -2361,7 +2361,8 @@
     var lib = deps.PDFLib, c, meta = doc.meta || {};
     return lib.PDFDocument.create().then(function (pdf) {
       pdf.registerFontkit(deps.fontkit);
-      pdf.setTitle(title + ' ' + (meta.name || '') + ' ' + (meta.cycleName || ''));
+      // 새 탭에 뜨는 이름 — 퀵은 기간 글(cycleName)에도 「퀵 사용내역」이 있어 여기서는 뺀다(쪽 아래 글은 그대로)
+      pdf.setTitle(title + ' ' + (meta.name || '') + ' ' + String(meta.cycleName || '').replace(' ' + title.replace(/서$/, ''), ''));
       pdf.setAuthor('ATEC Driving');
       pdf.setProducer('ATEC Driving sheetpdf');
       return Promise.all([   // ★ subset:false — build() 와 같은 까닭(한글 합성 글리프)
@@ -2399,7 +2400,7 @@
              items:[{ no, at:'2026-10-21T09:34:42', corp, dept, member, from:{ name, company, addr }, to:{ name, company, addr }, amount, purpose }] } */
   var QBLUE = [221 / 255, 235 / 255, 247 / 255];                       // 양식 머리글 #DDEBF7
   var QHEAD = ['번호', '일자', '법인명', '부서명', '회원명', '고객명', '회사명', '주소(동)', '고객명', '회사명', '주소(동)', '합계', '사용내역'];
-  var QCOLS = [22, 53, 52, 46, 38, 46, 56, 80, 46, 56, 80, 54];        // pt — 사용내역은 남는 폭(가장 넓다)
+  var QCOLS = [22, 53, 66, 46, 38, 46, 56, 80, 46, 56, 80, 54];        // pt — 법인명은 우리 회사 이름이 한 줄에 들어가는 폭 · 사용내역은 남는 폭(가장 넓다)
   QCOLS.push(CCW - QCOLS.reduce(function (a, b) { return a + b; }, 0));
   function drawQuick(c, d) {
     var items = d.items || [], rowH = 27, totH = 22, headH = 17, FS = 8;
@@ -2425,7 +2426,7 @@
       return [
         { t: it.no == null ? '' : String(it.no), align: 'center', padX: 0.5 * MM },
         { lines: [tm ? tm[1] : String(it.at || '')].concat(clock), align: 'center', padX: 0.6 * MM },
-        { t: it.corp, align: 'center', wrap: true }, { t: it.dept, align: 'center', wrap: true }, { t: it.member, align: 'center', wrap: true, padX: 0.8 * MM },
+        { t: it.corp, align: 'center', wrap: true, padX: 0.8 * MM }, { t: it.dept, align: 'center', wrap: true }, { t: it.member, align: 'center', wrap: true, padX: 0.8 * MM },
         { t: a.name, wrap: true }, { t: a.company, wrap: true, maxLines: 4 }, { t: a.addr, wrap: true, maxLines: 5 },
         { t: b.name, wrap: true }, { t: b.company, wrap: true, maxLines: 4 }, { t: b.addr, wrap: true, maxLines: 5 },
         { t: n0(it.amount), align: 'right', padX: 1.4 * MM },

@@ -188,8 +188,9 @@
     var fit = function (h) { if (used + h > PAGE) { brks.push(r - 1); used = HEADS; } };
     (items.length ? items : [null]).forEach(function (it, k, all) {
       var x = it || {}, a = x.from || {}, b = x.to || {}, w = when(x.at);
-      var body = [[2, x.corp, 'mid'], [3, x.dept, 'mid'], [4, x.member, 'mid'], [5, a.name, 'left'], [6, a.company, 'left'], [7, a.addr, 'left'], [8, b.name, 'left'], [9, b.company, 'left'], [10, b.addr, 'left', 32.125], [13, x.purpose, 'left', 51]];
-      var most = body.reduce(function (m, c) { return Math.max(m, lines(c[1], c[3] || DW[c[0]], 12)); }, 1), ht = most <= 3 ? 54 : Math.min(409, most * 17.5 + 6);
+      var tight = !/\s/.test(text(x.corp).trim()) && lines(x.corp, DW[2], 12) > 1;      // 붙여 쓴 긴 법인명은 갈라지지 않게 글자를 줄여 한 줄에(줄 바꿈을 켜 두면 줄지 않는다)
+      var body = [[2, x.corp, tight ? 'no' : 'mid'], [3, x.dept, 'mid'], [4, x.member, 'mid'], [5, a.name, 'left'], [6, a.company, 'left'], [7, a.addr, 'left'], [8, b.name, 'left'], [9, b.company, 'left'], [10, b.addr, 'left', 32.125], [13, x.purpose, 'left', 51]];
+      var most = body.reduce(function (m, c) { return Math.max(m, c[2] === 'no' ? 1 : lines(c[1], c[3] || DW[c[0]], 12)); }, 1), ht = most <= 3 ? 54 : Math.min(409, most * 17.5 + 6);
       var put = {}; body.forEach(function (c) { put[c[0]] = cell(c[0], r, ST[c[2]], c[1]); });
       put[0] = it ? cell(0, r, ST.no, isFinite(Number(x.no)) && x.no != null && x.no !== '' ? Number(x.no) : k + 1, { n: 1 }) : cell(0, r, ST.no);
       put[1] = w ? cell(1, r, w.clock ? ST.at : ST.day, w.v, { n: 1 }) : cell(1, r, ST.no, x.at);
@@ -209,7 +210,7 @@
 
   /* ═══ 한 달 전체 ═══ */
   // [머리글, 줄의 칸, 폭, 꼴(t 글 가운데 · l 글 왼쪽 · n 돈 · d 일자), 1 = 「전체」 시트에만]
-  var COLS = [['주문번호', 'order_no', 13, 't'], ['일자', 'used_at', 18, 'd'], ['법인명', 'corp', 15, 't'], ['부서명', 'dept', 12, 't'], ['회원명', 'member', 9.5, 't'],
+  var COLS = [['주문번호', 'order_no', 13, 't'], ['일자', 'used_at', 18, 'd'], ['법인명', 'corp', 17, 't'], ['부서명', 'dept', 12, 't'], ['회원명', 'member', 9.5, 't'],
     ['출발지 고객명', 'from_name', 13, 'l'], ['출발지 회사명', 'from_company', 16, 'l'], ['출발지(동)', 'from_addr', 22, 'l'], ['도착지 고객명', 'to_name', 13, 'l'], ['도착지 회사명', 'to_company', 16, 'l'], ['도착지(동)', 'to_addr', 22, 'l'],
     ['고객요금', 'fare', 11, 'n'], ['실비', 'actual', 9, 'n'], ['합계', 'amount', 11, 'n'],
     ['결제', 'pay', 7.5, 't', 1], ['배송수단', 'vehicle', 9, 't', 1], ['화물옵션', 'cargo', 9, 't', 1], ['배송옵션', 'delivery', 9, 't', 1], ['전달내용', 'memo', 22, 'l', 1],

@@ -1079,7 +1079,7 @@
       unk ? '원본 확인 못 한 운행 ' + unk[1] + '건' : '', m ? '영수증 줄 못 받은 운행 ' + m[1] + '건' : ''].filter(Boolean).join(' · ');
   }
   function makePdf(o) {
-    // o.nImg·o.build·o.stat·o.okAttr — 다른 문서(개인경비 지출결의)도 같은 창·같은 확인 순서로 만든다(2026-10-07).
+    // o.nImg·o.build·o.stat·o.okAttr — 다른 문서(개인경비 지출결의)도 같은 창·같은 확인 순서로 만든다(2026-10-07). o.okSay = 살펴본 뒤의 글(사진이 없는 문서 — 퀵).
     var nImg = pdfImgs(o).nImg;
     C.openPanel(o.title, o.sub,
       '<div class="pdfwait"><div class="spin"></div><div id="pdfNote" role="status">PDF를 만드는 중…</div>' +
@@ -1106,7 +1106,7 @@
       var sgn = res.issues.filter(function (i) { return i.kind === 'sign'; });     // 올린 서명을 끝내 못 받아 이름 도장으로 찍은 칸(signMiss, 2026-12-23)
       var chk = '';
       if (!over.length && !img.length && !gly.length && !cut.length && !hip.length) {
-        if (!sgn.length) chk = '<div class="pdfok">' + ic('check', 15) + '<span>문서를 확인했어요. 잘린 글자나 빠진 사진이 없어요.</span></div>';
+        if (!sgn.length) chk = '<div class="pdfok">' + ic('check', 15) + '<span>' + (o.okSay || '문서를 확인했어요. 잘린 글자나 빠진 사진이 없어요.') + '</span></div>';
       } else {
         chk = '<div class="awarn">' + ic('alert', 15) + '<span>' +
           [over.length ? '글자가 칸에 꽉 찬 곳 ' + over.length + '곳(' + esc(over[0].page + '쪽') + ' 등)' : '',

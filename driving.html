@@ -13,14 +13,15 @@
                          fin-dl.js (결재 완료 문서 각각 받기)
                          card-rules.js · card-erp.js · card-sheet.js · drv-card.js (법인카드)
                          quote-view.js · drv-quote.js (견적)
-                         quick-rules.js · quick-sheet.js · drv-quick.js · drv-quick-adm.js (퀵 사용내역)
+                         quick-rules.js · quick-sheet.js · quick-motion.js · drv-quick.js · drv-quick-adm.js (퀵 사용내역)
+                         drv-quick-mail.js (퀵 결재 완료 메일)
                          vendor/ (pdf.js — 증빙 PDF 를 이미지로 / pdf-lib · fontkit · 나눔고딕 — 결재 문서 PDF / xlsx.full.min.js · LICENSE-SheetJS.txt — 카드 엑셀 / pretendard-1.3.9 — 화면 글꼴)
                          brand/atec-driving.png · brand/atec-lockup.png · brand/atec-mark.png
 -->
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="20a10c002f">
+<meta charset="utf-8"><meta name="atec-ver" content="171c0ec414">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
 /* 로그인 전이면 화면을 그리기 전에 업무 결재 포털로 보낸다(새로 고침 때 로그인 창이 깜빡이지 않게, 2026-10-06).
@@ -2541,7 +2542,7 @@ table.mday .mtrip .mtunk{color:var(--warn)}
 .ag-b small{font-size:12px;color:var(--ink-600)}
 .ag-cell.empty,.ag-cell.set{cursor:pointer}
 .ag-cell.set:hover .ag-b{background:var(--ink-50)}
-.ag-cell.empty .ag-b,.ag-cell.slash .ag-b{background:linear-gradient(to top right,transparent calc(50% - .6px),var(--ink-400) calc(50% - .6px),
+.ag-cell.empty .ag-b,.ag-cell.slash .ag-b{background:linear-gradient(to bottom right,transparent calc(50% - .6px),var(--ink-400) calc(50% - .6px),
   var(--ink-400) calc(50% + .6px),transparent calc(50% + .6px))}
 .ag-pick{font-size:12px;color:var(--ink-600);background:var(--surface);padding:1px 5px;border-radius:4px}
 .ag-cell.empty:hover .ag-b{background-color:var(--sunken)}
@@ -2719,7 +2720,7 @@ select.abox{border:1px solid var(--ink-200);border-radius:var(--r-xs);padding:5p
 .finbar .finq{flex:0 1 340px;min-width:0;height:42px;border-radius:var(--r-sm);border-color:var(--ink-200)}
 .finbar .finq:focus-within{border-color:var(--red);box-shadow:0 0 0 3px var(--red-50)}
 .finbar .finq input{font-size:14px;flex:1;width:auto;min-width:0;align-self:stretch}
-.finbar .finqx{width:30px;height:30px;margin-right:-6px;background:none}
+.finbar .finqx{display:grid;place-items:center;flex:none;width:30px;height:30px;margin-right:-6px;padding:0;border:0;background:none;color:var(--ink-600);cursor:pointer}
 .finbar .finqx svg{box-sizing:content-box;padding:5px;border-radius:999px;background:var(--ink-100)}
 .finqn{font-size:13px;color:var(--ink-600)}
 .finqn:empty{display:none}
@@ -5156,6 +5157,7 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <!-- 2026-10-20 디자인 v2(마감 남은 일 · 영수증) — 사진 올리기 · PDF 올리기 · 붙이기 · 지우기 · 고치기 · 보기 -->
 <g id="i-camera" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21.2 18.4a1.8 1.8 0 01-1.8 1.8H4.6a1.8 1.8 0 01-1.8-1.8V8.7a1.8 1.8 0 011.8-1.8h3.4l1.8-2.6h4.4l1.8 2.6h3.4a1.8 1.8 0 011.8 1.8z"/><circle cx="12" cy="13.2" r="3.6"/></g>
 <g id="i-upload" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 15.2v3.4a1.8 1.8 0 01-1.8 1.8H5.6a1.8 1.8 0 01-1.8-1.8v-3.4"/><path d="M16.4 8.2L12 3.8 7.6 8.2"/><path d="M12 3.8v11.4"/></g>
+<g id="i-mail" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.4" y="5.4" width="17.2" height="13.2" rx="1.8"/><path d="M4 7l8 6.2L20 7"/></g>
 <g id="i-link" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.2 13.4a4.4 4.4 0 006.6.5l2.6-2.6a4.4 4.4 0 00-6.2-6.2l-1.5 1.5"/><path d="M13.8 10.6a4.4 4.4 0 00-6.6-.5l-2.6 2.6a4.4 4.4 0 006.2 6.2l1.5-1.5"/></g>
 <g id="i-trash" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.6h16"/><path d="M8.6 6.6V4.4h6.8v2.2"/><path d="M18.2 6.6l-.9 12.6a1.6 1.6 0 01-1.6 1.5H8.3a1.6 1.6 0 01-1.6-1.5L5.8 6.6"/></g>
 <g id="i-edit" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.4 20h8"/><path d="M16.3 4a2 2 0 012.8 2.8L7.4 18.5l-3.7.9.9-3.7z"/></g>
@@ -5324,47 +5326,50 @@ td.ccards .dnl:has(> .dn:nth-child(4)){flex-wrap:wrap;min-width:9em}
 <div id="toast" role="status"></div>
 
 <!-- 마감 기간 엔진(2026-10-20 연말 마감) — 본체·모듈·법인카드 규칙(card-rules.js)이 모두 쓴다. hipass.js 바로 앞(하네스가 가짜 서버를 이 뒤에 끼운다). -->
-<script src="cycle-rules.js?v=20a10c002f"></script>
-<script src="base-merge.js?v=20a10c002f"></script>
+<script src="cycle-rules.js?v=171c0ec414"></script>
+<script src="base-merge.js?v=171c0ec414"></script>
 <!-- 법인차 계정 문서의 실제 제출자 도우미(2026-12-01 — window.Filer, 순수 계산). 본체·모듈이 문서 주인 이름·자리를 그릴 때 쓴다. 없으면 계정 이름 그대로 -->
-<script src="filer.js?v=20a10c002f"></script>
+<script src="filer.js?v=171c0ec414"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03 — window.LoginMail, 순수 계산 · 가린 메일 · 메일 꼴). 없어도 화면은 돈다(서버 검사만) -->
-<script src="login-mail.js?v=20a10c002f"></script>
-<script src="appr-boxes.js?v=20a10c002f"></script>
-<script src="hipass.js?v=20a10c002f"></script>
-<script src="xlsx.js?v=20a10c002f"></script>
-<script src="money-rule.js?v=20a10c002f"></script>
+<script src="login-mail.js?v=171c0ec414"></script>
+<script src="appr-boxes.js?v=171c0ec414"></script>
+<script src="hipass.js?v=171c0ec414"></script>
+<script src="xlsx.js?v=171c0ec414"></script>
+<script src="money-rule.js?v=171c0ec414"></script>
 <!-- 통행료 맞추기 제안(2026-10-21) — money-rule.js 결과를 읽어 「모름」 운행에 넣을 값을 제안만 한다(없으면 그 한 줄·창이 안 나올 뿐) -->
-<script src="toll-suggest.js?v=20a10c002f"></script>
+<script src="toll-suggest.js?v=171c0ec414"></script>
 <!-- 확장 모듈은 본체보다 먼저 싣는다(DrvExtQ 에 올려 두면 본체가 붙인다). PDF 도구·글꼴은 쓸 때 받는다. -->
-<script src="sheetpdf.js?v=20a10c002f"></script>
-<script src="drv-verify.js?v=20a10c002f"></script>
-<script src="drv-prints.js?v=20a10c002f"></script>
-<script src="drv-org.js?v=20a10c002f"></script>
-<script src="drv-expense.js?v=20a10c002f"></script>
+<script src="sheetpdf.js?v=171c0ec414"></script>
+<script src="drv-verify.js?v=171c0ec414"></script>
+<script src="drv-prints.js?v=171c0ec414"></script>
+<script src="drv-org.js?v=171c0ec414"></script>
+<script src="drv-expense.js?v=171c0ec414"></script>
 <!-- 법인카드 지출결의(2026-10-09) — 순수 모듈 셋을 먼저, 확장 모듈은 본체 앞에. SheetJS(vendor/xlsx.full.min.js)는 올리기 창을 열 때만 싣는다. -->
-<script src="card-rules.js?v=20a10c002f"></script>
-<script src="card-erp.js?v=20a10c002f"></script>
-<script src="card-sheet.js?v=20a10c002f"></script>
-<script src="drv-card.js?v=20a10c002f"></script>
+<script src="card-rules.js?v=171c0ec414"></script>
+<script src="card-erp.js?v=171c0ec414"></script>
+<script src="card-sheet.js?v=171c0ec414"></script>
+<script src="drv-card.js?v=171c0ec414"></script>
 <!-- 견적(2026-12-07) — 순수 계산(quote-view.js)을 먼저, 확장 모듈(drv-quote.js)은 본체 앞에. 엑셀은 서버가 읽는다(웹은 올리기만) -->
-<script src="quote-view.js?v=20a10c002f"></script>
-<script src="drv-quote.js?v=20a10c002f"></script>
+<script src="quote-view.js?v=171c0ec414"></script>
+<script src="drv-quote.js?v=171c0ec414"></script>
 <!-- 퀵 사용내역(2026-12-29) — 순수 모듈 둘(셈 · 엑셀 쓰기)을 먼저, 확장 모듈 둘(받은 사람 · 담당자)은 본체 앞에. 거래명세서 읽기(SheetJS)는 올리기 창을 열 때만 싣는다 -->
-<script src="quick-rules.js?v=20a10c002f"></script>
-<script src="quick-sheet.js?v=20a10c002f"></script>
-<script src="drv-quick.js?v=20a10c002f"></script>
-<script src="drv-quick-adm.js?v=20a10c002f"></script>
+<script src="quick-rules.js?v=171c0ec414"></script>
+<script src="quick-sheet.js?v=171c0ec414"></script>
+<script src="quick-motion.js?v=171c0ec414"></script>
+<script src="drv-quick.js?v=171c0ec414"></script>
+<script src="drv-quick-adm.js?v=171c0ec414"></script>
+<!-- 퀵 결재 완료 메일(2026-12-30) — 「결재 완료 문서」의 띠와 창. 없으면 그 띠만 없다 -->
+<script src="drv-quick-mail.js?v=171c0ec414"></script>
 <!-- 관리 › 마감 기간 설정(2026-10-20 연말 마감 — 권한 관리를 맡은 관리자만) -->
-<script src="drv-cycles.js?v=20a10c002f"></script>
+<script src="drv-cycles.js?v=171c0ec414"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식 되풀이 읽기·새 판 알아채기(window.AtecLive). 본체가 쓰므로 바로 앞에. 없어도 본체는 그대로 돈다 -->
-<script src="live.js?v=20a10c002f"></script>
+<script src="live.js?v=171c0ec414"></script>
 <!-- 결재 의견 순수 계산(2026-11-26 묶음 D) — @ 부르기 · 글자 수 · 줄 고르기(window.AtecComments). 없으면 의견 칸만 안 나온다 -->
-<script src="comments.js?v=20a10c002f"></script>
+<script src="comments.js?v=171c0ec414"></script>
 <!-- 의견 칸 칩 칸 <atec-cmt>(2026-12-01 의견 멘션 칩 — window.AtecCmtBox). 문서 capture 듣기를 본체보다 먼저 단다. 없거나 쓸 수 없으면 의견 칸이 지금 칸으로 돈다 -->
-<script src="cmt-box.js?v=20a10c002f"></script>
+<script src="cmt-box.js?v=171c0ec414"></script>
 <!-- 결재 완료 문서 각각 받기 실행기(2026-12-03 시안 B — window.FinDl, 순수 차례 실행기). 없으면 「PDF 받기」가 새로고침 안내만 한다 -->
-<script src="fin-dl.js?v=20a10c002f"></script>
-<script src="driving-app.js?v=20a10c002f"></script>
+<script src="fin-dl.js?v=171c0ec414"></script>
+<script src="driving-app.js?v=171c0ec414"></script>
 </body>
 </html>

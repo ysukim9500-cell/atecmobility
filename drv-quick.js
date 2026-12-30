@@ -5,12 +5,14 @@
    · 본체(driving-app.js)에 붙으면서 C.quick 을 내놓는다 — 담당자 화면(drv-quick-adm.js)과 이 파일의 화면이 같은 자료 · 같은 저장 · 같은 글을 쓴다.
    · 셈(기간 · 합계 · 날짜 글)은 quick-rules.js 하나 — 여기서 다시 세지 않는다. 기간은 'YYYY-MM'(전달 21일 ~ 그달 20일, 연말에도 그대로).
    · 서버에 퀵 표가 아직 없으면(404) 조용히 「퀵 없음」으로 돈다 — 결재함 · 다른 갈래는 그대로.
+   · 먼저 읽어 둔 것(표 quick_checks · 기능 quick-check, 정본 docs/quick/CHECK.md)은 곁들이는 것 — 없거나 늦거나 실패해도 화면도 상신도 지금 그대로다.
    ═══════════════════════════════════════════════════════════════════════════ */
 (window.DrvExtQ = window.DrvExtQ || []).push(function (C) {
   'use strict';
   var R = window.QuickRules, CR = C.CR || window.CycleRules;
   if (!R || !CR) { console.error('퀵 사용내역: quick-rules.js를 읽지 못해 화면을 붙이지 않아요'); return {}; }
   var $ = C.$, esc = C.esc, ic = C.ic, n0 = C.n0, won = C.won;
+  var QM = window.QuickMotion || null;               // 움직임 부품(quick-motion.js, docs/quick/MOTION.md) — 없어도 화면은 그대로 돈다
   var MY = ['k_month'], ADM = ['ka_items', 'ka_final'], KV = MY.concat(ADM);
   function me() { return C.myName(); }
   function same(a, b) { return a != null && b != null && String(a) === String(b); }
@@ -43,7 +45,8 @@
     QUICK_BAD_ROWS: '올릴 수 없는 줄이 있어요', QUICK_TOO_MANY: '한 번에 ' + n0(R.MAX_ROWS || 1000) + '줄까지 올릴 수 있어요. 파일을 나눠 주세요',
     QUICK_GONE: '그 사이 지워진 내역이에요', QUICK_LOCKED: '결재 중이거나 결재가 끝난 내역이라 바꿀 수 없어요',
     QUICK_NO_PERSON: '조직도에 없는 분이에요. 다시 골라 주세요', QUICK_NOT_MINE: '그 사이 담당이 바뀐 내역이에요',
-    QUICK_LONG: '사용내역은 300자까지 적을 수 있어요', NOT_ALLOWED: '퀵 담당자만 할 수 있어요'
+    QUICK_LONG: '사용내역은 300자까지 적을 수 있어요', NOT_ALLOWED: '퀵 담당자만 할 수 있어요',
+    QUICK_NO_NOTE: '괜찮은 까닭을 적어 주세요', QUICK_NO_CHECK: '그 사이 내용이 바뀌어 걸린 것이 없어요'
   };
   var OUT_SAY = '로그인이 만료됐어요. 다시 로그인해 주세요.';              // 다른 화면들이 쓰는 말 그대로
   /** 오류 → 우리말 한 줄(끝 마침표 없음 — 붙일 때는 C.endDot). */
@@ -81,6 +84,7 @@
     if (OWNER === me()) return;
     OWNER = me(); DOCS = null; DOCS_SIG = null; DOCS_ERR = false; LA_SEQ++; LA_DONE = LA_SEQ; LA_P = null;
     MONTH = {}; MINE = null; MINE_P = null; PEND = {}; BAD = {}; LAST = 0; PICK = {}; PIN = null; FZ = {}; FZBAD = {}; SEEN = {}; WROTE = {}; OLD_ASK = {};
+    CK = {}; CKA = {}; CKF = {}; MA = { on: {}, key: {}, t: 0 }; SUBV = null;
   }
   function loadDocs() {
     if (OFF) { DOCS = DOCS || []; return Promise.resolve(); }
@@ -148,21 +152,22 @@
     if (!S.ME) return null;
     ownerCheck();
     if (opt && opt.silent) return loadQuiet(S, opt);
-    if (!soft) { OFF = false; MONTH = {}; }
-    var ps = [loadDocs(), loadMine(true)], cyc = S.CYCKEY;
-    if (KV.indexOf(S.VIEW) >= 0) ps.push(loadMonth(cyc, !soft));
+    if (!soft) { OFF = CK_OFF = FN_OFF = false; MONTH = {}; }
+    var ps = [loadDocs(), loadMine(true)], cyc = S.CYCKEY, m;
+    if (KV.indexOf(S.VIEW) >= 0) { m = loadMonth(cyc, !soft); ps.push(m, ckWith(cyc, !soft, m)); }
     return Promise.all(ps).then(function (o) { prune(cyc, true); return o; });
   }
   /** 조용히 다시 받기(본체 navRefresh — 화면을 옮길 때 · 탭으로 돌아올 때). 받는 동안 아무것도 바꾸지 않고, 넣을 때 바뀐 것이 있으면 true. */
   function loadQuiet(S, opt) {
-    var cyc = S.CYCKEY, u = me(), sg = opt.signal, x0 = MONTH[cyc], a0 = LA_SEQ, d0 = DOCS, want = KV.indexOf(S.VIEW) >= 0 && !(x0 && x0.wait);
+    var cyc = S.CYCKEY, u = me(), sg = opt.signal, x0 = MONTH[cyc], a0 = LA_SEQ, d0 = DOCS, c0 = CK[cyc], want = KV.indexOf(S.VIEW) >= 0 && !(x0 && x0.wait);
     var am = DOCS_SIG && DOCS_SIG.obj === DOCS ? DOCS_SIG.pages : null;
     if (OFF) return Promise.resolve({ busy: function () { return false; }, commit: function () { return false; } });
     return Promise.all([
       opt.noAppr ? null : sigAll(DOC_URL, sg, am),
       want ? sigAll(itemsUrl(cyc), sg, x0 && x0.rows ? x0.pages : null) : null,
       want ? sigAll(perUrl(cyc), sg, x0 && x0.rows ? x0.pp : null) : null,
-      rpc('quick_mine', {}, sg ? { signal: sg } : null).then(cleanMine, function () { return null; })
+      rpc('quick_mine', {}, sg ? { signal: sg } : null).then(cleanMine, function () { return null; }),
+      want && !CK_OFF && c0 && !c0.wait ? sigAll(ckUrl(cyc), sg, c0.by ? c0.pages : null).then(null, function () { return null; }) : null
     ]).then(function (o) {
       return {
         busy: function () { return saving(); },
@@ -181,6 +186,7 @@
             ch = true;
           }
           if (o[3] && JSON.stringify(o[3]) !== JSON.stringify(MINE)) { MINE = o[3]; ch = true; }
+          if (o[4] && !o[4].same && CK[cyc] === c0 && !(CK_HOLD && CK_HOLD())) { CK[cyc] = { by: byItem(o[4].rows), pages: o[4].pages }; ch = true; }      // 고르는 중이면 다음에 — 고른 줄이 다른 묶음으로 옮겨 가지 않게
           if (ch) prune(cyc, !!o[0]);
           return ch;
         }
@@ -190,8 +196,9 @@
   /** 바꾼 뒤(정하기 · 요청 · 돌려보내기 · 결재) 다시 받기 — 지금 줄은 그대로 둔 채. 다른 달은 다음에 들어갈 때 새로 받는다. */
   function reload(cyc) {
     cyc = cyc || C.state().CYCKEY;
-    Object.keys(MONTH).forEach(function (k) { if (k !== cyc && !MONTH[k].wait) delete MONTH[k]; });
-    return Promise.all([loadDocs(), loadMonth(cyc, true, true), loadMine(true)]).then(function (o) { prune(cyc, true); return o; });
+    [MONTH, CK].forEach(function (X) { Object.keys(X).forEach(function (k) { if (k !== cyc && !X[k].wait) delete X[k]; }); });
+    var m = loadMonth(cyc, true, true);
+    return Promise.all([loadDocs(), m, loadMine(true), here() ? ckWith(cyc, true, m) : null]).then(function (o) { prune(cyc, true); return o; });
   }
   /** 받는 중인 것이 모두 끝날 때까지. */
   function settled(cyc, n) {
@@ -214,9 +221,125 @@
     if (!(x && x.hooked)) {
       var p = loadMonth(cyc);
       if (MONTH[cyc]) MONTH[cyc].hooked = true;
-      p.then(function () { var S = C.state(); if (here() && S.CYCKEY === cyc && S.LOADED) C.render(); });
+      ckWith(cyc, false, p).then(function () { var S = C.state(); if (here() && S.CYCKEY === cyc && S.LOADED) C.render(); });
     }
     return C.head(title) + C.skeleton();
+  }
+
+  /* ══════════════════ 먼저 읽어 둔 것 ══════════════════
+     표 quick_checks(줄마다 하나)를 줄과 따로 받는다. 읽는 법은 rules.ck, 정본은 docs/quick/CHECK.md.
+     기능 quick-check 는 결과를 답에 싣지 않는다 — 끝나면 표를 다시 읽는다. 실패는 모두 조용하다(알려 줄 뿐이라 아무 일도 막지 않는다). */
+  var CK = {}, CK_SEQ = {}, CK_OFF = false, FN_OFF = false;      // 달마다 { by: { 줄 번호: 읽은 것 }, pages, wait 받는 중 } · 표가 없는 서버 · 기능이 없는 서버
+  var CK_FAST = 400, CK_SLOW = 1200, CK_PART = 8000, CK_AGAIN = 30000;      // ms — 곁들이느라 더 기다리는 만큼(내 화면 · 결재함) · 하나만 먼저 끝났을 때 · 답을 못 들은 뒤 한 번 더 읽기
+  function soon(p, ms) { return Promise.race([p, new Promise(function (ok) { setTimeout(ok, ms); })]); }
+  var CK_OLD = {};                                   // 줄 번호 → 이제 안 맞는 「갈라 둔 것」의 때(sort.at)
+  function byItem(rows) { var o = {}; (rows || []).forEach(function (c) { o[c.item_id] = c.sort && CK_OLD[c.item_id] === String(c.sort.at) ? unsort(c) : c; }); return o; }
+  function unsort(c) { return Object.assign({}, c, { sort: null }); }
+  /** 다시 올려 부른 분이나 부서명이 바뀐 줄 — 앞 내용으로 갈라 둔 답은 쓰지 않는다. 새로 가른 답이 올 때까지(안 와도) 이름으로 나눈 자리에. */
+  function ckForget(cyc, ids) {
+    var by = ckBy(cyc) || {};
+    (ids || []).forEach(function (id) { var c = by[id]; if (c && c.sort) { CK_OLD[id] = String(c.sort.at); by[id] = unsort(c); } });
+  }
+  function ckNone() { return OFF || CK_OFF || FN_OFF; }
+  function ckUrl(cyc) { return '/rest/v1/quick_checks?select=item_id,km,km_how,calc,ai,sort,ok_by,ok_at,ok_note,quick_items!inner(cycle)&quick_items.cycle=eq.' + encodeURIComponent(cyc) + '&order=item_id'; }
+  /** 그 달 읽어 둔 것 받기 — 바뀐 것이 있으면 true. 못 받으면 지금 것 그대로(실패하지 않는다). */
+  function loadChecks(cyc, force) {
+    var old = CK[cyc];
+    if (OFF || CK_OFF) return Promise.resolve(false);
+    if (!force && old && (old.by || old.wait)) return old.wait || Promise.resolve(false);
+    var seq = CK_SEQ[cyc] = (CK_SEQ[cyc] || 0) + 1, by = old && old.by, pages = by ? old.pages : null;
+    var p = sigAll(ckUrl(cyc), null, pages).then(function (x) {
+      if (CK_SEQ[cyc] !== seq) return false;                              // 더 새 받기가 떠났다 — 그것이 알린다
+      CK[cyc] = { by: x.same ? by : byItem(x.rows), pages: x.pages };
+      return !x.same;
+    }, function (e) {
+      if (CK_SEQ[cyc] !== seq) return false;
+      if (noTable(e)) CK_OFF = true;
+      CK[cyc] = { by: by, pages: pages };
+      return false;
+    });
+    CK[cyc] = { by: by, pages: pages, wait: p };
+    return p;
+  }
+  /** 줄에 곁들여 받기 — 줄(base)이 온 뒤 CK_FAST 까지만 기다린다. 그 안에 오면 한 번에 그려지고, 더 늦으면 온 때 따로 알린다(화면을 붙들지 않는다). */
+  function ckWith(cyc, force, base) {
+    var late = false, q = loadChecks(cyc, force).then(function (ch) { if (late && ch) ckCame(cyc); });
+    return Promise.resolve(base).then(function () { return soon(q, CK_FAST); }).then(function () { late = true; });
+  }
+  /** 줄만 다른 길로 들어온 달(명세서를 다른 달에 올림) — 그릴 때 부르면 받아서 알린다. */
+  function ckNeed(cyc) { if (!CK[cyc]) loadChecks(cyc).then(function (ch) { if (ch) ckCame(cyc); }); }
+  /** 그 달 { 줄 번호: 읽은 것 } — 아직 안 받았거나 없는 서버면 null. */
+  function ckBy(cyc) { var x = CK[cyc]; return (x && x.by) || null; }
+  function ckOf(it) { var by = it && ckBy(it.cycle); return (by && by[it.id]) || null; }
+  /** 저장하지 않은 글이 있는 줄인가. */
+  function loose(id) { id = String(id); return !!(PEND[id] || SENT[id] || BAD[id]); }
+  /** 그 줄 사용내역의 판정 — 걸린 것들([] = 읽었고 없다) · 아직 안 읽었거나 그 뒤 글이 바뀌었으면 null. */
+  function aiOf(it) { return !it || loose(it.id) ? null : R.ck.ai(ckOf(it), it.purpose_at); }
+
+  var CK_EAR = null, CK_HOLD = null;                 // 담당자 화면(drv-quick-adm.js) — 새로 온 것을 듣는 함수 · 지금은 바꾸지 말아야 하는가(고르는 중)
+  function onChecks(ear, hold) { CK_EAR = ear; CK_HOLD = hold; }
+  /** 새로 온 것을 화면에 — 받은 분 화면은 글만 맞추고(줄을 다시 그리지 않는다), 담당자 화면은 스스로 다시 그린다. */
+  function ckCame(cyc) {
+    if (C.state().CYCKEY !== cyc) return;
+    if (here(MY)) { sync(); subPaint(); } else if (CK_EAR && here(ADM)) CK_EAR(cyc);
+  }
+  /** 기능 부르기 — 답 { ai: { st, n } } · 못 들었으면 null(조용히). */
+  function ckCall(body, opt) {
+    if (ckNone()) return Promise.resolve(null);
+    return ask('/functions/v1/quick-check', Object.assign({ method: 'POST', body: JSON.stringify(body) }, opt || {})).then(function (j) { return j || {}; }, function (e) {
+      if (e && e.status === 404) FN_OFF = true;
+      console.warn('퀵 확인(' + body.op + '): ' + ((e && (e.status || e.message)) || ''));
+      return null;
+    });
+  }
+  var CKA = {}, CKT = {};                            // 달마다 — 「확인하고 있어요」를 보일 부름 수 · 모으는 중인 때
+  /** 담당자 — 그 달을 읽어 달라고 한다(ops = month 금액 · 물건과 차, sort 어느 사업부 것인가). 다 끝나면 표를 한 번 다시 읽어 알린다. 하나만 끝나고 나머지가 늦으면 먼저 온 것부터.
+   *  loud = 「확인하고 있어요」를 보인다(올린 바로 뒤 · 처음 연 달 · 부서명을 고친 뒤). 창을 닫아도 서버에서 끝까지 간다. */
+  function ckAsk(cyc, ops, loud) {
+    var left = ops.length, part = 0, tellNew = function (ch) { if (ch) ckCame(cyc); };
+    if (!left || ckNone()) return Promise.resolve();
+    if (loud) CKA[cyc] = (CKA[cyc] || 0) + 1;
+    return Promise.all(ops.map(function (op) {
+      return ckCall({ op: op, cycle: cyc }).then(function (j) {
+        if (--left && !part) part = setTimeout(function () { loadChecks(cyc, true).then(tellNew); }, CK_PART);
+        return j;
+      });
+    })).then(function (L) {
+      clearTimeout(part);
+      return loadChecks(cyc, true).then(function (ch) {
+        if (loud && CKA[cyc] > 0) CKA[cyc]--;
+        if (ch || loud) ckCame(cyc);
+        if (L.indexOf(null) >= 0 && !ckNone()) setTimeout(function () { loadChecks(cyc, true).then(tellNew); }, CK_AGAIN);      // 연결만 끊겼을 수 있다 — 서버에서는 이어서 끝난다
+      });
+    });
+  }
+  function ckBusy(cyc) { return CKA[cyc] > 0; }
+  /** 사람을 정한 뒤 — 잇달아 정하는 동안 모았다가 한 번(물건에 견줘 차가 큰지). */
+  function ckSoon(cyc) { clearTimeout(CKT[cyc]); CKT[cyc] = setTimeout(function () { ckAsk(cyc, ['month']); }, 4000); }
+
+  /* 적은 분 — 다 적고 저장까지 끝났을 때 · 상신 창을 열 때 묻는다. 같은 글로는 한 번만(MA.key) */
+  var MA = { on: {}, key: {}, t: 0 };                // 달마다 묻는 중 · 마지막에 물은 줄과 글 · 모으는 중
+  function unread(cyc) { return (mineOf(cyc) || []).filter(function (it) { return !locked(it) && !R.blank(it) && !loose(it.id) && aiOf(it) === null; }); }
+  function mineKey(cyc) { return unread(cyc).map(function (it) { return it.id + '@' + (it.purpose_at || ''); }).join(); }
+  function canAsk(cyc) { var k = !ckNone() && ckBy(cyc) ? mineKey(cyc) : ''; return !!k && k !== MA.key[cyc]; }
+  function askMine(cyc) {
+    if (MA.on[cyc] || !canAsk(cyc)) return;
+    MA.key[cyc] = mineKey(cyc); MA.on[cyc] = true;
+    ckCall({ op: 'mine', cycle: cyc }).then(function (j) {
+      return loadChecks(cyc, true).then(function () {
+        MA.on[cyc] = false;
+        if (j) mineSoon();                                                // 묻는 사이 더 고친 줄이 있으면 이어서
+        else { MA.key[cyc] = ''; setTimeout(function () { loadChecks(cyc, true).then(function (ch) { if (ch) ckCame(cyc); }); }, CK_AGAIN); }
+        ckCame(cyc);
+      });
+    });
+  }
+  /** 빈칸 없이 다 적고 저장까지 끝났으면 잠깐 뒤에 묻는다 — 적는 동안에는 부르지 않는다. 상신 창 안에서 고친 것은 바로. */
+  function mineSoon() {
+    var cyc = C.state().CYCKEY;
+    clearTimeout(MA.t); MA.t = 0;
+    if (C.state().VIEW !== 'k_month' || saving() || !canAsk(cyc) || mineOf(cyc).some(function (it) { return !locked(it) && R.norm(textOf(it)) === ''; })) return;
+    MA.t = setTimeout(function () { MA.t = 0; if (C.state().CYCKEY === cyc && !saving()) askMine(cyc); }, $('kqSub') ? 200 : 2000);
   }
 
   /* ── 읽는 손잡이 ── */
@@ -270,15 +393,18 @@
   }
   var ST = {
     none: ['사람 정하기 전', 'dim'], back: ['돌려받음', 'bad'], set: ['요청 전', 'dim'], ask: ['작성 전', 'warn'], fill: ['작성함', ''],
-    ing: ['결재 중', 'warn'], done: ['결재 완료', 'ok'], rej: ['반려', 'bad'], wd: ['회수', 'dim']
+    ing: ['결재 중', 'warn'], done: ['결재 완료', 'ok'], rej: ['반려', 'bad'], fix: ['정정 중', 'warn'], wd: ['회수', 'dim']
   };
+  /** 결재가 끝난 뒤 「정정 열기」로 다시 연 문서면 그 결재 단계(언제 누가 왜) — 문서 상태는 반려와 같지만 화면에서는 「정정 중」이다. 본체 reopenInfo 와 같은 판정. */
+  function redo(a) { return (a && a.status === 'rejected' && (a.steps || []).filter(function (s) { return s.reopened_by; })[0]) || null; }
   /** 줄 하나의 지금 — { k, t 글, cls 딱지 색 }. k: none · back · set · ask · fill · ing · done · rej · wd. */
   function stateOf(it) {
-    var d = docById(it.approval_id), k;
+    var d = docById(it.approval_id), k, s;
     if (it.approval_id != null) k = !d || d.status === 'submitted' ? 'ing' : d.status === 'approved' ? 'done' : d.status === 'rejected' ? 'rej' : 'wd';
     else if (it.org_id == null) k = it.returned_at ? 'back' : 'none';
     else k = !it.requested_at ? 'set' : R.blank({ purpose: textOf(it) }) ? 'ask' : 'fill';
-    return { k: k, t: ST[k][0], cls: ST[k][1] };
+    s = ST[k === 'rej' && redo(d) ? 'fix' : k];
+    return { k: k, t: s[0], cls: s[1] };
   }
   /** 「 · 추가 N」 — 한 달에 두 번째 문서부터. */
   function seqText(seq) { seq = Number(seq) || 1; return seq > 1 ? ' · 추가 ' + (seq - 1) : ''; }
@@ -485,7 +611,7 @@
   }
   function pdfOpts(d, o) {
     return Object.assign({
-      doc: { sheets: d.sheets, scans: [], photos: [] }, nImg: 0, verify: null, meta: d.meta, expect: d.total.supply, expectName: '화면 합계',
+      doc: { sheets: d.sheets, scans: [], photos: [] }, nImg: 0, okSay: '문서를 확인했어요. 잘린 글자가 없어요.', verify: null, meta: d.meta, expect: d.total.supply, expectName: '화면 합계',
       stat: function (res) { var t = (res && res.totals && res.totals[0]) || {}; return '퀵 사용내역서 ' + n0(t.pages || res.pages || 1) + '장 · ' + n0(d.items.length) + '건'; },
       build: function (lib) {
         if (!window.SheetPdf || !window.SheetPdf.buildQuick) throw new Error('문서를 만드는 부품을 불러오지 못했어요. 새로고침한 뒤 다시 해 주세요.');
@@ -516,20 +642,54 @@
     list.forEach(function (a) { FZGO[fzKey(a)] = p; });
     return p;
   }
-  /** 결재함 · 결재 창이 보일 문서들의 줄 — 없는 것만 받고, 다 오면(못 받아도) 다시 그린 뒤 done 을 부른다. */
+  /** 결재함 · 결재 창이 보일 문서들의 줄 — 없는 것만 받고, 다 오면(못 받아도) 다시 그린 뒤 done 을 부른다.
+   *  결재 중인 문서는 먼저 읽어 둔 것도 함께 받는다(CK_SLOW 까지만 기다린다 — 더 늦으면 온 때 한 번 더 그린다). */
   function wantFrozen(ids, fin) {
-    var now = Date.now(), need = [], wait = [];
+    var now = Date.now(), need = [], wait = [], have = [], view = C.state().VIEW;
+    var show = function () { if (C.state().VIEW === view) repaint(); }, done = function () { if (fin) { try { fin(); } catch (e) { } } }, go = [];
+    // 앞서 다른 자리가 부른 것이 오는 중이면 함께 기다린다 — 결재함이 부른 뒤 결재 창을 열면, 늦게 온 답이 그 창에도 보이게(화면은 부른 쪽이 다시 그린다)
+    var late = function (p) { if (fin && p && go.indexOf(p) < 0) { go.push(p); p.then(function (ch) { if (ch) done(); }); } };
     (ids || []).forEach(function (id) {
       var a = docById(id), k = a && fzKey(a);
-      if (!a || FZ[k] !== undefined || (FZBAD[k] && now - FZBAD[k] < 30000)) return;
-      if (FZGO[k]) { if (wait.indexOf(FZGO[k]) < 0) wait.push(FZGO[k]); } else need.push(a);
+      if (!a) return;
+      if (FZ[k] !== undefined) { have.push(a); late(CKGO[k]); return; }
+      if (FZBAD[k] && now - FZBAD[k] < 30000) return;
+      if (FZGO[k]) wait.push(FZGO[k].then(function () { late(CKGO[k]); return soon(CKGO[k], CK_SLOW); })); else need.push(a);
     });
-    if (need.length) {
-      var view = C.state().VIEW;
-      wait.push(getFrozen(need).then(function () { if (C.state().VIEW === view) repaint(); }));
-    }
-    if (fin && wait.length) Promise.all(wait).then(function () { try { fin(); } catch (e) { } });
+    if (need.length) wait.push(getFrozen(need).then(function () {
+      var out = false, q = docChecks(need).then(function (ch) { if (out && ch) { show(); done(); } });
+      return soon(q, CK_SLOW).then(function () { out = true; show(); });
+    }));
+    if (wait.length) Promise.all(wait).then(done);
+    docChecks(have).then(function (ch) { if (ch) { show(); done(); } });
   }
+  //   결재하는 분이 볼 것(rules.ck.doc) — 열쇠는 굳힌 자료와 같다. { d 볼 것 | null 못 받음, at 받은 때 } · 받는 중 = CKGO
+  var CKF = {}, CKGO = {}, MORE = {};                // MORE = 결재함에서 「나머지 보기」를 펼친 문서
+  /** 결재 중인 문서들의 줄에 먼저 읽어 둔 것 — 아직 없거나, 다 읽지 못했던 것이 20초 지났으면 받는다. 바뀐 것이 있으면 true(실패하지 않는다). */
+  function docChecks(list) {
+    var L = list.filter(function (a) { var k = fzKey(a), x = CKF[k]; return !OFF && !CK_OFF && a.status === 'submitted' && !!fzData(a) && !CKGO[k] && (!x || (!(x.d && x.d.all) && Date.now() - x.at > 20000)); });
+    var ids = [], parts = [], i, p;
+    L.forEach(function (a) { fzData(a).items.forEach(function (x) { if (Number(x.id)) ids.push(Number(x.id)); }); });
+    if (!ids.length) return Promise.resolve(false);
+    for (i = 0; i < ids.length; i += 200) parts.push(ids.slice(i, i + 200));
+    p = Promise.all(parts.map(function (q) { return ask('/rest/v1/quick_checks?select=item_id,calc,ai,ok_by,ok_at,ok_note,quick_items(purpose_at,uploaded_at)&item_id=in.(' + q.join(',') + ')&order=item_id'); })).then(function (o) {
+      var by = byItem(Array.prototype.concat.apply([], o)), ch = false;
+      L.forEach(function (a) {
+        var k = fzKey(a), was = CKF[k], d = R.ck.doc(fzData(a).items, by);
+        CKF[k] = { d: d, at: Date.now() };
+        if (JSON.stringify(was && was.d) !== JSON.stringify(d)) ch = true;
+      });
+      return ch;
+    }, function (e) {
+      if (noTable(e)) CK_OFF = true;
+      L.forEach(function (a) { var k = fzKey(a); CKF[k] = { d: (CKF[k] && CKF[k].d) || null, at: Date.now() }; });
+      return false;
+    }).then(function (ch) { L.forEach(function (a) { delete CKGO[fzKey(a)]; }); return ch; });
+    L.forEach(function (a) { CKGO[fzKey(a)] = p; });
+    return p;
+  }
+  /** 이 문서에서 봐 줄 것 — 결재 중일 때만(끝난 문서는 지금 그대로). 아직 모르면 null. */
+  function lookOf(a) { var x = a && a.status === 'submitted' ? CKF[fzKey(a)] : null; return (x && x.d) || null; }
   function frozenOf(a) {
     var k = fzKey(a);
     if (FZ[k]) return Promise.resolve(FZ[k]);
@@ -581,30 +741,46 @@
     var one = function (p) { var q = R.place(p); return [q.who, q.addr].filter(Boolean).join(', '); };
     return '출발: ' + (one(x.from) || '없음') + '\n도착: ' + (one(x.to) || '없음');
   }
-  function lineLi(x) {
+  /** 줄 하나 — f = 먼저 읽어 걸린 것 · 담당자가 괜찮다고 한 까닭(rules.ck.doc 의 of). */
+  function lineLi(x, f) {
     return '<li><div class="kbp">' + esc(R.norm(x.purpose) || '사용내역 없음') + '</div><b class="kba">' + won(x.amount) + '</b>' +
       '<div class="kbr" title="' + esc(routeFull(x)) + '">' + esc(route(x)) + '</div>' +
-      '<div class="kbm">' + C.dnJoin([R.day(x.at) + ' ' + R.time(x.at), '부른 분 ' + (R.norm(x.member) || '없음')].map(esc)) + '</div></li>';
+      '<div class="kbm">' + C.dnJoin([R.day(x.at) + ' ' + R.time(x.at), '부른 분 ' + (R.norm(x.member) || '없음')].map(esc)) + '</div>' +
+      (f ? f.flags.map(function (g) { return '<div class="kbf">' + esc(g.t) + '</div>'; }).join('') + (f.ok ? '<div class="kbf ok">' + esc(R.ck.okSay(f.ok)) + '</div>' : '') : '') + '</li>';
   }
-  /** 결재자가 볼 줄 목록(상신 때 굳힌 것). */
-  function brief(a) {
+  /** 결재자가 볼 줄 목록(상신 때 굳힌 것). 먼저 읽어 걸린 줄이 있으면 그 줄부터 까닭과 함께 — 나머지는 접어 둔다(다 읽었을 때만. 못 읽은 줄이 있으면 펼친 채).
+   *  정정 열기 창(act)에서는 모두 접어 둔다 — 줄이 많아도 「정정 사유」 칸이 열자마자 보이게(합계는 창 위에 있다). 받는 중 글과 높이가 같아 줄이 와도 칸이 안 밀린다. */
+  function brief(a, act) {
     var k = fzKey(a), d = fzData(a), none = FZ[k] === undefined && !FZBAD[k];
     if (!d) {
       return '<div class="abrief kbrief"><p class="kbw">' + (none ? '퀵 내역을 불러오는 중이에요.'
         : FZBAD[k] ? '퀵 내역을 불러오지 못했어요. ‘PDF 다운로드’로 문서를 열어 확인해 주세요.' : '상신 때 저장한 퀵 내역이 없어요. 관리자에게 알려 주세요.') + '</p></div>';
     }
-    var t = d.total || R.totals(d.items);
-    return '<div class="abrief kbrief"><ul class="kbl">' + d.items.map(lineLi).join('') + '</ul>' +
+    var t = d.total || R.totals(d.items), x = lookOf(a), of = x ? x.of : {}, say = x ? R.ck.say(x) : '', li = function (it) { return lineLi(it, of[it.id]); };
+    var bad = function (it) { return !!(of[it.id] && of[it.id].flags.length); }, hit = d.items.filter(bad), rest = hit.length ? d.items.filter(function (it) { return !bad(it); }) : d.items;
+    if (act === 'reopen') return '<div class="abrief kbrief">' + moreBtn('r' + a.id, d.items.length, !!MORE['r' + a.id], true) + '<ul class="kbl"' + (MORE['r' + a.id] ? '' : ' hidden') + '>' + d.items.map(li).join('') + '</ul></div>';
+    var fold = hit.length > 0 && rest.length > 0 && x.all, open = !fold || !!MORE[a.id];
+    return '<div class="abrief kbrief">' + (say ? '<p class="kbs' + (hit.length ? ' on' : '') + '">' + ic(hit.length ? 'alert' : 'check', 16) + '<span>' + esc(say) + '</span></p>' : '') +
+      (hit.length ? '<ul class="kbl kbh">' + hit.map(li).join('') + '</ul>' : '') +
+      (fold ? moreBtn(a.id, rest.length, open) : '') +
+      (rest.length ? '<ul class="kbl"' + (open ? '' : ' hidden') + '>' + rest.map(li).join('') + '</ul>' : '') +
       '<div class="kbt"><span>세액 포함 청구금액</span><b>' + won(t.claim) + '</b></div></div>';
   }
-  /** 문서 조각 — 줄 목록(own = 상신한 분의 화면이면 빼고) + 출력 딱지 · PDF · 엑셀. */
-  function extra(a, own) {
+  function moreSay(n, open, all) { return (all ? '퀵 ' : '나머지 ') + n0(n) + '건 ' + (open ? '접기' : '보기'); }
+  function moreBtn(k, n, open, all) { return '<button type="button" class="kbo' + (all ? ' all' : '') + '" data-kqmore="' + esc(k) + '" data-n="' + n + '" aria-expanded="' + open + '">' + ic('down', 16) + '<span>' + moreSay(n, open, all) + '</span></button>'; }
+  /** 「나머지 N건 보기」 — 그 자리에서 펼치고 접는다(다시 그리지 않는다). 창과 결재함에 같은 문서가 함께 있으면 누른 것만. */
+  function moreGo(b) {
+    var on = b.getAttribute('aria-expanded') !== 'true', u = b.nextElementSibling;
+    MORE[b.dataset.kqmore] = on; b.setAttribute('aria-expanded', String(on)); b.lastChild.textContent = moreSay(Number(b.dataset.n), on, b.classList.contains('all'));
+    if (u) u.hidden = !on;
+  }
+  /** 문서 조각 — 줄 목록(own = 상신한 분의 화면이면 빼고) + 출력 딱지 · PDF · 엑셀. act = 결재 창의 동작(본체가 창에서만 준다) — 받기 단추를 한 덩이로 묶어, 출력 딱지가 길어도 엑셀만 다음 줄로 떨어지지 않게. */
+  function extra(a, own, act) {
     if (!a) return '';
     css();
-    var ok = a.status === 'approved';
-    return (own ? '' : brief(a)) + '<div class="aext">' + (ok && C.prints ? C.prints.badge('quick', a) : '') + '<span style="flex:1"></span>' +
-      '<button class="btn sm" data-kfzpdf="' + a.id + '">' + ic('dl', 13) + 'PDF 다운로드</button>' +
-      (ok ? '<button class="btn sm" data-kfzxlsx="' + a.id + '">' + ic('dl', 13) + '엑셀 다운로드</button>' : '') + '</div>';
+    var ok = a.status === 'approved', b = '<button class="btn sm" data-kfzpdf="' + a.id + '">' + ic('dl', 13) + 'PDF 다운로드</button>' +
+      (ok ? '<button class="btn sm" data-kfzxlsx="' + a.id + '">' + ic('dl', 13) + '엑셀 다운로드</button>' : '');
+    return (own ? '' : brief(a, act)) + '<div class="aext">' + (ok && C.prints ? C.prints.badge('quick', a) : '') + (act ? '<span class="kbx">' + b + '</span>' : '<span style="flex:1"></span>' + b) + '</div>';
   }
   function sumHtml(a) {
     var s = a.snapshot || {}, kv = function (k, v) { return '<div class="kv"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>'; };
@@ -612,9 +788,10 @@
     return kv('기간', C.dnJoin([esc(R.label(a.cycle)) + ' <span class="dim">(' + esc(docSpan(a)) + ')</span>'].concat(seqText(a.seq) ? [esc(seqText(a.seq).slice(3))] : []))) +
       kv('합계', '<b style="font-size:15px">' + won(s.supply) + '</b> <span class="dim">' + n0(s.n) + '건</span>') + kv('세액 포함', won(s.claim));
   }
-  /** 결재함 표 맨 오른쪽 칸 — 첫 줄 사용내역 · 「외 N건」. */
+  /** 결재함 표 맨 오른쪽 칸 — 첫 줄 사용내역 · 「외 N건」. 봐 줄 줄이 있으면 그 줄의 사용내역과 「12건 가운데 1건만 봐 주세요」. */
   function vfText(a) {
-    var d = fzData(a), L = d ? d.items : [];
+    var d = fzData(a), L = d ? d.items : [], x = lookOf(a), h = x && x.hit ? L.filter(function (it) { return !!(x.of[it.id] && x.of[it.id].flags.length); }) : [];
+    if (h.length) return { t: R.norm(h[0].purpose) || '—', sub: n0(h.length) + '건 봐 주세요', title: R.ck.say(x) + '\n' + h.map(function (it) { return R.norm(it.purpose) + ': ' + x.of[it.id].flags.map(function (f) { return f.t; }).join(', '); }).join('\n') };
     if (!L.length) return { t: FZ[fzKey(a)] === undefined && !FZBAD[fzKey(a)] ? '' : '—', sub: '' };
     return { t: R.norm(L[0].purpose) || '—', sub: L.length > 1 ? '외 ' + n0(L.length - 1) + '건' : '', title: L.map(function (x) { return R.norm(x.purpose); }).join('\n') };
   }
@@ -631,12 +808,33 @@
       '.kbm{font-variant-numeric:tabular-nums}',
       '.kbt{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:10px 14px;font-size:13px;line-height:1.5;color:var(--ink-600);background:var(--ink-50)}',
       '.kbt b{font-size:14px;line-height:1.5;font-weight:600;color:var(--ink-800);white-space:nowrap;font-variant-numeric:tabular-nums}',
-      '.kbw{margin:0;padding:12px 14px;font-size:13px;line-height:1.6;color:var(--ink-600)}',
+      '.kbw{margin:0;padding:12px 14px;font-size:13px;line-height:20px;color:var(--ink-600)}',
+      /* 먼저 읽어 둔 것 — 맨 위 한 줄 · 걸린 줄 · 나머지 보기 */
+      '.kbs{display:flex;gap:8px;margin:0;padding:11px 14px;border-bottom:1px solid var(--ink-100);font-size:14px;line-height:1.5;color:var(--ink-700)}',
+      '.kbs svg{flex:none;margin-top:3px;color:var(--ok)}.kbs.on{font-weight:600;color:var(--ink-900)}.kbs.on svg{color:var(--warn)}',
+      '.kbh > li{background:var(--warn-50)}',
+      '.kbf{grid-column:1 / -1;font-size:13px;font-weight:600;line-height:1.5;color:var(--warn);word-break:keep-all;overflow-wrap:anywhere}.kbf.ok{font-weight:400;color:var(--ink-600)}',
+      '.kbl[hidden]{display:none}',
+      '.kbo{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 14px;border:0;border-bottom:1px solid var(--ink-100);background:var(--surface);font:inherit;font-size:13px;font-weight:600;color:var(--ink-700);text-align:left;cursor:pointer}',
+      '.kbo:hover{background:var(--sunken)}.kbo:focus-visible{outline:2px solid var(--red);outline-offset:-2px}',
+      '.kbo svg{flex:none;color:var(--ink-500);transition:transform var(--t);transform:rotate(-90deg)}.kbo[aria-expanded=true] svg{transform:none}',
+      '.kbo.all[aria-expanded=false]{border-bottom-color:transparent}.kbo.all + .kbl > li:last-child{border-bottom:0}.kbx{display:flex;gap:8px;margin-left:auto}',
+      /* 상신 창 맨 위 — 다시 볼 것. 띠는 늦게 글이 바뀌어도 높이가 같다 */
+      '.kqs{margin:12px 0 16px;border:1px solid var(--ink-200);border-radius:var(--r-sm);overflow:hidden}',
+      '.kqs-h{display:flex;align-items:center;gap:12px;min-height:62px;padding:8px 12px}',
+      '.kqs-h > .ai-st{flex:1}.kqs-h > .btn{flex:none}',
+      '.kqs-i{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;background:var(--sunken);color:var(--ink-600)}.kqs-i.warn{background:var(--warn-50);color:var(--warn)}.kqs-i.ok{background:var(--ok-50);color:var(--ok)}',
+      '.kqs-l{margin:0;padding:0;list-style:none}.kqs-l > li{padding:12px 12px 8px;border-top:1px solid var(--ink-200)}',
+      '.kqs-w{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;font-size:14px;line-height:1.5;color:var(--ink-900)}.kqs-w b{flex:none;font-weight:600;font-variant-numeric:tabular-nums}.kqs-w span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.kqs-t{min-height:3em;margin:6px 2px 0;font-size:13px;line-height:1.5;color:var(--ink-600);word-break:keep-all;overflow-wrap:anywhere}.kqs-t b{font-weight:600}.kqs-t.warn b{color:var(--warn)}.kqs-t.ok{color:var(--ok)}.kqs-t.bad{color:var(--red)}',
+      '.kqs-l textarea{display:block;height:64px;line-height:1.5;resize:none}',
+      '.kqs-m{display:block;width:100%;min-height:44px;border:0;border-top:1px solid var(--ink-200);background:var(--surface);font:inherit;font-size:13px;font-weight:600;color:var(--ink-700);cursor:pointer}.kqs-m:hover{background:var(--sunken)}.kqs-m:focus-visible{outline:2px solid var(--red);outline-offset:-2px}',
+      '@media (max-width:600px){.kqs-h{min-height:82px}.kqs-w{flex-wrap:wrap;gap:0 8px}.kqs-w span{order:1;flex:1 1 100%;white-space:normal}.kqs-w .a{margin-left:auto}.kqs-t{min-height:4.5em}}',
       /* ── 받은 사람 화면(k_month) — 표 한 벌: 넓은 폭(1200 이상) 여섯 칸 · 가운데(901~1199) 두 층 · 900 이하 줄마다 카드 ──
          적는 칸 68 = 단추 32 + 4 + 32 · 까닭 줄 20 은 늘 비워 둔 자리(적는 동안 · 저장하는 동안 0px) */
       '.kq-grp,.kq-doc{margin:0 0 24px}',
       '.kq-grp > .astrip + .kq-form{margin-top:12px}',
-      '.kq-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px;padding:16px 20px}',
+      '.kq-head{position:relative;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px;padding:16px 20px}',
       '.kq-head h2{margin:0;font-size:17px;line-height:1.5;font-weight:800;letter-spacing:-.02em;color:var(--ink-900)}',
       '.kq-sum,.kq-due{margin:0;font-size:14px;line-height:1.5;color:var(--ink-600);font-variant-numeric:tabular-nums}',
       '.kq-sum{min-width:0}',
@@ -648,7 +846,7 @@
       '.kq-th,.kq-row,.kq-tot{display:grid;grid-template-columns:92px minmax(0,1fr) 72px 92px minmax(0,1.35fr) 124px;column-gap:16px;padding:0 20px}',
       '.kq-th{padding-top:9px;padding-bottom:9px;font-size:13px;line-height:1.5;font-weight:700;color:var(--ink-800);background:var(--sunken);border-top:1px solid var(--ink-200);border-bottom:1px solid var(--ink-200)}',
       '.kq-th > :nth-child(4){text-align:right}',
-      '.kq-row{padding-top:14px;padding-bottom:2px;border-bottom:1px solid var(--ink-100)}',
+      '.kq-row{padding-top:14px;padding-bottom:6px;border-bottom:1px solid var(--ink-100)}',
       '.kq-list > .kq-row:last-child{border-bottom:0}',
       '.kq-day,.kq-way,.kq-who,.kq-amt{min-width:0;font-size:14px;line-height:1.5;color:var(--ink-800)}',
       '.kq-row > .kq-day,.kq-row > .kq-way,.kq-row > .kq-who,.kq-row > .kq-amt{padding-top:11px}',
@@ -664,13 +862,14 @@
       '.kq-who b{font-weight:500;color:var(--ink-800)}',
       '.kq-amt{text-align:right;white-space:nowrap}',
       '.kq-amt b{font-weight:700;color:var(--ink-900)}',
-      '.kq-txt{min-width:0}',
+      '.kq-txt{position:relative;min-width:0}',
       '.kq-txt textarea{display:block;height:68px;line-height:1.7;resize:none;overflow-y:auto}',
       '.kq-txt textarea.need{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}',
       '.kq-txt textarea.need:focus{box-shadow:inset 0 0 0 1px var(--red),0 0 0 3px var(--red-50)}',
       '.kq-txt p{margin:0;font-size:14px;line-height:1.5;color:var(--ink-900);overflow-wrap:anywhere}',
       '.kq-txt .kq-err{height:20px;padding:2px 2px 0;font-size:13px;line-height:1.4;color:var(--red);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.kq-txt .kq-err.by{color:var(--ink-600)}',
+      '.kq-txt .kq-err.look{color:var(--warn)}',
       '.kq-act{display:grid;gap:4px;align-content:start}',
       '.kq-act .btn{width:100%;padding:0 6px;justify-content:center}',
       '.kq-off{visibility:hidden;transition:none}',
@@ -701,7 +900,7 @@
       '}',
       '@media (max-width:900px){',
       '.kq-form{background:none;border:0;border-radius:0;overflow:visible}',
-      '.kq-head{padding:0 0 12px}',
+      '.kq-head{padding:0 0 15px} .kq-head > .qm-bar{bottom:6px;border-radius:2px}',
       '.kq-due{margin-left:0;flex-basis:100%}',
       '.kq-th{display:none}',
       '.kq-row,.kq-read .kq-row{grid-template-columns:minmax(0,1fr) auto;column-gap:12px;padding:12px}',
@@ -716,7 +915,7 @@
       '.kq-who > span{display:inline}',
       '.kq-row > .kq-txt{margin-top:10px} .kq-txt textarea{line-height:1.5}',
       '.kq-read .kq-row > .kq-txt{margin-top:6px}',
-      '.kq-row > .kq-act{grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}',
+      '.kq-row > .kq-act{grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}',
       '.kq-end{border:1px solid var(--ink-200);border-radius:var(--r-sm);background:var(--surface);overflow:hidden}',
       '.kq-tot,.kq-read .kq-tot{grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px;border-top:0} .kq-read .kq-tot{border-top:1px solid var(--ink-200)}',
       '.kq-tl{grid-column:1} .kq-tx{grid-column:1 / -1;display:flex;justify-content:space-between}',
@@ -762,6 +961,7 @@
   function submit(cyc) {
     var t = target(cyc || C.state().CYCKEY);
     PIN = t ? { cyc: cyc || C.state().CYCKEY, doc: t.doc ? t.doc.id : null, seq: t.seq, ids: idsKey(t.items), rows: t.items.map(function (it) { return String(it.id); }), live: false } : null;
+    SUBV = null; askMine(cyc || C.state().CYCKEY);
     C.openSubmit('quick');
     if (PIN) { PIN.live = true; pinNow(); }
   }
@@ -792,9 +992,109 @@
     return d ? stop(d.status === 'approved' ? '이미 결재가 끝났어요.' : '이미 상신했어요.', true) : stop(CHANGED);
   }
   function lostSay() { return DOCS_ERR && DOCS_OUT ? OUT_SAY : '퀵 내역을 다시 불러오지 못해 상신하지 않았어요. 잠시 후 다시 상신해 주세요.'; }
+  /* ── 상신 창 맨 위 「다시 볼 것」 — 먼저 읽어 걸린 줄만. 그 자리에서 고치거나, 까닭을 더 적거나, 그대로 둔다. 상신은 막지도 기다리게 하지도 않는다.
+     답이 창을 연 뒤에 와도 아래가 움직이지 않게 띠의 높이는 늘 같고, 걸린 줄은 [보기]를 누를 때 펼친다. 결재자를 바꾸면 창을 다시 그리므로 보이는 것은 모두 SUBV 와 textOf 에서 나온다. */
+  var SUBV = null;                                   // { cyc, ids 보이는 줄, all 셋 넘는 것도 보인다 }
+  var SUB_MAX = 3;
+  var TODO = { Q01: '보낸 물건과 까닭을 적어 주세요.', Q02: '맞게 적은 것이면 그대로 두어도 돼요.', Q03: '큰 차로 부른 까닭을 함께 적어 주세요.' };
+  function subItems() { var c = C.state().CYCKEY, t = PIN && PIN.cyc === c ? pinned(PIN) : target(c); return (t && t.items) || []; }
+  /** { st: wait 읽는 중 · hit 걸린 줄이 있음 · fine 모두 읽었고 없음 · none 아직 다 읽지 못함, hit 걸린 줄, more 걸렸는데 아직 안 보이는 줄 수 } */
+  function subNow() {
+    var c = C.state().CYCKEY, L = subItems(), hit = L.filter(function (it) { return (aiOf(it) || []).length > 0; }), left = L.some(function (it) { return aiOf(it) === null; });
+    return { st: left && !ckNone() && (MA.on[c] || MA.t || saving()) ? 'wait' : hit.length ? 'hit' : left || !L.length ? 'none' : 'fine', hit: hit,
+      more: hit.filter(function (it) { return SUBV.ids.indexOf(String(it.id)) < 0; }).length };
+  }
+  function subHead(x) {
+    if (x.st === 'wait') return C.ai.line({ eng: 'claude', phase: 'run', what: '사용내역을 확인하고' }, '기다리지 않고 상신해도 돼요');
+    var t = x.st === 'hit' ? ['다시 볼 것이 ' + n0(x.hit.length) + '건 있어요', '고치거나 그대로 상신해도 돼요', 'warn', 'alert']
+      : x.st === 'fine' ? ['적은 내용을 먼저 읽었고 걸린 것이 없어요', '그대로 상신하면 돼요', 'ok', 'check'] : ['상신하기 전에 사용내역을 한 번 더 봐 주세요', '무엇을 왜 보냈는지 적혀 있으면 돼요', '', 'edit'];
+    return '<div class="ai-st"><span class="kqs-i ' + t[2] + '">' + ic(t[3], 18) + '</span><span class="ai-tx"><b>' + t[0] + '</b><small>' + t[1] + '</small></span></div>' + (x.st === 'hit' && x.more ? '<button type="button" class="btn sm" data-kqsub>보기</button>' : '');
+  }
+  /** 그 줄의 까닭 한 토막 — [꾸밈, HTML]. cut = 줄여 말하기(1 할 일은 빼고 · 2 맨 앞 까닭만) */
+  function subWhy(it, cut) {
+    var id = String(it.id), L = aiOf(it), bad = badOf(id), c = it.cycle;
+    if (bad) return ['bad', esc(C.endDot(bad))];
+    if (R.norm(textOf(it)) === '') return ['bad', MISS + '.'];
+    if (L === null) return ['', loose(id) || MA.on[c] || MA.t ? '고친 글을 다시 확인할게요.' : '고친 글을 저장했어요.'];
+    if (!L.length) return ['ok', '이제 괜찮아요.'];
+    return ['warn', (cut > 1 ? L.slice(0, 1) : L).map(function (f) { return '<b>' + esc(cut > 1 && L.length > 1 ? f.t + ' 외 ' + (L.length - 1) + '가지' : C.endDot(f.t)) + '</b>' + (!cut && TODO[f.c] ? ' ' + TODO[f.c] : ''); }).join(' ')];
+  }
+  /** 까닭을 바꿔 적는다 — 그 자리의 키는 붙들어 둔다. 짧아져도 아래가 올라오지 않고, 길어져 넘치면 줄여 말한다(다 적힌 글은 도움말에). */
+  function subFit(p, it) {
+    var w = subWhy(it), k = w.join('|'), tall = function () { return parseFloat(getComputedStyle(p).height) || 0; }, h, i; if (p.kqWas === k) return;
+    h = tall(); p.style.minHeight = h + 'px'; p.removeAttribute('title');
+    for (i = 1; ; i++) {
+      p.className = 'kqs-t ' + w[0]; p.innerHTML = w[1];
+      if (i > 2 || tall() <= h + 0.1 || w[0] !== 'warn') break;
+      w = subWhy(it, i); p.title = (aiOf(it) || []).map(function (f) { return f.t; }).join('\n');
+    }
+    p.kqWas = k;
+  }
+  function subLi(it) {
+    var id = esc(it.id), w = subWhy(it), x = frozenItem(it), day = R.day(it.used_at);
+    return '<li data-kqsi="' + id + '"><div class="kqs-w"><b>' + esc(day) + '</b><span title="' + esc(routeFull(x)) + '">' + esc(route(x)) + '</span><b class="a">' + won(it.amount) + '</b></div>' +
+      '<textarea class="inp" id="kqs' + id + '" data-kqfix="' + id + '" rows="2" maxlength="' + MAX_LEN + '" enterkeyhint="done" autocomplete="off" aria-label="' + esc(day + ' ' + route(x)) + ' 사용내역" aria-describedby="kqsT' + id + '">' + esc(textOf(it)) + '</textarea>' +
+      '<p class="kqs-t ' + w[0] + '" id="kqsT' + id + '" role="status">' + w[1] + '</p></li>';
+  }
+  function subList() {
+    var L = subItems().filter(function (it) { return SUBV.ids.indexOf(String(it.id)) >= 0; }), n = SUBV.all ? 0 : L.length - SUB_MAX;
+    return '<ul class="kqs-l">' + (n > 0 ? L.slice(0, SUB_MAX) : L).map(subLi).join('') + '</ul>' + (n > 0 ? '<button type="button" class="kqs-m" data-kqsub>나머지 ' + n0(n) + '건 보기</button>' : '');
+  }
+  function subSig(x) { return [x.st, x.hit.length, x.more ? 1 : 0].join('|'); }
+  /** 본체의 상신 창이 맨 위에 넣는다 — 읽어 둔 것을 모르는 서버면 없다(지금 창 그대로). */
+  function subTop() {
+    var c = C.state().CYCKEY, x;
+    if (CK_OFF || !ckBy(c)) { SUBV = null; return ''; }
+    css();
+    if (!SUBV || SUBV.cyc !== c) { SUBV = { cyc: c, ids: [], all: false }; SUBV.ids = subNow().hit.map(function (it) { return String(it.id); }); }
+    x = subNow();
+    return '<div class="kqs" id="kqSub" data-sig="' + subSig(x) + '"><div class="kqs-h" role="status">' + subHead(x) + '</div><div>' + subList() + '</div></div>';
+  }
+  /** 답이 왔거나 적은 글이 저장됐다 — 띠와 줄마다의 까닭만 바꾼다. 같은 모습이면 그대로(도는 표시가 처음부터 다시 돌지 않게). */
+  function subPaint() {
+    var box = $('kqSub'), x, sig; if (!box || !SUBV) return;
+    x = subNow(); sig = subSig(x);
+    if (box.dataset.sig !== sig) { box.dataset.sig = sig; box.firstChild.innerHTML = subHead(x); }
+    each(box.querySelectorAll('[data-kqsi]'), function (li) {
+      var it = itemById(li.dataset.kqsi), ta = li.querySelector('textarea'); if (!it) return;
+      subFit(li.querySelector('.kqs-t'), it);
+      if (ta !== document.activeElement && !loose(it.id) && ta.value !== String(it.purpose || '')) ta.value = String(it.purpose || '');
+    });
+  }
+  /** [보기] · [나머지 N건 보기] — 걸린 줄을 모두 펼친다(눌러서 펼치는 것이라 아래가 내려가도 된다). */
+  function subMore() {
+    var box = $('kqSub'); if (!box || !SUBV) return;
+    subNow().hit.forEach(function (it) { if (SUBV.ids.indexOf(String(it.id)) < 0) SUBV.ids.push(String(it.id)); });
+    SUBV.all = true; box.lastChild.innerHTML = subList(); box.dataset.sig = ''; subPaint(); subLock();
+  }
+  /** [상신]을 누른 뒤(확인하는 중 · 되묻는 중 · 올리는 중)에는 위 칸에 더 적지 못하게 한다 — 그때 적은 글은 문서에 실리지 않고, 올라간 뒤라 저장도 안 된다.
+   *  상신하지 못해 단추가 풀리면 다시 적을 수 있다. 단추를 끄고 켜는 것은 본체라 아랫줄(#pFoot)을 지켜본다. go = 지금 눌렀다 */
+  var SUB_EYE = null;
+  function subLock(go) {
+    var box = $('kqSub'), b = $('btnSubmitAppr'), on = !!box && !(b && !b.disabled);
+    if (go === true && on && !SUB_EYE) { SUB_EYE = new MutationObserver(subLock); SUB_EYE.observe($('pFoot'), { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] }); }
+    if (!SUB_EYE) return;
+    if (box) each(box.querySelectorAll('textarea'), function (t) { t.readOnly = on; });
+    if (!on) { SUB_EYE.disconnect(); SUB_EYE = null; }
+  }
+  /** 상신 창 안에서 고친 글 — 붙잡은 것(PIN)에도 그대로 넣는다(내가 고친 것이라 「그 사이 바뀜」이 아니다). 다른 것이 바뀌었으면 넣지 않아 상신할 때 멈춘다. */
+  function pinEdit(id, v, now) {
+    var P = PIN && PIN.cyc === C.state().CYCKEY ? PIN : null, t = P && pinned(P), ok = !!t && idsKey(t.items) === P.ids, ta = $('kq' + id);
+    edit(id, v, now);
+    if (ta) ta.value = textOf(itemById(id));                     // 창 뒤의 적는 칸도 같은 글로
+    if (ok) P.ids = idsKey(t.items);
+  }
+  document.addEventListener('input', function (e) { var t = e.target; if (t && t.dataset && t.dataset.kqfix) pinEdit(t.dataset.kqfix, t.value); });
+  document.addEventListener('focusout', function (e) { var t = e.target, id = t && t.dataset && t.dataset.kqfix; if (id && (PEND[id] || BAD[id])) pinEdit(id, t.value, true); });
+  document.addEventListener('keydown', function (e) {
+    var t = e.target; if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !t || !t.dataset || !t.dataset.kqfix) return;
+    e.preventDefault(); t.blur();
+  });
+
   function beforeSubmit(note) {
     var P = pinNow(), cyc = C.state().CYCKEY;
     if (!P) return Promise.resolve(stop(CHANGED));
+    subLock(true);
     if (note) note(saving() ? '적은 내용을 저장하는 중' : '퀵 내역을 확인하는 중');
     return settle().then(function () {
       var bad = P.rows.filter(function (id) { return !!BAD[id]; });                 // 올릴 줄만 — 다른 달에 저장하지 못한 글이 남았어도 이 달은 올린다
@@ -816,9 +1116,37 @@
       return pinNow() === P ? stop('퀵 내역을 다시 확인하지 못해 상신하지 않았어요. 잠시 후 다시 상신해 주세요.') : { blocked: true };
     });
   }
+  /** 내 승인으로 결재가 끝났으면 결재선의 내 줄에 도장 한 번 — 다음 문서가 이미 열렸으면 목록에 남은 그 문서 줄에. 본체가 다시 그린 뒤의 모습을 기다린다(stamp 가 장마다 묻는다). */
+  function stamped(was) {
+    var a = QM && QM.closedNow(was, DOCS).filter(function (x) { var s = (x.steps || []).slice(-1)[0]; return s && s.approver === me(); })[0], k = a ? '"quick:' + a.id + '"' : '';
+    if (!a) return;
+    QM.stamp(function () {
+      var P = document.querySelector('#ibDoc[data-dkey=' + k + ']'), L = P && P.querySelector('.ibdst.ok') ? P.querySelectorAll('.ibline > li.ok') : [];
+      return P ? [L[L.length - 1], { x: 0.635 }] : [document.querySelector('.ibrow:not(.turn)[data-akey=' + k + '] > .ibc-who'), { right: 44, size: 52 }];
+    }, { wait: 220 });
+  }
+  /* 상신한 뒤 맨 위로 — 적던 표가 사라진 자리에 머물면 「○○○ 님 결재 중」 띠와 [회수]가 화면 밖이다. 본체가 새 화면을 그린 바로 다음에 올린다(그 앞이면 옛 화면이 움직인다).
+     그 사이 남은 줄의 칸에 적고 있으면 올리지 않고, 적던 칸을 보던 자리에 둔다. */
+  var UP = false;
+  function toTop() {
+    var e = C.keepHold && C.keepHold() ? document.activeElement : null, id = e && e.id, y = id ? e.getBoundingClientRect().top : 0;
+    setTimeout(function () {
+      if (!here(MY)) return;
+      e = id && $(id);
+      if (e) window.scrollBy(0, e.getBoundingClientRect().top - y);
+      else window.scrollTo({ top: 0, behavior: (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth') });
+    }, 0);
+  }
   var K0 = {
     tag: '퀵', mode: 'k',
     rows: docs,
+    submitTop: subTop,
+    /** 상신이 된 바로 뒤 — 아직 못 읽은 줄이 있으면 그 문서 번호로 한 번 더(결재하는 분이 볼 것). 창을 닫아도 끝까지 간다. 새 목록이 오면 맨 위로(reload). */
+    onSubmitOk: function (row) {
+      UP = true;
+      var L = PIN ? PIN.rows.map(itemById) : [];
+      if (row && Number(row.id) && !(L.length && L.every(function (it) { return aiOf(it) !== null; }))) ckCall({ op: 'mine', cycle: String(row.cycle || C.state().CYCKEY), approval_id: Number(row.id) }, { keepalive: true });
+    },
     lost: function () { return !OFF && DOCS !== null && !DOCS_SIG; },      // 결재 목록을 한 번도 못 받았다 — 결재함이 그렇다고 말한다
     /** 이번 상신이 되살릴 문서(반려 · 회수) · 새 문서면 null. 올릴 것이 없으면 살아 있는 문서 — 본체가 「이미 상신했어요」로 막는다. */
     mine: function (cyc) {
@@ -852,7 +1180,7 @@
         else if (here(MY)) repaint();
       });
     },
-    reload: function () { return reload(C.state().CYCKEY); },
+    reload: function () { var was = DOCS, up = UP; UP = false; return reload(C.state().CYCKEY).then(function (x) { stamped(was); if (up) toTop(); return x; }); },
     /** 종 알림 — 아직 상신하지 않은 줄이 있는 동안 한 줄(새 요청이 오면 새 알림). */
     bell: function () {
       var m = OWNER === me() ? MINE : null;
@@ -896,7 +1224,7 @@
     return has('submitted') ? 'submitted' : has('approved') ? 'approved' : '';
   }
   var DOC_ST = { approved: ['결재 완료', 'ok'], submitted: ['결재 중', 'warn'], rejected: ['반려', 'bad'], withdrawn: ['회수', 'dim'] };
-  function docChip(a) { var m = DOC_ST[a && a.status] || ['상신 전', 'dim']; return '<span class="st ' + m[1] + '">' + m[0] + '</span>'; }
+  function docChip(a) { var m = redo(a) ? ST.fix : DOC_ST[a && a.status] || ['상신 전', 'dim']; return '<span class="st ' + m[1] + '">' + m[0] + '</span>'; }
   function tag(cyc) { var m = DOC_ST[statusOf(cyc)]; return m ? '<span class="st ' + m[1] + '">' + m[0] + '</span>' : ''; }
   /** 지난 달을 볼 때의 띠. */
   function band() {
@@ -926,10 +1254,11 @@
   }
   function dayHtml(it) { return '<div class="kq-day"><b>' + esc(R.day(it.used_at) || '날짜 없음') + '</b> <span>' + esc(R.time(it.used_at)) + '</span></div>'; }
   function amtHtml(v) { return '<div class="kq-amt"><b>' + won(v) + '</b></div>'; }
-  /** 칸의 지금 — 비었는가 · 칸 아래 글(저장 못 한 까닭 > 빈칸 알림 > 남이 적은 글) · 빨간 테두리. */
-  function mark(id, v) {
-    var b = R.norm(v) === '', why = badOf(id), need = b && !!SEEN[id], who = why || b ? '' : byOther(id, v);
-    return { blank: b, need: need, by: !!who, full: why || (who ? '맞는지 보고, 다르면 고쳐 주세요.' : ''), say: why ? why.split(/\.\s+/)[0] : need ? MISS : who ? '앞서 ' + who + '이 적은 글이에요' : '' };
+  /** 칸의 지금 — 비었는가 · 칸 아래 글(저장 못 한 까닭 > 빈칸 알림 > 남이 적은 글 > 먼저 읽어 걸린 것) · 빨간 테두리. 늘 한 줄이라 자리는 그대로다(나머지는 툴팁에). look = 걸린 것(차분한 색) · by = 남이 적은 글(회색). */
+  function mark(id, v, it) {
+    var b = R.norm(v) === '', why = badOf(id), need = b && !!SEEN[id], who = why || b ? '' : byOther(id, v), L = why || need ? [] : aiOf(it) || [], T = L.map(function (f) { return f.t; });
+    return { blank: b, need: need, by: !!who, look: !who && L.length > 0, full: why || (who ? ['맞는지 보고, 다르면 고쳐 주세요.'] : []).concat(T).join('\n'),
+      say: why ? why.split(/\.\s+/)[0] : need ? MISS : who ? '앞서 ' + who + '이 적은 글이에요' : T.length ? T[0] + (T.length > 1 ? ' 외 ' + (T.length - 1) + '가지' : '') : '' };
   }
   /** 칸의 글이 남이 적은 그대로면 그분(「서무원님」) — 사람을 바꾸거나 돌려받아 다시 맡긴 줄, 명세서에 적혀 온 줄, 담당자가 대신 적은 줄. 안 읽고 상신하지 않게 말해 준다. 내가 고치면 사라진다. */
   function byOther(id, v) {
@@ -937,12 +1266,14 @@
     if (!u || u === me() || R.norm(v) !== R.norm(it.purpose)) return '';
     n = C.nameOf(u); return n && n !== u && n !== '—' ? n + '님' : '다른 분';
   }
+  /** 적고 저장까지 끝난 줄인가 — 체크 표시와 진행 막대가 센다. */
+  function kept(id, v) { return R.norm(v) !== '' && !PEND[id] && !SENT[id] && !BAD[id]; }
   function rowHtml(it, i, up) {
-    var id = String(it.id), v = textOf(it), m = mark(id, v), x = frozenItem(it), name = R.day(it.used_at) + ' ' + route(x);
+    var id = String(it.id), v = textOf(it), m = mark(id, v, it), x = frozenItem(it), name = R.day(it.used_at) + ' ' + route(x);
     return '<li class="kq-row" data-kqr="' + esc(id) + '">' + dayHtml(it) + wayHtml(x) + '<div class="kq-who"><span>부른 분</span> <b>' + esc(R.norm(it.member) || '없음') + '</b></div>' + amtHtml(it.amount) +
       '<div class="kq-txt"><textarea class="inp kin' + (m.need ? ' need' : '') + '" id="kq' + esc(id) + '" data-fk="kq' + esc(id) + '" rows="2" maxlength="' + MAX_LEN + '" enterkeyhint="next" autocomplete="off"' +
-        (m.need ? ' aria-invalid="true"' : '') + ' aria-label="' + esc(name) + ' 사용내역" aria-describedby="kqe' + esc(id) + '" placeholder="예) 시험교통공사에 단말기 예비품을 급히 보냄">' + esc(v) + '</textarea>' +
-        '<p class="kq-err' + (m.by ? ' by' : '') + '" id="kqe' + esc(id) + '" title="' + esc(m.full) + '">' + esc(m.say) + '</p></div>' +
+        (m.need ? ' aria-invalid="true"' : '') + ' aria-label="' + esc(name) + ' 사용내역" aria-describedby="kqe' + esc(id) + '" placeholder="예) 시험교통공사에 단말기 예비품을 급히 보냄">' + esc(v) + '</textarea>' + (QM ? QM.ckHtml(kept(id, v), m.look ? 'look' : m.by ? 'by' : '') : '') +
+        '<p class="kq-err' + (m.by ? ' by' : m.look ? ' look' : '') + '" id="kqe' + esc(id) + '" title="' + esc(m.full) + '">' + esc(m.say) + '</p></div>' +
       '<div class="kq-act"><button type="button" class="btn sm" id="kqb' + esc(id) + '" data-kqback="' + esc(id) + '" aria-label="' + esc(name) + ', 모르는 퀵이에요, 돌려보내기" title="내가 적을 퀵이 아니면 퀵 담당자에게 돌려보내요">모르는 퀵이에요</button>' +
         (i ? '<button type="button" class="btn sm' + (m.blank && up ? '' : ' kq-off') + '" data-kqsame="' + esc(id) + '">위와 같게</button>' : '') + '</div></li>';
   }
@@ -976,34 +1307,40 @@
   /** 화면에 있는 묶음들의 글을 지금에 맞춘다 — 적음 n/m · 저장 글 · 칸 아래 까닭 · 빨간 테두리 · 「위와 같게」. 줄은 건드리지 않는다. */
   function sync() {
     if (C.state().VIEW !== 'k_month') return;
+    var fresh = [];                                  // 방금 걸린 줄 — 움직임 부품이 있으면 한 번 나타나게
     each(document.querySelectorAll('#inner [data-kq]'), function (g) {
-      var ids = [], fill = 0, up = false;
+      var ids = [], fill = 0, up = false, F = [];
       each(g.querySelectorAll('.kq-form .kq-row'), function (row) {
         var id = row.getAttribute('data-kqr'), ta = row.querySelector('textarea'), it = itemById(id), er = row.querySelector('.kq-err'), sm = row.querySelector('[data-kqsame]');
         ids.push(id);
         // 서버가 다듬은 글(앞뒤 빈칸 · 줄 바꿈)로 — 쓰고 있지 않고 저장까지 끝난 칸만
         if (it && ta !== document.activeElement && !PEND[id] && !SENT[id] && !BAD[id] && ta.value !== String(it.purpose || '')) ta.value = String(it.purpose || '');
-        var m = mark(id, ta.value);
+        var m = mark(id, ta.value, it);
         if (!m.blank) { fill++; delete SEEN[id]; }
+        if (m.look && er.textContent !== m.say) fresh.push(er);
         if (er.textContent !== m.say) er.textContent = m.say;
+        er.classList.toggle('look', m.look);
         if (er.title !== m.full) er.title = m.full;
         er.classList.toggle('by', m.by);
         ta.classList.toggle('need', m.need);
         if (m.need) ta.setAttribute('aria-invalid', 'true'); else ta.removeAttribute('aria-invalid');
         if (sm) sm.classList.toggle('kq-off', !(m.blank && up));
-        up = !m.blank;
+        up = !m.blank; F.push({ el: row, ok: kept(id, ta.value), keep: up && !BAD[id], tone: m.look ? 'look' : m.by ? 'by' : '' });
       });
       var n = g.querySelector('.kq-n'), t = '적음 ' + n0(fill) + '/' + n0(ids.length);
       if (n && n.textContent !== t) n.textContent = t;
       setSave(g.querySelector('.kq-save'), saveHtml(ids));
+      if (QM) QM.fill(g, F, g.querySelector('[data-kqgo]'));
     });
+    if (fresh.length && QM) QM.chips(fresh);
   }
-  onSave(function () { sync(); });
+  onSave(function () { sync(); mineSoon(); subPaint(); });
   function formHtml(t, cyc) {
-    var k = t.doc ? String(t.doc.id) : 'new', L = t.items, T = R.totals(L), more = t.doc ? '' : seqText(t.seq).slice(3), up = false, off = known() ? '' : ' disabled';
+    var k = t.doc ? String(t.doc.id) : 'new', L = t.items, T = R.totals(L), more = !t.doc && t.seq > 1 ? '추가 상신' + (t.seq > 2 ? ' ' + (t.seq - 1) : '') : '', up = false, off = known() ? '' : ' disabled';
     SHOWN[cyc + '|' + k] = lineKey(L);
     return '<div class="panel kq-form"><div class="kq-head"><h2>' + (t.doc ? '사용내역을 고친 뒤 다시 상신해 주세요' : '사용내역을 적고 상신해 주세요') + '</h2>' +
-        '<p class="kq-sum">' + C.dnJoin((more ? [esc(more)] : []).concat([n0(T.n) + '건', won(T.supply), '<span class="kq-n">' + countText(L) + '</span>'])) + '</p>' + dueHtml(cyc) + '</div>' + TH +
+        '<p class="kq-sum">' + C.dnJoin((more ? [esc(more)] : []).concat([n0(T.n) + '건', won(T.supply), '<span class="kq-n">' + countText(L) + '</span>'])) + '</p>' + dueHtml(cyc) +
+        (QM ? QM.barHtml(L.filter(function (it) { return kept(String(it.id), textOf(it)); }).length, L.length) : '') + '</div>' + TH +
       '<ul class="kq-list">' + L.map(function (it, i) { var h = rowHtml(it, i, up); up = R.norm(textOf(it)) !== ''; return h; }).join('') + '</ul>' +
       '<div class="kq-end">' + totHtml(L) + '<div class="kq-foot"><div class="kq-save" role="status">' + (saveHtml(L.map(function (it) { return String(it.id); })) || '<span>저장하는 중</span>') + '</div>' +
         '<button type="button" class="btn" data-kqpdf="' + k + '"' + off + '>PDF 미리보기</button>' +
@@ -1040,7 +1377,7 @@
   function viewMonth() {
     if (C.isMulti()) return C.singleOnly('퀵 내역', '퀵');
     var w = waitView('퀵 내역'); if (w) return w;
-    css();
+    css(); ckNeed(C.state().CYCKEY); Promise.resolve().then(function () { sync(); mineSoon(); });      // 다 적어 두고 나갔던 달이면 여기서 묻는다
     var cyc = C.state().CYCKEY, L = mineOf(cyc) || [], D = myDocs(cyc), T = known() ? targetsOf(cyc) : [], h;
     // 결재 목록을 모르면 상신은 막히지만, 문서에 들지 않은 줄은 그대로 적을 수 있게
     if (!known() && L.some(function (it) { return it.approval_id == null; })) T = [{ doc: null, items: L.filter(function (it) { return it.approval_id == null; }), own: 0, seq: 1 }];
@@ -1048,10 +1385,12 @@
     h = C.head('퀵 내역', esc(R.label(cyc)) + ' · <b>' + esc(spanOf(period(cyc), cyc)) + '</b>') + oldHtml(cyc, L) +
       (known() ? '' : '<div class="cycband kq-lost"><span><b>결재 목록을 불러오지 못했어요.</b> 이미 상신했는지 몰라 상신을 잠시 막아 뒀어요. 적는 글은 그대로 저장돼요.</span><button type="button" class="btn sm" data-kreload>다시 불러오기</button></div>');
     if (!L.length && !D.length) return h + C.blank('이 기간에 받은 퀵 내역이 없어요.', '퀵 담당자가 사용내역을 부탁하면 팀즈로 알려 드리고 여기에 보여요.', 'truck');
+    // 끝난 문서를 처음 여는 때 도장 한 번(그린 뒤)
+    if (QM) Promise.resolve().then(function () { if (here(MY)) QM.stampMine(D, function (a) { return document.querySelector('.kq-doc[data-kqd="' + a.id + '"] .ahd'); }, { wait: 350, right: 48, down: 20 }); });
     return h + (T.length && C.filerBand ? C.filerBand('quick', true) : '') +
       T.map(function (t) { return '<section class="kq-grp" data-kq="' + (t.doc ? esc(t.doc.id) : 'new') + '">' + (t.doc ? stripHtml(t.doc, { form: true }) : '') + formHtml(t, cyc) + '</section>'; }).join('') +
       D.filter(function (a) { return !form(a); }).map(function (a) {
-        return '<section class="kq-doc">' + stripHtml(a, { items: isLive(a.status) ? L.filter(function (it) { return same(it.approval_id, a.id); }) : null }) + '</section>';
+        return '<section class="kq-doc" data-kqd="' + esc(a.id) + '">' + stripHtml(a, { items: isLive(a.status) ? L.filter(function (it) { return same(it.approval_id, a.id); }) : null }) + '</section>';
       }).join('');
   }
 
@@ -1184,6 +1523,8 @@
     if (!t || !t.closest) return;
     if ((el = t.closest('[data-kfzpdf]'))) { pdfFrozen(el.dataset.kfzpdf); return; }
     if ((el = t.closest('[data-kfzxlsx]'))) { xlsxFrozen(el.dataset.kfzxlsx); return; }
+    if ((el = t.closest('[data-kqmore]'))) { moreGo(el); return; }
+    if (t.closest('[data-kqsub]')) { subMore(); return; }
     if ((el = t.closest('[data-kqsame]'))) { sameAsUp(el, e); return; }
     if ((el = t.closest('[data-kqback]'))) { askBack(el.dataset.kqback); return; }
     if ((el = t.closest('[data-kqgo]'))) { go(el.dataset.kqgo); return; }
@@ -1203,9 +1544,10 @@
     rules: R, off: function () { return OFF; }, known: known, mine: function () { return MINE; }, loadMine: loadMine,
     docs: docs, docById: docById, docsOf: docsOf, myDocs: myDocs, docChip: docChip, docLong: docLong, docSpan: docSpan, seqText: seqText,
     itemsOf: itemsOf, itemById: itemById, mineOf: mineOf, period: period, loadMonth: loadMonth, reload: reload, waitView: waitView,
-    orgRow: orgRow, whoOf: whoOf, stateOf: stateOf, stateText: ST, locked: locked,
+    orgRow: orgRow, whoOf: whoOf, stateOf: stateOf, stateText: ST, redo: redo, locked: locked,
     targetsOf: targetsOf, target: target, pick: pick, submit: submit,
     rpc: rpc, act: act, say: say,
+    ckOf: ckOf, ckBy: ckBy, ckNone: ckNone, ckNeed: ckNeed, ckLoad: loadChecks, ckAsk: ckAsk, ckWith: ckWith, ckForget: ckForget, ckBusy: ckBusy, ckSoon: ckSoon, onChecks: onChecks,
     edit: edit, onSave: onSave, saveState: saveState, settle: settle, retry: retry, textOf: textOf, badOf: badOf, MAX_LEN: MAX_LEN,
     pdfMine: pdfMine, pdfFrozen: pdfFrozen, xlsxFrozen: xlsxFrozen, extra: extra, asItem: frozenItem, route: route, routeFull: routeFull, spanOf: spanOf, now: now
   };

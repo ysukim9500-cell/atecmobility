@@ -151,12 +151,12 @@
      바뀜 표식(approval_live_mark, 2026-11-25)은 10초마다 읽는다 — 쓰기로 세면 그때마다 맡아 둔 조용한 받기(NAV_PEND)가 버려진다.
      의견 칸에서 부를 사람 목록(approval_comment_people, 2026-11-26 묶음 D)도 읽기만 한다.
      관리자 보는 범위(driving_my_scope · driving_admin_scopes, 2026-12-03 scope1203)도 읽기만 한다 — 조용히 받기마다 범위를 다시 읽는다.
-     퀵 메뉴를 보일지 묻기(quick_mine, 2026-12-29)도 읽기만 한다. */
+     퀵 메뉴를 보일지 묻기(quick_mine, 2026-12-29)도 읽기만 한다. 퀵 내역을 먼저 읽어 달라는 부름(quick-check, 2026-12-30)도 — 결재 자료를 바꾸지 않고 오래 걸려, 쓰기로 세면 조용한 받기가 그동안 멈춘다. */
   var WRITE_N = 0, WRITE_GEN = 0;
   /* 회원 탈퇴 상태(2026-12-02 계획 leave1201 Task 4 — 내 계정 「회원 탈퇴」 구역 · leaveAsk) — busy 묻는 중 · wait 0.6초 넘어 기다림 글이 보임 ·
      sending 탈퇴를 보내고 답을 기다림 · done 성공해서 쪽이 넘어가는 중 · seq 늦게 온 답 가르기 · app 앱 사용 날(확인 칸을 요구) · outLater 미뤄 둔 로그아웃 */
   var LEAVE = { busy: false, wait: false, sending: false, done: false, seq: 0, app: null, outLater: false };
-  var READ_POST = /^\/(rest\/v1\/rpc\/(expense_cycle_locked|card_cycle_locked|card_cycle_fp|approval_print_stats|approval_print_history|toll_accuracy_monthly|approval_live_mark|approval_comment_people|driving_my_scope|driving_admin_scopes|quick_mine)|functions\/v1\/(driving-verify|trip-geo))(\?|$)/;
+  var READ_POST = /^\/(rest\/v1\/rpc\/(expense_cycle_locked|card_cycle_locked|card_cycle_fp|approval_print_stats|approval_print_history|toll_accuracy_monthly|approval_live_mark|approval_comment_people|driving_my_scope|driving_admin_scopes|quick_mine)|functions\/v1\/(driving-verify|trip-geo|quick-check))(\?|$)/;
   function isWrite(path, opt) {
     var m = String((opt && opt.method) || 'GET').toUpperCase(), p = String(path || '');
     if (m === 'GET' || m === 'HEAD' || READ_POST.test(p)) return false;
@@ -7218,7 +7218,8 @@
     var subCar = isCar(myName()), fr = subCar ? filerNow(SUB_KIND) : null, fid = fr ? String(fr.id) : '', fp = fr ? filerPerson(fr) : null;
     if (subCar) filerCss();
     ceoCss();
-    var h = '<div class="agrid" role="group" aria-label="결재란">' +
+    //   맨 위에 그 종류 모듈이 보일 것(submitTop — 퀵 「다시 볼 것」, 2026-12-30). 없는 종류는 예전 그대로
+    var h = (KD && typeof KD.submitTop === 'function' ? KD.submitTop() : '') + '<div class="agrid" role="group" aria-label="결재란">' +
       '<div class="ag-lab" aria-hidden="true">결<br>재</div>' +
       '<div class="ag-cell me"><div class="ag-h">담당</div><div class="ag-b">' + (!subCar ? '<b>' + esc(ME.name || myName()) + '</b>' +
       '<small>' + esc(boxPos(myName()) || '본인') + '</small>' : fp ? '<b>' + esc(fp.name) + '</b><small>' + (esc(fp.position) || '&nbsp;') + '</small>'
@@ -7508,6 +7509,11 @@
           (selfTurn ? ' 첫 결재 칸이 본인이에요. 결재함에서 승인해 주세요.' : '') +
           (res.j.verify && EXT.sumText ? ' 검증: ' + EXT.sumText(res.j.verify) + '.' : ''), res.j.warning,
           { done: !!payload && /^(submit|approve)$/.test(payload.action || '') });   // 움직임 ④ — 상신·승인을 마쳤을 때만 체크
+        // 상신이 된 바로 뒤 그 종류 모듈에 알린다(onSubmitOk — 퀵: 못 읽은 줄이 있으면 그 문서 번호로 한 번 더 읽어 달라고, 2026-12-30). 기다리지 않는다
+        if (payload && payload.action === 'submit') {
+          var kdO = kindDef(payload.kind);
+          if (kdO && typeof kdO.onSubmitOk === 'function') { try { kdO.onSubmitOk(res.j.row); } catch (e) { console.error('상신 뒤 처리(모듈) 오류', e); } }
+        }
         closePanel();
         TRIP_CACHE = {};                   // 잠금 상태가 바뀌었다 — 다른 주기 캐시도 믿지 않는다
         // 개인경비 결재 건이면 그 모듈이 자기 결재 목록을 다시 받는다.
@@ -8273,7 +8279,7 @@
         keepDotsH(kd ? (kd.withdrawText || '이 기간의 경비를 다시 고칠 수 있게') : '이 기간의 운행·영수증을 다시 고칠 수 있게') + '</b> 돼요. ' +
         '고친 뒤 다시 상신하면 그때 자료로 결재가 진행돼요.</div>' + apprTrack(a);
     } else {
-      var dx = kd ? (kd.extra ? kd.extra(a) : '') : (EXT.apprExtra ? EXT.apprExtra(a) : '');
+      var dx = kd ? (kd.extra ? kd.extra(a, false, act) : '') : (EXT.apprExtra ? EXT.apprExtra(a) : '');      // 셋째 = 이 창의 동작(퀵만 본다 — 정정 열기면 줄을 접어 둔다)
       // 모듈이 상자 제목을 주면(견적 「결재 전에 볼 것」 — 2026-12-09 견적 추가 묶음 Task 9 고침 1) 결재선 아래 상자 위에 — 결재함 문서 칸(ibDocHtml)과 같은 제목 · 받는 중에도 같은 자리
       if (kd && kd.briefHead && /^<div class="abrief/.test(dx)) dx = '<h3 class="apbh">' + esc(kd.briefHead) + '</h3>' + dx;
       body = sumHtml + apprTrack(a) + dx +
@@ -15449,9 +15455,10 @@
         tr.hidden = board ? !g.v : !g.n;                    // 찾는 사람이 없는 팀은 머리 줄(카드)도 숨긴다
         if (b) { b.checked = g.n > 0 && g.s === g.n; b.indeterminate = g.s > 0 && g.s < g.n; b.disabled = !g.n; }
         // 팀 사람 수·합계 = 보이는 줄(찾는 중이면 찾은 사람만 — 「출력 안 한 것만」 때처럼)
-        var on = tr.querySelector('.on'), sum = tr.querySelector('.or b,.tsum b');
-        if (on) on.textContent = board ? (U === '건' ? n0(g.doc) + '건' : n0(g.v) + '명') : n0(g.n) + U;
-        if (sum) sum.textContent = won(g.amt);
+        //   숨긴 줄(data-hn · data-ha — finBoard 의 hid)은 찾는 중이 아닐 때만 더한다
+        var on = tr.querySelector('.on'), sum = tr.querySelector('.or b,.tsum b'), hn = words.length ? 0 : Number(tr.dataset.hn) || 0;
+        if (on) on.textContent = board ? (U === '건' ? n0(g.doc + hn) + '건' : n0(g.v) + '명') : n0(g.n) + U;
+        if (sum) sum.textContent = won(g.amt + (hn ? Number(tr.dataset.ha) || 0 : 0));
         if (board) {
           var q = words.length > 0 && g.v > 0;
           tr.classList.toggle('qopen', q);
@@ -15567,11 +15574,11 @@
     return { l1: full.slice(0, i + 1).replace(/class="prb( [a-z]+)?"/, function (m, k) { return 'class="prb' + (k || '') + ' fbpr"'; }) + (s && s.n ? '출력 ' + n0(s.n) + '회' : '미출력') + '</button>',
       l2: last, tip: s && s.n ? [tip, ('마지막 출력 ' + when + (who ? ' ' + who : '')).trim()].filter(Boolean).join(' · ') : tip };
   }
-  /** 진행 막대 + 글 — 완료 · 결재 중 · 반려 · 상신 전(현황과 같은 넷) */
+  /** 진행 막대 + 글 — 완료 · 결재 중 · 반려 · 상신 전(현황과 같은 넷). 정정 중(fix)은 모듈이 갈라 준 종류만(퀵) */
   function fbBar(c) {
-    var t = c.ok + c.going + c.rej + c.pre || 1, w = function (v) { return (v / t * 100).toFixed(2) + '%'; };
-    var cap = ['완료 ' + n0(c.ok), c.going ? '결재 중 ' + n0(c.going) : '', c.rej ? '반려 ' + n0(c.rej) : '', c.pre ? '상신 전 ' + n0(c.pre) : ''].filter(Boolean).join(' · ');
-    return '<div class="pbar" role="img" aria-label="' + esc(cap) + '"><i class="ok" style="width:' + w(c.ok) + '"></i><i class="warn" style="width:' + w(c.going) + '"></i>' +
+    var t = c.ok + c.going + c.rej + c.fix + c.pre || 1, w = function (v) { return (v / t * 100).toFixed(2) + '%'; };
+    var cap = ['완료 ' + n0(c.ok), c.going ? '결재 중 ' + n0(c.going) : '', c.rej ? '반려 ' + n0(c.rej) : '', c.fix ? '정정 중 ' + n0(c.fix) : '', c.pre ? '상신 전 ' + n0(c.pre) : ''].filter(Boolean).join(' · ');
+    return '<div class="pbar" role="img" aria-label="' + esc(cap) + '"><i class="ok" style="width:' + w(c.ok) + '"></i><i class="warn" style="width:' + w(c.going + c.fix) + '"></i>' +
       '<i class="bad" style="width:' + w(c.rej) + '"></i></div><div class="pcap" title="' + esc(cap) + '">' + esc(cap) + '</div>';
   }
   /** 받기 진행 칸 — 폭이 늘 같다(글 · 그만 단추는 자리만 두고 숨긴다). 다시 그려도 지금 받는 중이면 그대로 */
@@ -15695,7 +15702,8 @@
     var msg = n0(o.rows.length) + '줄의 합계 엑셀을 받아요.';
     if (o.warn) toastOk(msg, o.warn); else toast(msg);
   }
-  /** 팀 카드 화면. m = { rows, unit('명'|'건'), csv(HTML 단추), allId(옛 전체 선택 id), empty(줄이 하나도 없을 때 HTML) } */
+  /** 팀 카드 화면. m = { rows, unit('명'|'건'), csv(HTML 단추), allId(옛 전체 선택 id), empty(줄이 하나도 없을 때 HTML),
+   *  hid(「출력 안 한 것만」으로 숨긴 결재 완료 줄 — 준 종류만: 퀵) } */
   function finBoard(kind, m) {
     var d = FINK[kind] || {}, U = m.unit || d.unit || '명', sel = d.sel ? d.sel() || {} : {}, open = fbOpen(kind);
     FBDOC[kind] = {}; FBNAME[kind] = {};
@@ -15707,6 +15715,8 @@
       return (RK[x.r.st] || 0) - (RK[y.r.st] || 0) || String(x.r.name).localeCompare(String(y.r.name), 'ko') || x.i - y.i;
     }).map(function (x) { return x.r; });
     var gs = orgGroups(ordered, function (r) { return r.x; }, true);
+    // 숨긴 결재 완료 줄 — 줄은 안 보여도 팀 머리의 수 · 합계 · 출력은 그 팀 것 그대로(다 받은 팀을 「결재 완료 없음 · 0원」이라 하지 않게)
+    var hid = {}; (m.hid || []).forEach(function (r) { var p = xPath(r.x), k = p.div + '|' + p.team; (hid[k] = hid[k] || []).push(r); });
     var oneTeam = gs.length === 1, okAll = rows.filter(function (r) { return r.sel; });
     var nSel = okAll.filter(function (r) { return sel[r.id]; }).length, busy = !!FBJOB[kind] || !!(d.busy && d.busy());
     // 「모두 접기」는 모든 팀이 펼쳐졌을 때만 — 하나라도 접혀 있으면 「모두 펼치기」
@@ -15726,16 +15736,17 @@
       '</div></div>';
     if (!rows.length) h += m.empty || '';
     gs.forEach(function (g, gi) {
-      var c = { ok: 0, going: 0, rej: 0, pre: 0 }, okRows = [], docs = 0, sum = 0;
+      var H = hid[g.k] || [], ha = H.reduce(function (s, r) { return s + (Number(r.amt) || 0); }, 0);
+      var c = { ok: H.length, going: 0, rej: 0, fix: 0, pre: 0 }, okRows = [], docs = H.length, sum = ha;
       g.list.forEach(function (r) {
-        c[r.st === 'ok' ? 'ok' : r.st === 'going' ? 'going' : r.st === 'rej' ? 'rej' : 'pre']++;
+        c[r.st === 'ok' ? 'ok' : r.st === 'going' ? 'going' : r.st === 'rej' ? (r.fix ? 'fix' : 'rej') : 'pre']++;
         if (r.doc && r.st !== 'pre') docs++;
         if (r.sel) { okRows.push(r); sum += Number(r.amt) || 0; }
       });
       var isOpen = !!open[g.k] || oneTeam, id = 'fbb-' + kind + '-' + gi, nm = orgName(g.p);
-      var prt = finPrinted(kind, okRows.map(function (r) { return r.doc; }));
+      var prt = finPrinted(kind, okRows.concat(H).map(function (r) { return r.doc; }));
       var cnt = U === '건' ? n0(docs) + '건' : n0(g.list.length) + '명';
-      h += '<section class="tc' + (isOpen ? ' open' : '') + '" data-gk="' + esc(g.k) + '">' +
+      h += '<section class="tc' + (isOpen ? ' open' : '') + '" data-gk="' + esc(g.k) + '"' + (H.length ? ' data-hn="' + H.length + '" data-ha="' + ha + '"' : '') + '>' +
         '<div class="tgr tch" data-fbtog="' + esc(g.k) + '">' +
         '<span class="tck">' + (okRows.length && pick ? finGrp(kind, g) : '') + '</span>' +
         '<div class="tnm"><b class="tn" title="' + esc(nm) + '">' + esc(nm) + '</b><span class="td">' + (g.p.team && g.p.div ? esc(g.p.div) + ' · ' : '') + '<span class="on">' + cnt + '</span></span></div>' +
@@ -19110,6 +19121,9 @@ window.EduGuard = {
     // 영수증 올리기 창을 닫으면 그 목록은 끝난 것이다. 돌고 있던 파일 읽기·AI 판독이 닫힌 창을 위해 계속 돌지 않게
     // 목록을 새 객체로 바꾼다(읽기·판독은 자기 목록이 바뀐 것을 보고 멈춘다). 서버로 올리는 중이면 건드리지 않는다.
     if ($('evDrop') && !EV_SENDING) { evFreeUrls(); EVUP = { busy: false, items: [], pages: [], sent: false }; }
+    // 내려 둔 자리를 맨 위로 돌려놓고 닫는다 — 브라우저가 그 자리를 기억해, 다음 창이 첫 칸(받는 분 · 금액 · 다시 볼 것)을 가린 채 열렸다(2026-12-30 로봇).
+    //   여는 곳이 여럿이라(openPanel 을 거치지 않는 창이 더 많다) 닫는 한 곳에서. 닫힌 뒤(display:none)에는 자리를 옮길 수 없어 닫기 바로 앞에 둔다
+    $('pBody').scrollTop = 0;
     $('panel').classList.remove('open');
     $('panel').classList.remove('wide');
     // 안 돌려주면 포커스가 <body> 로 떨어져 키보드로 쓰던 자리를 잃는다.
@@ -21935,12 +21949,15 @@ window.EduGuard = {
       // @ 로 고른 사람(pk — 2026-11-26 Task 7)도 — 돌아오면 다시 채운 글의 「@이름」이 그대로 그 사람을 부른다
       APPR_BACK = { act: go0.dataset.act, id: +go0.dataset.id, kind: go0.dataset.kind || '', why: String(($('apprWhy') || {}).value || ''), pk: whyPk() };
     }
+    // 연 채 같은 창을 다시 그리는 것(제목이 같음)이면 보던 자리 그대로, 다른 창으로 넘어가는 것이면 맨 위부터(2026-12-30)
+    var same = $('panel').classList.contains('open') && $('pTitle').textContent === String(title || '');
     $('panel').classList.toggle('wide', !!wide);
     $('pTitle').textContent = title || '';
     $('pSub').textContent = sub || '';
     $('pBody').innerHTML = bodyHtml || '';
     $('pFoot').innerHTML = backBtn() + (footHtml || '');
     $('panel').classList.add('open');
+    if (!same) $('pBody').scrollTop = 0;
     cmtPopCheck();                 // 창 안 칸(#apprWhy · 고치기 칸)에서 연 @ 목록 — 창을 새로 그렸으면 닫는다(Task 7)
   }
   /** 결재 확인 창에서 넘어온 화면이면 '돌아가기' 버튼. 아니면 빈 글. */

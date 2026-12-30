@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8"><meta name="atec-ver" content="20a10c002f">
+<meta charset="utf-8"><meta name="atec-ver" content="171c0ec414">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>업무 결재 포털 · ATEC 에이텍모빌리티</title>
 <meta name="description" content="운행일지와 결재 시스템을 한 번의 로그인으로 쓰는 에이텍모빌리티 업무 결재 포털">
@@ -23,13 +23,13 @@
 try { if (sessionStorage.getItem("drv_at") && sessionStorage.getItem("drv_me")) document.documentElement.classList.add("booting"); } catch (e) { }
 </script>
 <!-- 마감 기간 규칙 엔진(2026-10-20 연말 마감 설정) — 아래 마감 일정·카드가 쓴다. 운행일지(driving.html)와 같은 파일 -->
-<script src="cycle-rules.js?v=20a10c002f"></script>
-<script src="base-merge.js?v=20a10c002f"></script>
+<script src="cycle-rules.js?v=171c0ec414"></script>
+<script src="base-merge.js?v=171c0ec414"></script>
 <!-- 메일 로그인 화면 도우미(2026-12-03) — 메일 맞춤 · 꼴 · 가린 메일 · 인증번호 정리. 빠지면(LoginMail 없음) 화면은 서버 검사만으로 돈다 -->
-<script src="login-mail.js?v=20a10c002f"></script>
+<script src="login-mail.js?v=171c0ec414"></script>
 <!-- 결재 바로 반영(2026-11-25 묶음 E) — 바뀜 표식을 되풀이해 읽는 조각(운행일지 화면과 같은 파일). 빠지면(AtecLive 없음) 저절로 반영만 멈춘다 -->
-<script src="live.js?v=20a10c002f"></script>
-<script src="admin-watch.js?v=20a10c002f"></script>
+<script src="live.js?v=171c0ec414"></script>
+<script src="admin-watch.js?v=171c0ec414"></script>
 <!-- 글꼴은 Pretendard 하나(2026-10-24 다듬기 2단계) — 예전 Noto Sans KR(구글 글꼴)은 그리기 전에 91KB 를 기다리게 했는데 실제로 그리는 글자는 Pretendard 였다.
      2026-12-23 부터 바깥(cdn.jsdelivr.net)이 아니라 우리 서버에서 받는다(vendor/README.md) -->
 <link rel="stylesheet" href="vendor/pretendard-1.3.9/pretendardvariable-dynamic-subset.css">
@@ -2586,25 +2586,8 @@ footer .wrap{font-size:13px}
     if (g.classList.contains('k4') !== on) g.classList.toggle('k4', on);
   }
   function qkOf(m) { return QK && QK.u === m.username ? QK : null; }
-  /** 퀵 셈(quick-rules.js — 운행일지 화면과 같은 파일) — 담당자에게 사람을 안 정한 줄이 있을 때만 싣는다. 못 실으면 null, 다음에 다시. */
-  var QK_R = null;
-  function qkRules() {
-    if (window.QuickRules) return Promise.resolve(window.QuickRules);
-    return QK_R || (QK_R = new Promise(function (ok) {
-      var s = document.createElement('script'), m = document.querySelector('meta[name="atec-ver"]');
-      s.src = new URL('quick-rules.js' + (m ? '?v=' + m.getAttribute('content') : ''), document.baseURI).href;
-      s.onload = s.onerror = function () { if (!window.QuickRules) QK_R = null; ok(window.QuickRules || null); };
-      document.head.appendChild(s);
-    }));
-  }
-  /** 맡길 분을 정해야 할 줄 수 — 우리 사업부 것과 돌려받은 것만(2026-12-30 — 다른 부서 · 소속을 모르는 줄은 안 맡겨도 된다). 서버의 답(unassigned)은 안 정한 줄을 다 세므로
-   *  담당자만 그 줄들과 조직도를 받아 「퀵 관리」와 같은 규칙(rules.homes)으로 다시 센다. 하나라도 못 받으면 null. */
-  function qkOurs(get, cyc) {
-    return Promise.all([qkRules(), get('quick_items?select=member,dept,returned_at&cycle=eq.' + cyc + '&org_id=is.null&approval_id=is.null&limit=1000'), get('driving_org?select=name,division,team,unit&active=eq.true&limit=1000')]).then(function (x) {
-      var H = x[0] && x[1] && x[2] ? x[0].homes(x[2]) : null;
-      return H && x[1].filter(function (r) { return r.returned_at || H.of(r).side === 'ours'; }).length;
-    });
-  }
+  /** 사람은 정했지만 아직 작성 요청을 보내지 않은 줄들(org_id) → { n 줄 수, to 사람 수 } · 못 받았으면 둘 다 null */
+  function qkAsk(L) { var to = {}; if (!L) return { n: null, to: null }; L.forEach(function (r) { to[r.org_id] = 1; }); return { n: L.length, to: Object.keys(to).length }; }
   function qkRead(m) {
     var at = ss(K_AT), who = m && m.username, n = ++QK_N, wq = encodeURIComponent(who || '');
     if (!at || !who) return;
@@ -2624,20 +2607,20 @@ footer .wrap{font-size:13px}
       if (!q.on) return q;
       q.mgr = !!a.manager; q.adm = !!a.admin; q.todo = num('todo'); q.cyc = key(a.todo_cycle); q.due = /^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(String(a.due || '')) ? String(a.due).slice(0, 10) : '';
       q.mine = num('mine'); q.turn = num('turn'); q.un = num('unassigned'); q.last = key(a.latest);
-      // 받은 분 — 내 문서의 상태(결재 중 수 · 반려 · 마지막 결재 완료) / 담당자 — 사람은 정했지만 아직 부탁하지 않은 줄 수 · 맡길 분을 정해야 할 줄 수
+      // 받은 분 — 내 문서의 상태(결재 중 수 · 반려 · 마지막 결재 완료) / 담당자 — 사람은 정했지만 아직 부탁하지 않은 것(맡길 분을 정해야 할 줄 수는 서버가 센 unassigned 그대로)
       return Promise.all([
         q.mine > 0 ? docs || get(docsQ) : [],
-        q.mgr && q.last ? get('quick_items?select=id&cycle=eq.' + q.last + '&org_id=not.is.null&requested_at=is.null&limit=1000') : [],
-        q.mgr && q.last && q.un > 0 ? qkOurs(get, q.last) : 0
+        q.mgr && q.last ? get('quick_items?select=org_id&cycle=eq.' + q.last + '&org_id=not.is.null&requested_at=is.null&limit=1000') : []
       ]).then(function (x) {
+        var k = qkAsk(x[1]);
         q.docs = x[0] && x[0].map(function (d) { return { c: String(d.cycle || ''), s: String(d.status || ''), ro: reopened(d) }; });
-        q.ask = x[1] && x[1].length; q.un = x[2];
+        q.ask = k.n; q.askTo = k.to;
         return q;
       });
     }).then(function (q) {
       if (n !== QK_N) return;
       var old = QK && QK.u === who ? QK : null, m2 = me();
-      if (old && q.on) { if (!q.docs) q.docs = old.docs; if (q.ask == null) q.ask = old.ask; if (q.un == null) q.un = old.un; }
+      if (old && q.on) { if (!q.docs) q.docs = old.docs; if (q.ask == null) { q.ask = old.ask; q.askTo = old.askTo; } }
       QK = q; ls(qkKey(who), q.on ? '1' : null);
       if (!m2 || m2.username !== who || !document.body.classList.contains('in')) return;
       if (LIVE && LIVE.u === who && !LIVE.done) return;                            // 세 결재를 처음 읽는 중 — 그 읽기가 끝날 때 함께 그린다
@@ -2682,9 +2665,9 @@ footer .wrap{font-size:13px}
     if (q.todo > 0) return qkBack(q) ? ['done', 'now', '', ''] : ['now', '', '', ''];
     return qkDocs(q, 'submitted').length ? ['done', 'done', 'done', ''] : qkDocs(q, 'approved').length ? ['done', 'done', 'done', 'done'] : null;
   }
-  /** 「오늘 할 일」의 퀵 줄 — todo 적을 것(마감 차례에 끼운다) · rest 결재할 것 · 사람을 정할 것 */
+  /** 「오늘 할 일」의 퀵 줄 — todo 적을 것(마감 차례에 끼운다) · rest 결재할 것 · 사람을 정할 것 · 작성 요청을 보낼 것 */
   function qkRows(q) {
-    var o = { todo: null, rest: [] }, d, b, mon;
+    var o = { todo: null, rest: [] }, d, b, mon, adm = q ? 'driving.html#/ka_items' + (q.last ? '/' + q.last : '') : '';
     if (!q || !q.on) return o;
     if (q.todo > 0) {
       d = qkDue(q); b = qkBack(q); mon = q.cyc ? CR.short(q.cyc) + ' ' : '';
@@ -2694,7 +2677,8 @@ footer .wrap{font-size:13px}
     }
     if (q.turn > 0) o.rest.push({ k: 'k', t: '결재할 문서 ' + q.turn + '건', s: KN.k + ' 결재함에서 결재하세요.', due: ['', '결재 대기'], note: '', b: '결재함 열기', href: 'driving.html#/inbox', mode: 'k' });
     if (q.un > 0) o.rest.push({ k: 'k', key: q.last, t: '사람을 정할 퀵 내역 ' + q.un + '건', s: (q.last ? CR.short(q.last) + ' ' : '') + '적을 사람을 정하고 작성을 요청하세요.', due: ['', '정하기 전'], note: '',
-      b: '사람 정하기', href: 'driving.html#/ka_items' + (q.last ? '/' + q.last : '') });
+      b: '사람 정하기', href: adm });
+    if (q.askTo > 0) o.rest.push({ k: 'k', key: q.last, t: '작성 요청을 보낼 분 ' + q.askTo + '명', s: (q.last ? CR.short(q.last) + ' ' : '') + '퀵을 맡은 분께 작성을 요청하세요.', due: ['', '요청 전'], note: '', b: '요청 보내기', href: adm });
     return o;
   }
   // 칸을 눌러 결재함으로 갈 때도 퀵 갈래로(아래 「오늘 할 일」의 결재함 단추와 같다)
@@ -2842,7 +2826,7 @@ footer .wrap{font-size:13px}
       if (k !== 'd' || drv) (LIVE.prev[k] || []).slice().reverse().forEach(function (p) { lateRow(k, p); });
     });
     rows = late.concat(rows);
-    // 퀵(2026-12-29) — 적을 것은 마감이 가까운 차례에 끼우고(마감이 없으면 마감 있는 줄들 뒤), 결재할 것 · 사람을 정할 것은 맨 뒤에
+    // 퀵(2026-12-29) — 적을 것은 마감이 가까운 차례에 끼우고(마감이 없으면 마감 있는 줄들 뒤), 결재할 것 · 사람을 정할 것 · 작성 요청을 보낼 것은 맨 뒤에
     var qr = qkRows(qkOf(m));
     if (qr.todo) {
       var qi = 0, qn = qr.todo.dday === null ? Infinity : qr.todo.dday;

@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    quick-rules.js — 퀵 사용내역 셈 (2026-12-29, docs/quick/WEB.md 「나」)
    ---------------------------------------------------------------------------
-   · 셈만 한다(화면 · 서버를 만지지 않는다): 기간 · 합계 · 부른 분의 소속 · 조직도 나무 · 엑셀 읽기 · 같은 줄 맞추기. SheetJS(XLSX)는 부르는 쪽이 넘긴다.
+   · 셈만 한다(화면 · 서버를 만지지 않는다): 기간 · 합계 · 부른 분의 소속 · 조직도 나무 · 엑셀 읽기 · 같은 줄 맞추기 · 먼저 읽어 둔 것(ck). SheetJS(XLSX)는 부르는 쪽이 넘긴다.
    · 줄(Row)은 DB quick_items 의 칸 이름 그대로. used_at 은 한국 시각 글자 — 'YYYY-MM-DD HH:MM:SS'(엑셀에서 읽은 것) · 'YYYY-MM-DDTHH:MM:SS'(DB 에서 온 것) 둘 다 받는다.
    · 기간은 늘 전달 21일 ~ 그달 20일(연말에도 그대로 — cycle-rules.js 의 설정과 상관없다). 열쇠 'YYYY-MM'.
    · 날짜는 모두 글자와 UTC 셈으로만 다룬다 — 컴퓨터 시간대를 타면 20일 밤 줄이 다음 달로 넘어간다.
@@ -77,12 +77,14 @@
   function span(cycle) { var P = period(cycle); return P ? md(P.lo) + '~' + md(P.hi) : ''; }
   /** 「2026년 11월분 (10.21~11.20)」 */
   function long(cycle) { var P = period(cycle); return P ? label(cycle) + ' (' + span(cycle) + ')' : ''; }
-  /** 작성 마감일 처음 값 — 그달 27일 · 지났으면 그달 말일 · 그것도 지났으면 오늘 + 3일. */
+  /** 작성 마감일 처음 값 — 그달 27일(토 · 일요일이면 다음 월요일, 다음 달로 넘어가면 말일) · 지났으면 그달 말일 · 그것도 지났으면 오늘 + 3일. */
   function dueDefault(cycle, nowMs) {
     var P = period(cycle), today = kstDay(nowMs);
     if (!P || !today) return '';
-    var d27 = P.key + '-27', last = P.key + '-' + pad(new Date(Date.UTC(P.y, P.m, 0)).getUTCDate());
-    return today <= d27 ? d27 : today <= last ? last : addDays(today, 3);
+    var d = P.key + '-27', w = new Date(Date.UTC(P.y, P.m - 1, 27)).getUTCDay(), last = P.key + '-' + pad(new Date(Date.UTC(P.y, P.m, 0)).getUTCDate());
+    if (w === 6 || w === 0) d = addDays(d, w ? 2 : 1);
+    if (d > last) d = last;
+    return today <= d ? d : today <= last ? last : addDays(today, 3);
   }
 
   var WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -141,15 +143,20 @@
   function add(L, v) { if (L.indexOf(v) < 0) L.push(v); return L; }
   /** 그분의 가장 아래 부서 이름 — 센터·파트 → 팀 → 사업부. */
   function low(o) { return norm(o.unit) || norm(o.team) || norm(o.division); }
+  /** 「로 · 으로」 — 받침이 있으면 으로, 없거나 ㄹ이면(한글이 아니어도) 로. */
+  function ro(v) { var s = str(v), c = (s.charCodeAt(s.length - 1) - 0xAC00) % 28; return c > 0 && c !== 8 ? '으로' : '로'; }
+  /** 이름은 다른 사업부인데 명세서에는 우리 부서로 적힌 줄의 까닭 — 서버 quick-check-sort.ts 의 oddWhy 와 같은 글(답이 와도 줄의 글이 안 바뀐다). */
+  function oddWhy(dept) { return '명세서에는 ' + dept + ro(dept) + ' 적혀 있어요'; }
   /**
    * 조직도를 한 번 훑어 두고 소속을 알아본다(줄마다 조직도를 다시 훑지 않게). orgRows = 조직도 줄 [{ name, division, team, unit, active, … }].
    *   who(이름)  이름이 같은 줄 모두 — 동명이인이면 둘 이상, 없으면 빈 것
-   *   of(줄)     { div, at, side } — 같은 이름 · 같은 부서명이면 같은 것을 준다(고치지 말 것)
+   *   of(줄)     { div, at, side, why } — 같은 이름 · 같은 부서명이면 같은 것을 준다(고치지 말 것)
    *              div  = 부른 분의 사업부: 이름이 맞는 분들의 사업부가 하나면 그것 → 아니면 명세서 부서명이 조직도의 사업부 · 팀 · 센터·파트 이름과 같고 그 사업부가 하나면 그것 → 아니면 ''
    *              at   = 줄에 적을 부서 — 조직도 것이 먼저(명세서의 부서명은 거의 「-」 이고 틀린 것도 있다): 이름이 맞는 분이 한 분이면 그분의 가장 아래 부서(low) →
    *                     여럿이면 사업부(명세서 부서명이 그 사업부의 부서이면 그 이름이 더 자세하다) → 조직도로 모르면 명세서 부서명. 「-」 는 빈칸으로
    *              side = 'ours' 우리 사업부(DIV) · 'other' 다른 부서 · 'unknown' 모름. 조직도에 DIV 가 없으면 모두 모름 — 이름이 바뀐 때 우리 것을 「다른 부서」라고 하지 않게.
-   *                     이름은 다른 사업부인데 명세서에는 우리 사업부(또는 그 아래 부서)로 적혀 있어도 모름 — 접힌 묶음에 묻혀 빠지지 않게(2026-12-30). 이때 at 은 명세서에 적힌 부서명이라 줄에서 그 까닭이 보인다
+   *                     이름은 다른 사업부인데 명세서에는 우리 사업부(또는 그 아래 부서)로 적혀 있어도 모름 — 접힌 묶음에 묻혀 빠지지 않게(2026-12-30). 이때 at 은 명세서에 적힌 부서명
+   *              why  = 그렇게 어긋난 줄의 까닭(「명세서에는 대전센터로 적혀 있어요」). 다른 줄은 ''
    */
   function homes(orgRows) {
     var names = Object.create(null), depts = Object.create(null), memo = Object.create(null), ours = nameKey(DIV), known = false;
@@ -173,9 +180,11 @@
       if (D.length !== 1) D = B;
       d = D.length === 1 ? D[0] : '';
       odd = !!d && nameKey(d) !== ours && B.indexOf(d) < 0 && B.some(function (v) { return nameKey(v) === ours; });
-      return (memo[key] = { div: d, at: odd ? dept : (L.length === 1 && low(L[0])) || (d && B.indexOf(d) < 0 ? d : dept), side: !d || !known || odd ? 'unknown' : nameKey(d) === ours ? 'ours' : 'other' });
+      return (memo[key] = { div: d, at: odd ? dept : (L.length === 1 && low(L[0])) || (d && B.indexOf(d) < 0 ? d : dept), side: !d || !known || odd ? 'unknown' : nameKey(d) === ours ? 'ours' : 'other', why: odd && known ? oddWhy(dept) : '' });
     }
-    return { who: who, of: of };
+    /** 부서 이름 하나 → 'ours' · 'other' · 모르면 ''(빈칸 · 조직도에 없는 이름 · 여러 사업부가 쓰는 이름). 서버 quick_dept_side 와 같은 규칙. */
+    function side(name) { var k = nameKey(dash(name)), D = (k && depts[k]) || []; return D.length === 1 ? (nameKey(D[0]) === ours ? 'ours' : 'other') : ''; }
+    return { who: who, of: of, side: side };
   }
   /** 부른 분이 몇 분인가 — 같은 이름은 한 분(「님」 · 직급 · 괄호는 떼고 본다), 이름이 빈 줄은 안 센다. */
   function callers(rows) {
@@ -198,6 +207,22 @@
       x.people.push(o);
     });
     return top;
+  }
+
+  /**
+   * 부서 고치기에서 고를 부서들 — 조직도 차례. [{ key, name, up: [윗부서 이름…], d 깊이(1 사업부 ~ 3 센터·파트), side: 'ours' · 'other', send 서버에 보낼 이름 }]
+   * 서버는 이름만 보고 어느 사업부 것인지 정한다. 여러 사업부가 같이 쓰는 이름(「관리팀」)이면 알 수 없어 윗부서 이름을 보낸다.
+   */
+  function deptList(orgRows) {
+    var H = homes(orgRows), out = [];
+    (function walk(L, up, send) {
+      L.forEach(function (x) {
+        var v = H.side(x.name) ? x.name : send;
+        if (v) out.push({ key: x.key, name: x.name, up: up, d: up.length + 1, side: H.side(v), send: v });
+        walk(x.kids, up.concat(x.name), v);
+      });
+    })(orgTree(orgRows), [], '');
+    return out;
   }
 
   /* ═══ 엑셀 읽기 — 퀵 회사 명세서(「전체」) · 담당 사원 양식(「Sheet1」) · 우리가 만든 엑셀 ═══
@@ -415,28 +440,29 @@
   function lineKey(r) { return [norm(r.used_at).replace('T', ' '), amt(r.amount), norm(r.from_addr), norm(r.to_addr)].join('|'); }
   /** 거기에 부른 분까지 — DB nkey 와 같은 재료. */
   function lineKeyBy(r) { return lineKey(r) + '|' + norm(r.member); }
-  /** 시트 안에서 같은 열쇠가 몇 번째인지까지 붙인다(똑같은 줄이 둘이면 첫째는 첫째끼리). */
+  /** 시트 안에서 같은 열쇠가 몇 번째인지까지 붙인다(똑같은 줄이 둘이면 첫째는 첫째끼리). twin = 그 시트에 같은 열쇠가 또 있다. */
   function keyed(rows, keyOf) {
-    var seen = Object.create(null);
-    return (rows || []).map(function (r) { var k = keyOf(r); seen[k] = (seen[k] || 0) + 1; return { r: r, no: norm(r.order_no), k: k + '#' + seen[k] }; });
+    var seen = Object.create(null), L = (rows || []).map(function (r) { var k = keyOf(r); seen[k] = (seen[k] || 0) + 1; return { r: r, no: norm(r.order_no), of: k, k: k + '#' + seen[k] }; });
+    L.forEach(function (x) { x.twin = seen[x.of] > 1; });
+    return L;
   }
   /**
    * 다른 시트들에 적힌 같은 줄의 칸(col) 글을 찾아 주는 것 — 줄(keyed 가 준 것) → 글 | ''. 앞 시트부터.
-   * 같은 줄 = 주문번호가 같음 · 어느 한쪽에 주문번호가 없으면 열쇠가 같음(둘 다 있는데 다르면 다른 줄).
+   * 같은 줄 = 주문번호가 같음 · 어느 한쪽에 주문번호가 없으면 열쇠가 같음(둘 다 있는데 다르면 다른 줄). lone = 양쪽 시트에 그 열쇠가 하나뿐일 때만(열쇠가 느슨해 짝이 바뀔 수 있을 때).
    */
-  function elsewhere(sheets, pick, col, keyOf) {
+  function elsewhere(sheets, pick, col, keyOf, lone) {
     var byNo = Object.create(null), byKey = Object.create(null);
     (sheets || []).forEach(function (s, i) {
       if (i === pick || !s) return;
       keyed(s.rows, keyOf).forEach(function (x) {
         if (!dash(x.r[col])) return;
         if (x.no && byNo[x.no] == null) byNo[x.no] = x.r[col];
-        (byKey[x.k] = byKey[x.k] || []).push(x);
+        if (!(lone && x.twin)) (byKey[x.k] = byKey[x.k] || []).push(x);
       });
     });
     return function (x) {
       if (x.no && byNo[x.no] != null) return byNo[x.no];
-      var hit = (byKey[x.k] || []).filter(function (y) { return !(x.no && y.no); })[0];
+      var hit = lone && x.twin ? null : (byKey[x.k] || []).filter(function (y) { return !(x.no && y.no); })[0];
       return hit ? hit.r[col] : '';
     };
   }
@@ -454,23 +480,87 @@
   }
   /**
    * 빈 부서명(「-」 도 빈 것)을 채운 새 줄 목록 — 퀵 회사 명세서는 부서명이 거의 「-」 라 결재 문서에도 그대로 나온다(2026-12-30). 적혀 있는 부서명은 틀려도 바꾸지 않는다.
-   *   ① 같은 파일의 다른 시트에 적힌 같은 줄(때 · 금액 · 출발 · 도착)의 부서명 → ② 부른 분이 조직도에 한 분이면 그분의 가장 아래 부서(센터·파트 → 팀 → 사업부) → ③ 빈칸
+   *   ① 같은 파일의 다른 시트에 적힌 같은 줄(때 · 금액 · 출발 · 도착 · 부른 분)의 부서명. 부른 분만 다르면 그런 줄이 양쪽에 하나뿐일 때만 — 둘 이상이면 누구 것인지 몰라 서로 바뀔 수 있다
+   *   → ② 부른 분이 조직도에 한 분이면 그분의 가장 아래 부서(센터·파트 → 팀 → 사업부) → ③ 빈칸
    * rows = 고른 시트(sheets[pick])의 줄(mergePurposes 를 거친 것도 — 줄 수와 차례가 같다) · H = homes(조직도). 원본은 그대로.
    */
   function fillDepts(rows, sheets, pick, H) {
-    var find = elsewhere(sheets, pick, 'dept', lineKey);
-    return keyed(rows, lineKey).map(function (x) {
+    var exact = elsewhere(sheets, pick, 'dept', lineKeyBy), near = elsewhere(sheets, pick, 'dept', lineKey, true), A = keyed(rows, lineKeyBy);
+    return keyed(rows, lineKey).map(function (x, i) {
       var r = Object.assign({}, x.r), L;
       if (dash(r.dept)) return r;
       L = H.who(r.member);
-      r.dept = find(x) || (L.length === 1 ? low(L[0]) : '');
+      r.dept = exact(A[i]) || near(x) || (L.length === 1 ? low(L[0]) : '');
       return r;
     });
   }
 
+  /* ── 먼저 읽어 둔 것 — 표 quick_checks 의 줄 하나(c)를 읽는 법(정본 docs/quick/CHECK.md). c 가 없거나 칸이 비었으면 「아직 안 본 것」이다 ──
+     안 본 것(null)과 보았고 걸린 것이 없는 것(빈 목록)을 늘 가른다 — 안 읽은 줄을 괜찮다고 하지 않는다.
+     걸린 것 { c 번호, t 까닭 } — 화면에는 까닭을 그대로 보인다. Q01 사용내역이 모자람 · Q02 명세서와 안 맞음 · Q03 차가 커 보임 = 적는 분이 볼 것(클로드가 읽는다)
+     · Q04 금액이 높음 · Q05 할인이 빠짐 · Q06 두 번 청구됐을 수 있음 = 담당자가 퀵 회사에 물어볼 것(셈으로 찾는다). */
+  /** 같은 때인가 — 서버는 +00:00, 다른 곳은 Z 로 적어서 글자로 견주면 안 된다. 둘 다 비었으면 같은 것(아직 글이 없는 줄). */
+  function sameTime(a, b) { return !a && !b ? true : !!a && !!b && Date.parse(a) === Date.parse(b); }
+  function ckFlags(o) { return o && Array.isArray(o.flags) ? o.flags.filter(function (f) { return !!f && norm(f.t) !== ''; }) : null; }
+  /** 사용내역 판정 — 지금 글(purposeAt = 그 줄의 purpose_at)을 본 것일 때만. 아직 안 봤거나 고치기 전 글을 봤으면 null. */
+  function ckAi(c, purposeAt) { return c && c.ai && sameTime(c.ai.purpose_at, purposeAt) ? ckFlags(c.ai) : null; }
+  /** 지금 요금(upAt = 그 줄의 uploaded_at)을 보고 한 셈인가 — 명세서를 고쳐 다시 올리면 새로 셀 때까지(못 세면 그 뒤로도) 앞 요금의 셈이 남아 있다. */
+  function ckNow(c, upAt) { return !!(c && c.calc) && sameTime(c.calc.up, upAt); }
+  /** 금액 · 할인 · 두 번 청구 — 지금 요금을 본 셈일 때만. 아직 안 셌거나 앞 요금을 봤으면 null. */
+  function ckMoney(c, upAt) { return ckNow(c, upAt) ? ckFlags(c.calc) : null; }
+  /** 담당자가 퀵 회사에 물어볼 줄인가 — 괜찮다고 한 줄(ok_by)은 아니다. */
+  function ckToAsk(c, upAt) { return !!(ckMoney(c, upAt) || []).length && !c.ok_by; }
+  /** 「괜찮아요」 를 까닭 없이 눌렀을 때 적어 두는 글 — 서버는 까닭을 꼭 받는다. 화면은 이 글이면 까닭을 붙이지 않는다. */
+  var CK_OK = '담당자가 확인했어요';
+  /** 결재하는 분이 볼 글 — 「담당자가 확인했어요. 비가 와서 급송으로 불렀어요」. */
+  function ckOkSay(note) { var t = norm(note); return !t || t === CK_OK ? CK_OK : CK_OK + '. ' + t; }
+  /**
+   * 사람을 정하지 않은 줄이 들어갈 묶음 — h = homes().of(줄). { side: 'ours' · 'unknown'(확인이 필요한 퀵) · 'other', why: 서버(클로드 · 이름과 부서명이 어긋난 줄)가 말한 까닭(없으면 '') }
+   * 아직 안 갈랐으면(sort 없음 · 모르는 답) 지금처럼 이름으로 나눈 것 그대로다(까닭도).
+   */
+  function ckSide(h, c) {
+    var s = (c && c.sort) || {}, why = norm(s.why);
+    if (s.v === 'target') return { side: 'ours', why: why };
+    if (s.v === 'unsure' || (s.v && s.check)) return { side: 'unknown', why: why };
+    return s.v === 'other' ? { side: 'other', why: '' } : { side: h.side, why: h.why || '' };
+  }
+  /** 담당자가 달을 열 때 불러 둘 것이 있나 — { month: 금액 · 거리 · 물건과 차를 안 본 줄 수, sort: 부서를 안 가른 줄 수 }. by = { 줄 번호: c }. 다시 올려 바뀐 줄(old)은 둘 다 앞 내용을 본 것이라 다시 부른다. */
+  function ckMissing(rows, by) {
+    var o = { month: 0, sort: 0 };
+    (rows || []).forEach(function (r) {
+      var c = (by || {})[r.id] || {}, s = c.sort, old = !!c.calc && !ckNow(c, r.uploaded_at);
+      if (!c.calc || old || !c.km_how || (r.org_id != null && blank(r) && !c.ai)) o.month++;
+      if (r.org_id == null && (!s || (s.by !== 'hand' && (old || (s.v === 'other' && !s.model))))) o.sort++;
+    });
+    return o;
+  }
+  /**
+   * 결재하는 분이 볼 것 — items = 문서의 줄, by = { 줄 번호: c }(c.quick_items = 그 줄의 지금 것: purpose_at 글을 적은 때 · uploaded_at 요금을 올린 때).
+   * { n 줄 수, hit 봐 줄 줄 수, all 모든 줄을 다 읽었나, of: { 줄 번호: { flags: 걸린 것, ok: 담당자가 괜찮다고 한 까닭 } } }
+   */
+  function ckDoc(items, by) {
+    var o = { n: (items || []).length, hit: 0, all: true, of: {} };
+    (items || []).forEach(function (x) {
+      var c = (by || {})[x.id], q = (c && c.quick_items) || {}, m = ckMoney(c, q.uploaded_at), a = ckAi(c, q.purpose_at), ok = m && m.length && c.ok_by ? norm(c.ok_note) : '', L = (ckToAsk(c, q.uploaded_at) ? m : []).concat(a || []);
+      if (!m || !a) o.all = false;
+      if (L.length) o.hit++;
+      if (L.length || ok) o.of[x.id] = { flags: L, ok: ok };
+    });
+    return o;
+  }
+  /** 그 한 줄 — 다 읽지 못했으면 다 읽었다고 하지 않는다. 할 말이 없으면 ''. */
+  function ckSay(d) {
+    var n = d.n, k = d.hit;
+    if (!n || (!k && !d.all)) return '';
+    if (!k) return n === 1 ? '먼저 읽었고 걸린 것이 없어요.' : n + '건을 먼저 읽었고 걸린 줄이 없어요.';
+    if (k === n) return n === 1 ? '이 퀵은 한 번 봐 주세요.' : n + '건 모두 봐 주세요.';
+    return n + '건 가운데 ' + k + (d.all ? '건만 봐 주세요.' : '건은 꼭 봐 주세요. 나머지는 아직 다 읽지 못했어요.');
+  }
+
   return {
+    ck: { sameTime: sameTime, ai: ckAi, money: ckMoney, toAsk: ckToAsk, side: ckSide, missing: ckMissing, doc: ckDoc, say: ckSay, OK: CK_OK, okSay: ckOkSay },
     period: period, cycleOf: cycleOf, current: current, prev: prev, next: next, label: label, short: short, span: span, long: long, dueDefault: dueDefault,
     norm: norm, totals: totals, blank: blank, day: day, time: time, place: place,
-    DIV: DIV, homes: homes, callers: callers, orgTree: orgTree, readBook: readBook, mergePurposes: mergePurposes, fillDepts: fillDepts, maskPhone: maskPhone, MAX_ROWS: MAX_ROWS
+    DIV: DIV, ro: ro, homes: homes, callers: callers, orgTree: orgTree, deptList: deptList, readBook: readBook, mergePurposes: mergePurposes, fillDepts: fillDepts, maskPhone: maskPhone, MAX_ROWS: MAX_ROWS
   };
 });
